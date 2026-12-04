@@ -1,0 +1,145 @@
+///|
+/// 矩形图元：背景、边框、圆角。
+#derive(Eq, Debug)
+pub(all) struct Quad {
+  bounds : Bounds
+  /// 只有落在该矩形内的像素会被绘制。
+  content_mask : Bounds
+  background : Rgba
+  border_color : Rgba
+  corner_radii : Corners
+  border_widths : Edges
+}
+
+///|
+pub fn Quad::new(
+  bounds : Bounds,
+  background~ : Rgba = transparent,
+  border_color~ : Rgba = transparent,
+  corner_radii~ : Corners = Corners::all(0.0),
+  border_widths~ : Edges = Edges::all(0.0),
+  content_mask~ : Bounds = unbounded,
+) -> Quad {
+  {
+    bounds,
+    content_mask,
+    background,
+    border_color,
+    corner_radii,
+    border_widths,
+  }
+}
+
+///|
+/// 阴影图元：对圆角矩形做高斯模糊，`blur_radius` 是高斯分布的 sigma。
+#derive(Eq, Debug)
+pub(all) struct Shadow {
+  bounds : Bounds
+  corner_radii : Corners
+  content_mask : Bounds
+  color : Rgba
+  blur_radius : Float
+}
+
+///|
+pub fn Shadow::new(
+  bounds : Bounds,
+  color : Rgba,
+  blur_radius~ : Float = 0.0,
+  corner_radii~ : Corners = Corners::all(0.0),
+  content_mask~ : Bounds = unbounded,
+) -> Shadow {
+  { bounds, corner_radii, content_mask, color, blur_radius, }
+}
+
+///|
+/// 阴影实际会画到的范围：模糊在 3 sigma 外可以忽略。
+pub fn Shadow::visible_bounds(self : Shadow) -> Bounds {
+  self.bounds.dilate(self.blur_radius * 3.0)
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) enum PrimitiveKind {
+  Shadow
+  Quad
+}
+
+///|
+/// 一段连续的同类图元，对应一次 draw call。
+/// `start` 和 `len` 是在该类图元数组里的下标范围。
+#derive(Eq, Debug)
+pub(all) struct PrimitiveBatch {
+  kind : PrimitiveKind
+  start : Int32
+  len : Int32
+}
+
+///|
+/// 一帧要绘制的全部图元，按插入顺序（即绘制顺序）排列。
+///
+/// 同类图元各自存在连续数组里便于整块上传 GPU；绘制顺序由批次记录，
+/// 连续插入的同类图元合并为一批。
+struct Scene {
+  quads : Array[Quad]
+  shadows : Array[Shadow]
+  batches : Array[PrimitiveBatch]
+}
+
+///|
+pub fn Scene::new() -> Scene {
+  { quads: [], shadows: [], batches: [], }
+}
+
+///|
+/// 清空图元，保留已分配的容量供下一帧复用。
+pub fn Scene::clear(self : Scene) -> Unit {
+  self.quads.clear()
+  self.shadows.clear()
+  self.batches.clear()
+}
+
+///|
+fn Scene::push_batch(self : Scene, kind : PrimitiveKind, index : Int32) -> Unit {
+  match self.batches.last() {
+    Some(last) if last.kind == kind =>
+      self.batches[self.batches.length() - 1] = { ..last, len: last.len + 1, }
+    _ => self.batches.push({ kind, start: index, len: 1, })
+  }
+}
+
+///|
+/// 追加一个矩形；完全被遮罩裁掉的直接丢弃。
+pub fn Scene::insert_quad(self : Scene, quad : Quad) -> Unit {
+  if quad.bounds.intersect(quad.content_mask).is_empty() {
+    return
+  }
+  self.push_batch(Quad, self.quads.length())
+  self.quads.push(quad)
+}
+
+///|
+/// 追加一个阴影；完全被遮罩裁掉的直接丢弃。
+pub fn Scene::insert_shadow(self : Scene, shadow : Shadow) -> Unit {
+  if shadow.visible_bounds().intersect(shadow.content_mask).is_empty() {
+    return
+  }
+  self.push_batch(Shadow, self.shadows.length())
+  self.shadows.push(shadow)
+}
+
+///|
+pub fn Scene::quads(self : Scene) -> ArrayView[Quad] {
+  self.quads[:]
+}
+
+///|
+pub fn Scene::shadows(self : Scene) -> ArrayView[Shadow] {
+  self.shadows[:]
+}
+
+///|
+/// 按绘制顺序排列的批次。
+pub fn Scene::batches(self : Scene) -> ArrayView[PrimitiveBatch] {
+  self.batches[:]
+}

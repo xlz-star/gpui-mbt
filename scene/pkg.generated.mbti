@@ -1,0 +1,107 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "local/gpui-mbt/scene"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn rgb(UInt32) -> Rgba
+
+pub fn rgba(UInt32) -> Rgba
+
+pub let transparent : Rgba
+
+pub let unbounded : Bounds
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct Bounds {
+  x : Float
+  y : Float
+  width : Float
+  height : Float
+}
+pub fn Bounds::bottom(Self) -> Float
+pub fn Bounds::dilate(Self, Float) -> Self
+pub fn Bounds::intersect(Self, Self) -> Self
+pub fn Bounds::is_empty(Self) -> Bool
+pub fn Bounds::new(Float, Float, Float, Float) -> Self
+pub fn Bounds::right(Self) -> Float
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Corners {
+  top_left : Float
+  top_right : Float
+  bottom_right : Float
+  bottom_left : Float
+}
+pub fn Corners::all(Float) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Edges {
+  top : Float
+  right : Float
+  bottom : Float
+  left : Float
+}
+pub fn Edges::all(Float) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct PrimitiveBatch {
+  kind : PrimitiveKind
+  start : Int32
+  len : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum PrimitiveKind {
+  Shadow
+  Quad
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Quad {
+  bounds : Bounds
+  content_mask : Bounds
+  background : Rgba
+  border_color : Rgba
+  corner_radii : Corners
+  border_widths : Edges
+}
+pub fn Quad::new(Bounds, background? : Rgba, border_color? : Rgba, corner_radii? : Corners, border_widths? : Edges, content_mask? : Bounds) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Rgba {
+  r : Float
+  g : Float
+  b : Float
+  a : Float
+}
+pub fn Rgba::opacity(Self, Float) -> Self
+
+type Scene
+pub fn Scene::batches(Self) -> ArrayView[PrimitiveBatch]
+pub fn Scene::clear(Self) -> Unit
+pub fn Scene::insert_quad(Self, Quad) -> Unit
+pub fn Scene::insert_shadow(Self, Shadow) -> Unit
+pub fn Scene::new() -> Self
+pub fn Scene::quads(Self) -> ArrayView[Quad]
+pub fn Scene::shadows(Self) -> ArrayView[Shadow]
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Shadow {
+  bounds : Bounds
+  corner_radii : Corners
+  content_mask : Bounds
+  color : Rgba
+  blur_radius : Float
+}
+pub fn Shadow::new(Bounds, Rgba, blur_radius? : Float, corner_radii? : Corners, content_mask? : Bounds) -> Self
+pub fn Shadow::visible_bounds(Self) -> Bounds
+
+// Type aliases
+
+// Traits

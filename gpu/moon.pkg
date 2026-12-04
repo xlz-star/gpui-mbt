@@ -1,6 +1,8 @@
 import {
+  "local/gpui-mbt/scene",
   "Milky2018/wgpu_mbt" @wgpu,
   "Milky2018/windowing",
+  "moonbitlang/core/buffer",
 }
 
 supported_targets = "native"

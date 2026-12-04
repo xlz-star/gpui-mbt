@@ -1,17 +1,8 @@
 ///|
-/// 左键点击时循环切换的背景色（线性 RGB）。
-let palette : Array[(Float, Float, Float)] = [
-  (0.05, 0.07, 0.12),
-  (0.10, 0.30, 0.55),
-  (0.45, 0.12, 0.25),
-  (0.10, 0.40, 0.20),
-]
-
-///|
 struct App {
   mut window : @macos.Window?
   mut renderer : @gpu.Renderer?
-  mut color : Int32
+  scene : @scene.Scene
 }
 
 ///|
@@ -58,7 +49,12 @@ impl @macos.ApplicationHandler for App with fn can_create_surfaces(
 ) {
   let attrs = @core.WindowAttributes::default()
     .with_title("gpui-mbt")
-    .with_surface_size(@dpi.LogicalSize::LogicalSize(800.0, 600.0).into_size())
+    .with_surface_size(
+      @dpi.LogicalSize::LogicalSize(
+        @showcase.width.to_double(),
+        @showcase.height.to_double(),
+      ).into_size(),
+    )
   let window = event_loop.try_create_window(attrs) catch {
     err => return self.fail(event_loop, err)
   }
@@ -70,9 +66,6 @@ impl @macos.ApplicationHandler for App with fn can_create_surfaces(
   ) catch {
     err => return self.fail(event_loop, err)
   }
-  println(
-    "gpui-mbt: surface \{size.width()}x\{size.height()} format=\{renderer.format().raw}",
-  )
   self.window = Some(window)
   self.renderer = Some(renderer)
   window.request_redraw()
@@ -92,15 +85,12 @@ impl @macos.ApplicationHandler for App with fn window_event(
       self.sync_size(window) catch {
         err => self.fail(event_loop, err)
       }
-    PointerButton(_, Pressed, _, _, Mouse(Left)) => {
-      self.color = (self.color + 1) % palette.length()
-      window.request_redraw()
-    }
     RedrawRequested => {
       guard self.renderer is Some(renderer) else { return }
-      let (r, g, b) = palette[self.color]
+      self.scene.clear()
+      @showcase.build(self.scene, Float::from_double(window.scale_factor()))
       window.pre_present_notify()
-      renderer.clear(r, g, b, 1.0) catch {
+      renderer.draw(self.scene, @scene.rgb(0xF1F5F9U)) catch {
         err => self.fail(event_loop, err)
       }
     }
@@ -111,5 +101,9 @@ impl @macos.ApplicationHandler for App with fn window_event(
 ///|
 fn main {
   let event_loop = @macos.EventLoop::EventLoop()
-  event_loop.run_app({ window: None, renderer: None, color: 0, })
+  event_loop.run_app({
+    window: None,
+    renderer: None,
+    scene: @scene.Scene::new(),
+  })
 }

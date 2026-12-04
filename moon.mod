@@ -16,4 +16,5 @@ import {
   "Milky2018/window@0.6.2",
   "Milky2018/windowing@0.1.2",
   "Milky2018/wgpu_mbt@0.16.2",
+  "moonbitlang/x@0.5.9",
 }

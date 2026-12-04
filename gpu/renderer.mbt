@@ -2,8 +2,8 @@
 /// 渲染器自身的错误；`wgpu_mbt` 已有类型的错误直接透传。
 #derive(Debug)
 pub suberror RendererError {
-  /// `wgpu-native` 没能为 surface 选出纹理格式。
-  SurfaceConfigureFailed
+  /// surface 不支持非 sRGB 的 8 位 BGRA/RGBA 格式。
+  SurfaceFormatUnsupported
   /// 获取下一帧交换链纹理失败，附带 wgpu 状态码。
   SurfaceAcquireFailed(UInt32)
   /// 呈现帧失败，附带 wgpu 状态码。
@@ -11,15 +11,15 @@ pub suberror RendererError {
 }
 
 ///|
-/// 持有 wgpu 设备，以及它要呈现到的窗口 surface。
+/// 把 Scene 画到窗口：持有 wgpu 设备和窗口 surface。
 struct Renderer {
   instance : @wgpu.Instance
   surface : @wgpu.Surface
   adapter : @wgpu.Adapter
   device : @wgpu.Device
-  queue : @wgpu.Queue
   window_handle : @windowing.WindowHandle
-  mut format : @wgpu.TextureFormat
+  format : @wgpu.TextureFormat
+  scene_renderer : SceneRenderer
   mut width : UInt32
   mut height : UInt32
 }
@@ -27,6 +27,27 @@ struct Renderer {
 ///|
 fn surface_usage() -> @wgpu.TextureUsage {
   @wgpu.TextureUsage::from_u64(@wgpu.TEXTURE_USAGE_RENDER_ATTACHMENT)
+}
+
+///|
+/// 选非 sRGB 格式：颜色按 sRGB 编码值直接写入，与 CSS 的混合方式一致。
+fn pick_surface_format(
+  surface : @wgpu.Surface,
+  adapter : @wgpu.Adapter,
+) -> @wgpu.TextureFormat raise RendererError {
+  let formats = surface.capabilities_formats(adapter)
+  for
+    preferred in [
+      @wgpu.TEXTURE_FORMAT_BGRA8_UNORM,
+      @wgpu.TEXTURE_FORMAT_RGBA8_UNORM,
+    ] {
+    for format in formats {
+      if format.raw == preferred {
+        return format
+      }
+    }
+  }
+  raise SurfaceFormatUnsupported
 }
 
 ///|
@@ -44,14 +65,15 @@ pub fn[W : @windowing.HasWindowHandle + @windowing.HasDisplayHandle] Renderer::n
     feature_level_u32=@wgpu.FEATURE_LEVEL_CORE,
   )
   let device = adapter.request_device_sync(instance)
+  let format = pick_surface_format(surface, adapter)
   let renderer = {
     instance,
     surface,
     adapter,
     device,
-    queue: device.queue(),
     window_handle,
-    format: @wgpu.TextureFormat::from_u32(0U),
+    format,
+    scene_renderer: SceneRenderer::new(device, format),
     width,
     height,
   }
@@ -60,8 +82,8 @@ pub fn[W : @windowing.HasWindowHandle + @windowing.HasDisplayHandle] Renderer::n
 }
 
 ///|
-/// 按当前尺寸重新配置交换链。尺寸为 0（窗口最小化）时保持未配置，
-/// 直到窗口重新可见。
+/// 按当前尺寸重新配置交换链并更新视口参数。尺寸为 0（窗口最小化）时
+/// 保持未配置，直到窗口重新可见。
 fn Renderer::configure(self : Renderer) -> Unit raise {
   if self.width == 0U || self.height == 0U {
     return
@@ -71,15 +93,17 @@ fn Renderer::configure(self : Renderer) -> Unit raise {
   if self.window_handle.as_raw() is AppKit(_) {
     self.surface.sync_macos_window_handle(self.window_handle)
   }
-  let format = self.surface.configure_default(
+  self.surface.configure_u32_or_raise(
     self.adapter,
     self.device,
     self.width,
     self.height,
     surface_usage(),
+    self.format,
+    @wgpu.PRESENT_MODE_FIFO,
+    @wgpu.COMPOSITE_ALPHA_MODE_OPAQUE,
   )
-  guard format.raw != 0U else { raise SurfaceConfigureFailed }
-  self.format = format
+  self.scene_renderer.set_viewport(self.width, self.height)
 }
 
 ///|
@@ -104,13 +128,11 @@ pub fn Renderer::format(self : Renderer) -> @wgpu.TextureFormat {
 }
 
 ///|
-/// 用给定的线性 RGBA 颜色清空整个 surface 并呈现。
-pub fn Renderer::clear(
+/// 先用 `background` 清屏，再按绘制顺序画出 `scene` 中的全部图元并呈现。
+pub fn Renderer::draw(
   self : Renderer,
-  r : Float,
-  g : Float,
-  b : Float,
-  a : Float,
+  scene : @scene.Scene,
+  background : @scene.Rgba,
 ) -> Unit raise {
   if self.width == 0U || self.height == 0U {
     return
@@ -118,11 +140,9 @@ pub fn Renderer::clear(
   let texture = self.acquire()
   let view = texture.create_view()
   let encoder = self.device.create_command_encoder()
-  let pass = encoder.begin_render_pass_color_clear(view, r, g, b, a)
-  pass.end()
-  pass.release()
+  self.scene_renderer.encode(encoder, view, scene, background)
   let commands = encoder.finish()
-  self.queue.submit_one(commands)
+  self.scene_renderer.queue.submit_one(commands)
   let status = self.surface.present()
   commands.release()
   encoder.release()
@@ -166,8 +186,8 @@ fn Renderer::acquire(self : Renderer) -> @wgpu.Texture raise {
 ///|
 /// 释放全部 GPU 资源，之后不能再使用该渲染器。
 pub fn Renderer::release(self : Renderer) -> Unit {
+  self.scene_renderer.release()
   self.surface.unconfigure()
-  self.queue.release()
   self.device.release()
   self.adapter.release()
   self.surface.release()

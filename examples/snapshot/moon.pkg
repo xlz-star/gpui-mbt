@@ -1,0 +1,12 @@
+import {
+  "local/gpui-mbt/gpu",
+  "local/gpui-mbt/scene",
+  "local/gpui-mbt/examples/showcase",
+  "moonbitlang/core/env",
+  "moonbitlang/core/string",
+  "moonbitlang/x/fs",
+}
+
+supported_targets = "native"
+
+pkgtype(kind: "executable")
