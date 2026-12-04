@@ -111,7 +111,23 @@ fn create_pipeline(
 }
 
 ///|
-/// 把 Scene 画到任意颜色目标上：管线、全局参数和各类图元的实例缓冲。
+/// 图集一页在 GPU 上的副本。`version` 落后于图集时整页重新上传。
+priv struct AtlasTexture {
+  texture : @wgpu.Texture
+  view : @wgpu.TextureView
+  bind_group : @wgpu.BindGroup
+  mut version : Int32
+}
+
+///|
+fn AtlasTexture::release(self : AtlasTexture) -> Unit {
+  self.bind_group.release()
+  self.view.release()
+  self.texture.release()
+}
+
+///|
+/// 把 Scene 画到任意颜色目标上：管线、全局参数、各类图元的实例缓冲和图集纹理。
 /// 窗口渲染和离屏渲染共用。
 priv struct SceneRenderer {
   device : @wgpu.Device
@@ -120,8 +136,12 @@ priv struct SceneRenderer {
   globals : @wgpu.Buffer
   quad_pipeline : @wgpu.RenderPipeline
   shadow_pipeline : @wgpu.RenderPipeline
+  sprite_pipeline : @wgpu.RenderPipeline
   quads : InstanceBuffer
   shadows : InstanceBuffer
+  sprites : InstanceBuffer
+  atlas_layout : @wgpu.BindGroupLayout
+  atlas_textures : Array[AtlasTexture]
   /// 编码实例数据的暂存区，跨帧复用。
   staging : @buffer.Buffer
 }
@@ -140,6 +160,9 @@ fn SceneRenderer::new(
   let shadow_pipeline = create_pipeline(
     device, shader, format, "vs_shadow", "fs_shadow",
   )
+  let sprite_pipeline = create_pipeline(
+    device, shader, format, "vs_sprite", "fs_sprite",
+  )
   let globals = device.create_buffer(
     size=16UL,
     usage=@wgpu.BufferUsage::from_u64(
@@ -152,6 +175,7 @@ fn SceneRenderer::new(
     globals,
     quad_pipeline,
     shadow_pipeline,
+    sprite_pipeline,
     // 管线用自动布局，各自的第 0 组布局只包含该着色器用到的绑定
     quads: InstanceBuffer::new(
       device,
@@ -167,6 +191,15 @@ fn SceneRenderer::new(
       2U,
       SHADOW_STRIDE,
     ),
+    sprites: InstanceBuffer::new(
+      device,
+      globals,
+      sprite_pipeline.get_bind_group_layout(0U),
+      3U,
+      SPRITE_STRIDE,
+    ),
+    atlas_layout: sprite_pipeline.get_bind_group_layout(1U),
+    atlas_textures: [],
     staging: Buffer(capacity=INITIAL_INSTANCE_CAPACITY * QUAD_STRIDE),
   }
 }
@@ -191,17 +224,57 @@ fn SceneRenderer::set_viewport(
 }
 
 ///|
-/// 上传实例数据，并在 `encoder` 里记录一个渲染通道：
+/// 为图集新增的页创建纹理，并重新上传内容变化过的页。
+fn SceneRenderer::sync_atlas(
+  self : SceneRenderer,
+  atlas : @scene.Atlas,
+) -> Unit {
+  let size = atlas.page_size().reinterpret_as_uint()
+  for _ in self.atlas_textures.length()..<atlas.page_count() {
+    let texture = self.device.create_texture_u32(
+      size,
+      size,
+      1U,
+      @wgpu.TextureUsage::from_u64(
+        @wgpu.TEXTURE_USAGE_TEXTURE_BINDING | @wgpu.TEXTURE_USAGE_COPY_DST,
+      ),
+      @wgpu.TextureDimension::from_u32(@wgpu.TEXTURE_DIMENSION_2D),
+      @wgpu.TextureFormat::from_u32(@wgpu.TEXTURE_FORMAT_R8_UNORM),
+    )
+    let view = texture.create_view()
+    let builder = @wgpu.BindGroupBuilder::new(max_entries=1UL)
+    builder.add_texture_view(0U, view) |> ignore
+    let bind_group = builder.finish(self.device, self.atlas_layout)
+    // 版本 -1 保证新页在下面的循环里一定会上传
+    self.atlas_textures.push({ texture, view, bind_group, version: -1, })
+  }
+  for page, gpu in self.atlas_textures {
+    let version = atlas.page_version(page)
+    if gpu.version != version {
+      self.queue.write_texture_2d_bytes_per_pixel(
+        gpu.texture,
+        size,
+        size,
+        1U,
+        atlas.page_pixels(page),
+      )
+      gpu.version = version
+    }
+  }
+}
+
+///|
+/// 上传实例数据和图集，并在 `encoder` 里记录一个渲染通道：
 /// 先用 `background` 清空 `target`，再按绘制顺序逐批画出图元。
 fn SceneRenderer::encode(
   self : SceneRenderer,
   encoder : @wgpu.CommandEncoder,
   target : @wgpu.TextureView,
   scene : @scene.Scene,
+  atlas : @scene.Atlas,
   background : @scene.Rgba,
 ) -> Unit {
   let quads = scene.quads()
-  let shadows = scene.shadows()
   self.staging.reset()
   encode_quads(self.staging, quads)
   self.quads.upload(
@@ -211,6 +284,7 @@ fn SceneRenderer::encode(
     self.staging.to_bytes(),
     quads.length(),
   )
+  let shadows = scene.shadows()
   self.staging.reset()
   encode_shadows(self.staging, shadows)
   self.shadows.upload(
@@ -220,6 +294,17 @@ fn SceneRenderer::encode(
     self.staging.to_bytes(),
     shadows.length(),
   )
+  let sprites = scene.sprites()
+  self.staging.reset()
+  encode_sprites(self.staging, sprites)
+  self.sprites.upload(
+    self.device,
+    self.queue,
+    self.globals,
+    self.staging.to_bytes(),
+    sprites.length(),
+  )
+  self.sync_atlas(atlas)
   let pass = encoder.begin_render_pass_color_clear(
     target,
     background.r,
@@ -237,6 +322,11 @@ fn SceneRenderer::encode(
         pass.set_pipeline(self.shadow_pipeline)
         pass.set_bind_group(0U, self.shadows.bind_group, [])
       }
+      MonochromeSprite(page) => {
+        pass.set_pipeline(self.sprite_pipeline)
+        pass.set_bind_group(0U, self.sprites.bind_group, [])
+        pass.set_bind_group(1U, self.atlas_textures[page].bind_group, [])
+      }
     }
     pass.draw(
       4U,
@@ -251,10 +341,16 @@ fn SceneRenderer::encode(
 
 ///|
 fn SceneRenderer::release(self : SceneRenderer) -> Unit {
+  for texture in self.atlas_textures {
+    texture.release()
+  }
+  self.atlas_layout.release()
   self.quads.release()
   self.shadows.release()
+  self.sprites.release()
   self.quad_pipeline.release()
   self.shadow_pipeline.release()
+  self.sprite_pipeline.release()
   self.globals.release()
   self.queue.release()
 }

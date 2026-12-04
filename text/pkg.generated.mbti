@@ -1,0 +1,39 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "local/gpui-mbt/text"
+
+import {
+  "local/gpui-mbt/scene",
+  "moonbitlang/core/debug",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+type TextLayout
+pub fn TextLayout::height(Self) -> Float
+pub fn TextLayout::line_count(Self) -> Int32
+pub fn TextLayout::width(Self) -> Float
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) struct TextStyle {
+  font_size : Float
+  line_height : Float
+  family : String
+  weight : Int32
+}
+pub fn TextStyle::new(font_size? : Float, line_height? : Float, family? : String, weight? : Int32) -> Self
+
+type TextSystem
+pub fn TextSystem::finish_frame(Self) -> Unit
+pub fn TextSystem::font_count(Self) -> Int32
+pub fn TextSystem::layout(Self, String, TextStyle, wrap_width? : Float) -> TextLayout
+pub fn TextSystem::load_font(Self, Bytes) -> Unit
+pub fn TextSystem::load_system_fonts(Self) -> Int32
+pub fn TextSystem::new() -> Self
+pub fn TextSystem::paint(Self, TextLayout, @scene.Scene, @scene.Atlas, Float, Float, Float, @scene.Rgba, content_mask? : @scene.Bounds) -> Unit
+
+// Type aliases
+
+// Traits

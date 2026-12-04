@@ -7,6 +7,10 @@ const QUAD_STRIDE : Int32 = 96
 const SHADOW_STRIDE : Int32 = 80
 
 ///|
+/// 单个精灵实例在 storage buffer 中的字节数：4 个 vec4<f32>。
+const SPRITE_STRIDE : Int32 = 64
+
+///|
 fn write_vec4(
   out : @buffer.Buffer,
   x : Float,
@@ -61,5 +65,26 @@ fn encode_shadows(
     write_bounds(out, shadow.content_mask)
     write_color(out, shadow.color)
     write_vec4(out, shadow.blur_radius, 0.0, 0.0, 0.0)
+  }
+}
+
+///|
+/// 按 `shaders.mbt` 中 `struct Sprite` 的布局写入。
+fn encode_sprites(
+  out : @buffer.Buffer,
+  sprites : ArrayView[@scene.MonochromeSprite],
+) -> Unit {
+  for sprite in sprites {
+    write_bounds(out, sprite.bounds)
+    write_bounds(out, sprite.content_mask)
+    write_color(out, sprite.color)
+    let t = sprite.tile
+    write_vec4(
+      out,
+      Float::from_int(t.x),
+      Float::from_int(t.y),
+      Float::from_int(t.width),
+      Float::from_int(t.height),
+    )
   }
 }

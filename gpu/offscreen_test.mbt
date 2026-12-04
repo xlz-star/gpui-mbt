@@ -43,10 +43,72 @@ test "离屏渲染：颜色按 sRGB 原值输出，内容遮罩外不绘制，�
       background=@scene.rgb(0xFFFFFFU).opacity(0.5),
     ),
   )
-  let rgba = @gpu.render_offscreen(scene, @scene.rgb(0x102030U), 32U, 32U)
+  let rgba = @gpu.render_offscreen(
+    scene,
+    @scene.Atlas::new(),
+    @scene.rgb(0x102030U),
+    32U,
+    32U,
+  )
   assert_eq(rgba.length(), 32 * 32 * 4)
   assert_true(near(pixel(rgba, 32, 0, 0), (0x10, 0x20, 0x30)))
   assert_true(near(pixel(rgba, 32, 5, 5), (0xFF, 0x80, 0x00)))
   assert_true(near(pixel(rgba, 32, 11, 5), (0x10, 0x20, 0x30)))
   assert_true(near(pixel(rgba, 32, 24, 24), (128, 128, 128)))
+}
+
+///|
+/// 区域内与背景色不同的像素数。
+fn ink(
+  rgba : Bytes,
+  width : Int32,
+  x0 : Int32,
+  x1 : Int32,
+  y0 : Int32,
+  y1 : Int32,
+  background : (Int32, Int32, Int32),
+) -> Int32 {
+  let mut n = 0
+  for y in y0..<y1 {
+    for x in x0..<x1 {
+      if !near(pixel(rgba, width, x, y), background) {
+        n += 1
+      }
+    }
+  }
+  n
+}
+
+///|
+test "离屏渲染文字：字形从图集取样绘制，内容遮罩外的字形不出现" {
+  let text = @text.TextSystem::new()
+  assert_true(text.load_system_fonts() > 0)
+  let atlas = @scene.Atlas::new(page_size=256)
+  let scene = @scene.Scene::new()
+  let layout = text.layout(
+    "Hello 你好 Hello 你好",
+    @text.TextStyle::new(font_size=16.0),
+  )
+  // 左半边可见，右半边被遮罩裁掉
+  text.paint(
+    layout,
+    scene,
+    atlas,
+    4.0,
+    4.0,
+    2.0,
+    @scene.rgb(0x000000U),
+    content_mask=@scene.Bounds::new(0.0, 0.0, 128.0, 64.0),
+  )
+  assert_true(atlas.page_count() == 1)
+  let rgba = @gpu.render_offscreen(
+    scene,
+    atlas,
+    @scene.rgb(0xFFFFFFU),
+    256U,
+    64U,
+  )
+  let white = (255, 255, 255)
+  assert_true(ink(rgba, 256, 0, 128, 0, 64, white) > 100)
+  assert_eq(ink(rgba, 256, 128, 256, 0, 64, white), 0)
 }

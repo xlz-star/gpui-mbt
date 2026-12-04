@@ -6,3 +6,7 @@ import {
 }
 
 supported_targets = "native"
+
+import {
+  "local/gpui-mbt/text",
+} for "test"

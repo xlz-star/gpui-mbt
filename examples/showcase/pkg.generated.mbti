@@ -3,10 +3,11 @@ package "local/gpui-mbt/examples/showcase"
 
 import {
   "local/gpui-mbt/scene",
+  "local/gpui-mbt/text",
 }
 
 // Values
-pub fn build(@scene.Scene, Float) -> Unit
+pub fn build(@scene.Scene, @text.TextSystem, @scene.Atlas, Float) -> Unit
 
 pub let height : Float
 

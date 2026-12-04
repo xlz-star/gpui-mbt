@@ -3,6 +3,8 @@ struct App {
   mut window : @macos.Window?
   mut renderer : @gpu.Renderer?
   scene : @scene.Scene
+  text : @text.TextSystem
+  atlas : @scene.Atlas
 }
 
 ///|
@@ -88,11 +90,17 @@ impl @macos.ApplicationHandler for App with fn window_event(
     RedrawRequested => {
       guard self.renderer is Some(renderer) else { return }
       self.scene.clear()
-      @showcase.build(self.scene, Float::from_double(window.scale_factor()))
+      @showcase.build(
+        self.scene,
+        self.text,
+        self.atlas,
+        Float::from_double(window.scale_factor()),
+      )
       window.pre_present_notify()
-      renderer.draw(self.scene, @scene.rgb(0xF1F5F9U)) catch {
+      renderer.draw(self.scene, self.atlas, @scene.rgb(0xF1F5F9U)) catch {
         err => self.fail(event_loop, err)
       }
+      self.text.finish_frame()
     }
     _ => ()
   }
@@ -100,10 +108,16 @@ impl @macos.ApplicationHandler for App with fn window_event(
 
 ///|
 fn main {
+  let text = @text.TextSystem::new()
+  if text.load_system_fonts() == 0 {
+    println("gpui-mbt: 没有找到系统字体，文字不会显示")
+  }
   let event_loop = @macos.EventLoop::EventLoop()
   event_loop.run_app({
     window: None,
     renderer: None,
     scene: @scene.Scene::new(),
+    text,
+    atlas: @scene.Atlas::new(),
   })
 }

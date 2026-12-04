@@ -1,5 +1,5 @@
 ///|
-/// Quad 和 Shadow 的 WGSL 着色器。
+/// Quad、Shadow 和单色精灵的 WGSL 着色器。
 ///
 /// 圆角矩形 SDF、边框混合和阴影的高斯积分近似参考了 Zed GPUI 的
 /// `platform/blade/shaders.wgsl`（Apache-2.0）。
@@ -35,8 +35,20 @@ let shaders_wgsl : String =
   #|  params: vec4<f32>,
   #|}
   #|
+  #|// tile: 图集中的 (x, y, width, height)，单位是纹素
+  #|struct Sprite {
+  #|  bounds: vec4<f32>,
+  #|  content_mask: vec4<f32>,
+  #|  color: vec4<f32>,
+  #|  tile: vec4<f32>,
+  #|}
+  #|
   #|@group(0) @binding(1) var<storage, read> b_quads: array<Quad>;
   #|@group(0) @binding(2) var<storage, read> b_shadows: array<Shadow>;
+  #|@group(0) @binding(3) var<storage, read> b_sprites: array<Sprite>;
+  #|
+  #|// 单色精灵的图集页：单通道覆盖率纹理。精灵与纹素 1:1 对齐，用 textureLoad 直接取值
+  #|@group(1) @binding(0) var t_atlas: texture_2d<f32>;
   #|
   #|const PI: f32 = 3.1415926;
   #|
@@ -219,4 +231,35 @@ let shaders_wgsl : String =
   #|    y += step;
   #|  }
   #|  return shadow.color * vec4<f32>(1.0, 1.0, 1.0, alpha);
+  #|}
+  #|
+  #|// ---- Monochrome sprite ----
+  #|
+  #|struct SpriteVarying {
+  #|  @builtin(position) position: vec4<f32>,
+  #|  @location(0) @interpolate(flat) color: vec4<f32>,
+  #|  // 当前像素在图集中的纹素坐标
+  #|  @location(1) texel: vec2<f32>,
+  #|  @location(2) clip: vec4<f32>,
+  #|}
+  #|
+  #|@vertex
+  #|fn vs_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) instance_id: u32) -> SpriteVarying {
+  #|  let unit = unit_vertex(vertex_id);
+  #|  let sprite = b_sprites[instance_id];
+  #|  var out: SpriteVarying;
+  #|  out.position = to_device_position(unit, sprite.bounds);
+  #|  out.color = sprite.color;
+  #|  out.texel = sprite.tile.xy + unit * sprite.tile.zw;
+  #|  out.clip = clip_distances(unit, sprite.bounds, sprite.content_mask);
+  #|  return out;
+  #|}
+  #|
+  #|@fragment
+  #|fn fs_sprite(input: SpriteVarying) -> @location(0) vec4<f32> {
+  #|  if (any(input.clip < vec4<f32>(0.0))) {
+  #|    return vec4<f32>(0.0);
+  #|  }
+  #|  let coverage = textureLoad(t_atlas, vec2<i32>(floor(input.texel)), 0).r;
+  #|  return vec4<f32>(input.color.rgb, input.color.a * coverage);
   #|}

@@ -9,7 +9,7 @@ import {
 }
 
 // Values
-pub fn render_offscreen(@scene.Scene, @scene.Rgba, UInt32, UInt32) -> Bytes raise
+pub fn render_offscreen(@scene.Scene, @scene.Atlas, @scene.Rgba, UInt32, UInt32) -> Bytes raise
 
 // Errors
 #derive(@debug.Debug)
@@ -21,7 +21,7 @@ pub suberror RendererError {
 
 // Types and methods
 type Renderer
-pub fn Renderer::draw(Self, @scene.Scene, @scene.Rgba) -> Unit raise
+pub fn Renderer::draw(Self, @scene.Scene, @scene.Atlas, @scene.Rgba) -> Unit raise
 pub fn Renderer::format(Self) -> @wgpu_mbt.TextureFormat
 pub fn[W : @windowing.HasWindowHandle + @windowing.HasDisplayHandle] Renderer::new(W, UInt32, UInt32) -> Self raise
 pub fn Renderer::release(Self) -> Unit

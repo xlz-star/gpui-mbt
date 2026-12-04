@@ -17,6 +17,23 @@ pub let unbounded : Bounds
 // Errors
 
 // Types and methods
+type Atlas
+pub fn Atlas::insert(Self, Int32, Int32, BytesView) -> AtlasTile?
+pub fn Atlas::new(page_size? : Int32) -> Self
+pub fn Atlas::page_count(Self) -> Int32
+pub fn Atlas::page_pixels(Self, Int32) -> Bytes
+pub fn Atlas::page_size(Self) -> Int32
+pub fn Atlas::page_version(Self, Int32) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub(all) struct AtlasTile {
+  page : Int32
+  x : Int32
+  y : Int32
+  width : Int32
+  height : Int32
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) struct Bounds {
   x : Float
@@ -50,6 +67,14 @@ pub(all) struct Edges {
 pub fn Edges::all(Float) -> Self
 
 #derive(Eq, @debug.Debug)
+pub(all) struct MonochromeSprite {
+  bounds : Bounds
+  content_mask : Bounds
+  color : Rgba
+  tile : AtlasTile
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) struct PrimitiveBatch {
   kind : PrimitiveKind
   start : Int32
@@ -60,6 +85,7 @@ pub(all) struct PrimitiveBatch {
 pub(all) enum PrimitiveKind {
   Shadow
   Quad
+  MonochromeSprite(Int32)
 }
 
 #derive(Eq, @debug.Debug)
@@ -87,9 +113,11 @@ pub fn Scene::batches(Self) -> ArrayView[PrimitiveBatch]
 pub fn Scene::clear(Self) -> Unit
 pub fn Scene::insert_quad(Self, Quad) -> Unit
 pub fn Scene::insert_shadow(Self, Shadow) -> Unit
+pub fn Scene::insert_sprite(Self, MonochromeSprite) -> Unit
 pub fn Scene::new() -> Self
 pub fn Scene::quads(Self) -> ArrayView[Quad]
 pub fn Scene::shadows(Self) -> ArrayView[Shadow]
+pub fn Scene::sprites(Self) -> ArrayView[MonochromeSprite]
 
 #derive(Eq, @debug.Debug)
 pub(all) struct Shadow {

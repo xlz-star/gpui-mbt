@@ -59,10 +59,23 @@ pub fn Shadow::visible_bounds(self : Shadow) -> Bounds {
 }
 
 ///|
+/// 单色精灵：从图集取覆盖率，乘以 `color` 绘制（字形）。
+/// `bounds` 与 `tile` 尺寸一致，按 1:1 纹素对齐采样。
+#derive(Eq, Debug)
+pub(all) struct MonochromeSprite {
+  bounds : Bounds
+  content_mask : Bounds
+  color : Rgba
+  tile : AtlasTile
+}
+
+///|
 #derive(Eq, Debug)
 pub(all) enum PrimitiveKind {
   Shadow
   Quad
+  /// 参数是精灵所用的图集页；不同页的精灵不能合批。
+  MonochromeSprite(Int32)
 }
 
 ///|
@@ -83,12 +96,13 @@ pub(all) struct PrimitiveBatch {
 struct Scene {
   quads : Array[Quad]
   shadows : Array[Shadow]
+  sprites : Array[MonochromeSprite]
   batches : Array[PrimitiveBatch]
 }
 
 ///|
 pub fn Scene::new() -> Scene {
-  { quads: [], shadows: [], batches: [], }
+  { quads: [], shadows: [], sprites: [], batches: [], }
 }
 
 ///|
@@ -96,6 +110,7 @@ pub fn Scene::new() -> Scene {
 pub fn Scene::clear(self : Scene) -> Unit {
   self.quads.clear()
   self.shadows.clear()
+  self.sprites.clear()
   self.batches.clear()
 }
 
@@ -129,6 +144,16 @@ pub fn Scene::insert_shadow(self : Scene, shadow : Shadow) -> Unit {
 }
 
 ///|
+/// 追加一个单色精灵；完全被遮罩裁掉的直接丢弃。
+pub fn Scene::insert_sprite(self : Scene, sprite : MonochromeSprite) -> Unit {
+  if sprite.bounds.intersect(sprite.content_mask).is_empty() {
+    return
+  }
+  self.push_batch(MonochromeSprite(sprite.tile.page), self.sprites.length())
+  self.sprites.push(sprite)
+}
+
+///|
 pub fn Scene::quads(self : Scene) -> ArrayView[Quad] {
   self.quads[:]
 }
@@ -136,6 +161,11 @@ pub fn Scene::quads(self : Scene) -> ArrayView[Quad] {
 ///|
 pub fn Scene::shadows(self : Scene) -> ArrayView[Shadow] {
   self.shadows[:]
+}
+
+///|
+pub fn Scene::sprites(self : Scene) -> ArrayView[MonochromeSprite] {
+  self.sprites[:]
 }
 
 ///|

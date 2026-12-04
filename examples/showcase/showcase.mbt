@@ -3,11 +3,184 @@
 pub let width : Float = 640.0
 
 ///|
-pub let height : Float = 560.0
+pub let height : Float = 640.0
 
 ///|
-/// 以逻辑像素描述 M1 演示画面，按 `scale` 换算成设备像素写入场景。
-pub fn build(scene : @scene.Scene, scale : Float) -> Unit {
+/// 以逻辑像素描述演示画面，按 `scale` 换算成设备像素写入场景。
+/// 文字经 `text` 排版，字形放进 `atlas`。
+pub fn build(
+  scene : @scene.Scene,
+  text : @text.TextSystem,
+  atlas : @scene.Atlas,
+  scale : Float,
+) -> Unit {
+  build_shapes(scene, scale)
+  build_text(scene, text, atlas, scale)
+}
+
+///|
+/// 画一段文字：(`x`, `y`) 是文本块左上角的逻辑坐标。
+fn draw_text(
+  scene : @scene.Scene,
+  text : @text.TextSystem,
+  atlas : @scene.Atlas,
+  scale : Float,
+  content : String,
+  style : @text.TextStyle,
+  color : @scene.Rgba,
+  x : Float,
+  y : Float,
+  wrap_width? : Float,
+  content_mask~ : @scene.Bounds = @scene.unbounded,
+) -> @text.TextLayout {
+  let layout = text.layout(content, style, wrap_width?)
+  text.paint(
+    layout,
+    scene,
+    atlas,
+    x * scale,
+    y * scale,
+    scale,
+    color,
+    content_mask~,
+  )
+  layout
+}
+
+///|
+/// 在逻辑矩形 (`x`, `y`, `w`, `h`) 中居中画一行文字。
+fn draw_centered(
+  scene : @scene.Scene,
+  text : @text.TextSystem,
+  atlas : @scene.Atlas,
+  scale : Float,
+  content : String,
+  style : @text.TextStyle,
+  color : @scene.Rgba,
+  x : Float,
+  y : Float,
+  w : Float,
+  h : Float,
+) -> Unit {
+  let layout = text.layout(content, style)
+  let left = x + (w - layout.width()) / 2.0
+  let top = y + (h - layout.height()) / 2.0
+  text.paint(layout, scene, atlas, left * scale, top * scale, scale, color)
+}
+
+///|
+fn build_text(
+  scene : @scene.Scene,
+  text : @text.TextSystem,
+  atlas : @scene.Atlas,
+  scale : Float,
+) -> Unit {
+  let body = @text.TextStyle::new(font_size=14.0)
+  let label = @text.TextStyle::new(font_size=15.0, weight=600)
+  // 卡片里的按钮文字和正文（自动换行）
+  draw_centered(
+    scene,
+    text,
+    atlas,
+    scale,
+    "确认 OK",
+    label,
+    @scene.rgb(0xFFFFFFU),
+    64.0,
+    64.0,
+    120.0,
+    36.0,
+  )
+  draw_centered(
+    scene,
+    text,
+    atlas,
+    scale,
+    "取消 Cancel",
+    label,
+    @scene.rgb(0x2563EBU),
+    196.0,
+    64.0,
+    120.0,
+    36.0,
+  )
+  draw_text(
+    scene,
+    text,
+    atlas,
+    scale,
+    "GPUI 风格的 MoonBit UI 框架：文字由 moon_cosmic 排版，字形按设备像素光栅化后放进图集，再由 GPU 作为精灵绘制。",
+    body,
+    @scene.rgb(0x334155U),
+    64.0,
+    116.0,
+    wrap_width=272.0,
+  )
+  |> ignore
+  // 叠放卡片的标题
+  for i in 0..<3 {
+    let x : Float = 40.0 + Float::from_int(i) * 50.0
+    let y : Float = 360.0 + Float::from_int(i) * 30.0
+    draw_text(
+      scene,
+      text,
+      atlas,
+      scale,
+      "卡片 \{i + 1}",
+      label,
+      @scene.rgb(0x0F172AU),
+      x + 14.0,
+      y + 10.0,
+    )
+    |> ignore
+  }
+  // 被遮罩裁掉右半截的长文字
+  draw_text(
+    scene,
+    text,
+    atlas,
+    scale,
+    "这一行超出容器的文字会被内容遮罩裁掉 clipped",
+    @text.TextStyle::new(font_size=13.0),
+    @scene.rgb(0x1E293BU),
+    392.0,
+    426.0,
+    content_mask=@scene.Bounds::new(
+      380.0 * scale,
+      360.0 * scale,
+      200.0 * scale,
+      140.0 * scale,
+    ),
+  )
+  |> ignore
+  // 底部：不同字号、字重和中英混排
+  let heading = draw_text(
+    scene,
+    text,
+    atlas,
+    scale,
+    "中英混排 Typography 0123",
+    @text.TextStyle::new(font_size=24.0, weight=700),
+    @scene.rgb(0x0F172AU),
+    40.0,
+    540.0,
+  )
+  draw_text(
+    scene,
+    text,
+    atlas,
+    scale,
+    "The quick brown fox jumps over the lazy dog. 敏捷的棕色狐狸跳过了懒狗。",
+    @text.TextStyle::new(font_size=12.0),
+    @scene.rgba(0x475569FFU),
+    40.0,
+    540.0 + heading.height() + 4.0,
+  )
+  |> ignore
+}
+
+///|
+fn build_shapes(scene : @scene.Scene, scale : Float) -> Unit {
   let b = (x : Float, y : Float, w : Float, h : Float) => {
     @scene.Bounds::new(x * scale, y * scale, w * scale, h * scale)
   }

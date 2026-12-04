@@ -129,9 +129,11 @@ pub fn Renderer::format(self : Renderer) -> @wgpu.TextureFormat {
 
 ///|
 /// 先用 `background` 清屏，再按绘制顺序画出 `scene` 中的全部图元并呈现。
+/// 精灵引用的纹素来自 `atlas`，图集有变化的页会先上传。
 pub fn Renderer::draw(
   self : Renderer,
   scene : @scene.Scene,
+  atlas : @scene.Atlas,
   background : @scene.Rgba,
 ) -> Unit raise {
   if self.width == 0U || self.height == 0U {
@@ -140,7 +142,7 @@ pub fn Renderer::draw(
   let texture = self.acquire()
   let view = texture.create_view()
   let encoder = self.device.create_command_encoder()
-  self.scene_renderer.encode(encoder, view, scene, background)
+  self.scene_renderer.encode(encoder, view, scene, atlas, background)
   let commands = encoder.finish()
   self.scene_renderer.queue.submit_one(commands)
   let status = self.surface.present()

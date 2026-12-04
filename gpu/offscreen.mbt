@@ -1,10 +1,12 @@
 ///|
 /// 不需要窗口：把 `scene` 画到 `width` x `height` 设备像素的 RGBA8 纹理上并读回。
+/// 精灵引用的纹素来自 `atlas`。
 ///
 /// 返回逐行紧密排列的 RGBA 字节（sRGB 编码、非预乘），行从上到下。
 /// 用于截图测试和导出图片。
 pub fn render_offscreen(
   scene : @scene.Scene,
+  atlas : @scene.Atlas,
   background : @scene.Rgba,
   width : UInt32,
   height : UInt32,
@@ -46,7 +48,7 @@ pub fn render_offscreen(
   defer readback.release()
   let encoder = device.create_command_encoder()
   defer encoder.release()
-  renderer.encode(encoder, view, scene, background)
+  renderer.encode(encoder, view, scene, atlas, background)
   encoder.copy_texture_to_buffer_rgba8(texture, readback, width, height)
   let commands = encoder.finish()
   defer commands.release()

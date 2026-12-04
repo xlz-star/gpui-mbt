@@ -21,9 +21,20 @@ fn main {
   }
   let width = (@showcase.width * scale).to_int().reinterpret_as_uint()
   let height = (@showcase.height * scale).to_int().reinterpret_as_uint()
+  let text = @text.TextSystem::new()
+  if text.load_system_fonts() == 0 {
+    println("没有找到系统字体，文字不会显示")
+  }
+  let atlas = @scene.Atlas::new()
   let scene = @scene.Scene::new()
-  @showcase.build(scene, scale)
-  let rgba = @gpu.render_offscreen(scene, @scene.rgb(0xF1F5F9U), width, height) catch {
+  @showcase.build(scene, text, atlas, scale)
+  let rgba = @gpu.render_offscreen(
+    scene,
+    atlas,
+    @scene.rgb(0xF1F5F9U),
+    width,
+    height,
+  ) catch {
     err => {
       println("离屏渲染失败: \{err}")
       return
