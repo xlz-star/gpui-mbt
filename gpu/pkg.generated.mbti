@@ -1,0 +1,30 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "local/gpui-mbt/gpu"
+
+import {
+  "Milky2018/wgpu_mbt",
+  "Milky2018/windowing",
+  "moonbitlang/core/debug",
+}
+
+// Values
+
+// Errors
+#derive(@debug.Debug)
+pub suberror RendererError {
+  SurfaceConfigureFailed
+  SurfaceAcquireFailed(UInt32)
+  SurfacePresentFailed(UInt32)
+}
+
+// Types and methods
+type Renderer
+pub fn Renderer::clear(Self, Float, Float, Float, Float) -> Unit raise
+pub fn Renderer::format(Self) -> @wgpu_mbt.TextureFormat
+pub fn[W : @windowing.HasWindowHandle + @windowing.HasDisplayHandle] Renderer::new(W, UInt32, UInt32) -> Self raise
+pub fn Renderer::release(Self) -> Unit
+pub fn Renderer::resize(Self, UInt32, UInt32) -> Unit raise
+
+// Type aliases
+
+// Traits

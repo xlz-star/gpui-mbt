@@ -1,0 +1,19 @@
+name = "local/gpui-mbt"
+
+version = "0.1.0"
+
+readme = "README.md"
+
+license = "Apache-2.0"
+
+keywords = [ "gui", "ui", "gpui", "wgpu" ]
+
+description = "GPUI-style GPU-accelerated UI framework for MoonBit"
+
+preferred_target = "native"
+
+import {
+  "Milky2018/window@0.6.2",
+  "Milky2018/windowing@0.1.2",
+  "Milky2018/wgpu_mbt@0.16.2",
+}

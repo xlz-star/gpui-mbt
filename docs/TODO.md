@@ -1,0 +1,106 @@
+# gpui-mbt 待办事项
+
+参考 Zed 的 GPUI 早期版本，用 MoonBit 实现跨平台桌面 UI 框架。MVP 只承诺 macOS，
+Windows / Linux / Web 留好接口，后续再接。
+
+## 参考版本
+
+| 提交 | 日期 | 用途 |
+|---|---|---|
+| [`b2efec982`](https://github.com/zed-industries/zed/tree/b2efec982/crates/gpui) | 2024-01-03 | 整体骨架：app、entity_map、element、div、taffy、scene、text_system、key_dispatch、keymap；只有 macOS，代码最少 |
+| `4700d3372`（#9012） | 2024-03-11 | 用 hitbox 取代 z-index（修闪烁和命中测试） |
+| `6a7761e62`（#10979） | 2024-04-25 | Element 三阶段定型：`request_layout` / `prepaint` / `paint` |
+
+骨架读 `b2efec982`，Element trait 按 `6a7761e62` 的三阶段写。
+
+## 已定的选择
+
+- 窗口、事件、输入法：`Milky2018/window`（只支持 macOS，和 `wgpu_mbt` 共用 `Milky2018/windowing` 句柄类型，不需要适配层）
+- GPU：`Milky2018/wgpu_mbt`（wgpu-native v29，默认静态链接）
+- 响应式：照 GPUI 的 Entity + `notify` 自己写，不用 signal 库
+- `gpu` 包只依赖 `windowing` 的句柄 trait，不直接依赖窗口库，方便以后换成 `wzzc-dev/window` 或自写后端
+
+## 依赖选型
+
+| 层 | 包 | 说明 |
+|---|---|---|
+| 窗口 / 事件 / IME | `Milky2018/window` 0.6.2 | macOS 已实现 NSTextInputClient：`setMarkedText` → `Ime::Preedit`，`insertText` → `Ime::Commit` |
+| GPU | `Milky2018/wgpu_mbt` 0.16.2 | macOS 正式，Linux / Windows 实验性 |
+| 布局 | `Milky2018/moon_taffy` 0.5.3 | taffy 0.5.2 移植，上游测试全部通过 |
+| 文本 | `Milky2018/moon_cosmic` 0.3.10 | cosmic-text 移植：塑形、换行、BiDi、光栅缓存、编辑器原语 |
+| 字形簇 | `moonbit-community/unicode-segmentation` | 光标按字形簇移动 |
+| 剪贴板 | `moonbit-community/clipboard` | macOS 走 `pbcopy` / `pbpaste` |
+| 无障碍 | `Milky2018/moon_accesskit` | 只有数据模型，MVP 之后再接 |
+
+## 里程碑
+
+### M0 窗口 + wgpu 清屏 ✅
+
+- [x] 工程骨架：`moon.mod`、`gpu` 包、`examples/hello_window`
+- [x] `Renderer`：创建 surface / adapter / device，配置交换链，清屏并呈现
+- [x] 改尺寸、缩放变化时同步 CAMetalLayer 并重配交换链
+- [x] 交换链过期 / 丢失时重配并重试一次；最小化（尺寸为 0）时跳过绘制
+- [x] 实机运行截图确认：800×600 和脚本改成 500×350 后都整块填满
+- [ ] 手动拖动窗口边框，确认改尺寸过程中不闪烁
+- [ ] 确认左键点击切换背景色生效
+
+### M1 Scene + Quad / Shadow 管线
+
+- [ ] `Scene`：图元收集、按绘制顺序排序、同类合批
+- [ ] Quad 图元：背景色、边框、圆角，WGSL SDF 着色器
+- [ ] Shadow 图元：SDF 模糊阴影
+- [ ] content mask 裁剪
+- [ ] 定下颜色空间约定（目前交换链是 sRGB 格式，传入值按线性处理）
+- 验收：圆角、边框、阴影截图正确
+
+### M2 文本
+
+- [ ] 接入 `moon_cosmic`：字体加载、塑形、换行、回退字体
+- [ ] 系统字体发现（macOS 先找 PingFang 等），或打包内置字体
+- [ ] 字形图集（atlas）+ MonochromeSprite 管线
+- [ ] 行排版结果缓存
+- 验收：中英混排渲染正确；排 1 万字形的耗时有基准数据
+
+### M3 Element + div + 布局
+
+- [ ] `Element` trait 三阶段：`request_layout` / `prepaint` / `paint`
+- [ ] `AnyElement`、`IntoElement`、`Render`、`RenderOnce`、`ParentElement`
+- [ ] 接入 `moon_taffy`
+- [ ] `div` 和样式 builder：flex、padding / margin / gap、背景、边框、圆角、阴影、`overflow_hidden`、纵向滚动
+- [ ] `text` 元素：单一样式、自动换行
+- 验收：嵌套 flex 布局正确
+
+### M4 状态 + 事件
+
+- [ ] `App`、`Entity<T>`、`Context`、`WeakEntity`
+- [ ] `notify` / `observe` / `emit` / `subscribe`，update 结束时统一 flush effect 队列
+- [ ] 只在 notify 后重建 element 树并重绘
+- [ ] hitbox 命中测试；鼠标 down / up / click / hover / move / wheel，捕获和冒泡两个阶段
+- [ ] `FocusHandle`、`on_key_down`、Tab 切换焦点
+- [ ] action + 代码内配置的 keymap，沿焦点路径分发
+- [ ] 测量每帧重建 element 树的开销
+- 验收：计数器 demo 可用
+
+### M5 文本输入
+
+- [ ] 单行 `TextInput`：光标、选区、按字形簇移动
+- [ ] 复制、剪切、粘贴
+- [ ] IME 预编辑显示、提交、候选框定位（`request_ime_update` 上报光标矩形）
+- 验收：待办 demo（输入框 + 列表 + 按钮）能用拼音输入中文
+
+## MVP 之后
+
+- Path 图元与矢量图标、图片、下划线
+- 动画、虚拟列表、view 缓存
+- 多窗口、菜单、托盘
+- 后台线程执行器
+- 无障碍（AccessKit 平台适配）
+- Windows / Linux 后端（切到 `wzzc-dev/window` 或自写）、Web 后端（WebGPU）
+- 多行编辑器、富文本、主题系统
+
+## 风险
+
+- Windows / Linux 上窗口库和 wgpu 都不稳定，MVP 只承诺 macOS
+- 纯 MoonBit 文本塑形的速度、GC 下每帧重建 element 树的开销都未测，M2、M4 各测一次
+- 生态里已有同类项目：`wzzc-dev/moui`（window + wgpu/skia/metal）、`laplaceliu/tycho_ui`（Flutter 三棵树）；
+  本项目的差异点是 GPUI 式设计（Entity、每帧重建 element、三阶段、SDF Scene）和编辑器类应用支持（action、keymap）

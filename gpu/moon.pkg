@@ -1,0 +1,6 @@
+import {
+  "Milky2018/wgpu_mbt" @wgpu,
+  "Milky2018/windowing",
+}
+
+supported_targets = "native"
