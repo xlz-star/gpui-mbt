@@ -27,7 +27,7 @@ Windows / Linux / Web 留好接口，后续再接。
 | 窗口 / 事件 / IME | `Milky2018/window` 0.6.2 | macOS 已实现 NSTextInputClient：`setMarkedText` → `Ime::Preedit`，`insertText` → `Ime::Commit`。打过补丁的副本放在 `vendor/window`（`unmarkText` 按原样提交预编辑文字，见 M5） |
 | GPU | `Milky2018/wgpu_mbt` 0.16.2 | macOS 正式，Linux / Windows 实验性 |
 | 布局 | `Milky2018/chicle` 0.6.5 | 同一作者在 moon_taffy 之后的版本，API 相同。moon_taffy 0.5.3 在当前工具链上编译不过（`impl` 方法不能再直接当方法调用）。打过补丁的副本放在 `vendor/chicle`，通过 `moon.work` 取代注册表版本（见 M4） |
-| 文本 | `Milky2018/moon_cosmic` 0.3.10 | cosmic-text 移植：塑形、换行、BiDi、光栅缓存、编辑器原语。打过补丁的副本放在 `vendor/moon_cosmic`（`Attrs::optical_size` 设置 `opsz` 轴，见 M2） |
+| 文本 | `Milky2018/moon_cosmic` 0.3.10 | cosmic-text 移植：塑形、换行、BiDi、光栅缓存、编辑器原语。打过补丁的副本放在 `vendor/moon_cosmic`（`Attrs::optical_size` 设置 `opsz` 轴；折行在 UAX #14 断点处切词，见 M2） |
 | 字形簇 | `moonbit-community/unicode-segmentation` | 光标按字形簇移动 |
 | 剪贴板 | `moonbit-community/clipboard` | macOS 走 `pbcopy` / `pbpaste` |
 | 无障碍 | `Milky2018/moon_accesskit` | 只有数据模型，MVP 之后再接 |
@@ -61,8 +61,8 @@ Windows / Linux / Web 留好接口，后续再接。
 
 - [x] `text` 包接入 `moon_cosmic`：字体加载、塑形、按字符回退字体（拉丁用 SF，汉字回退到苹方）
 - [x] macOS 系统字体发现：`SFNS.ttf` + 在 `AssetsV2` 下搜索苹方，找不到时退回冬青黑体 / 华文黑体
-- [x] 自己做折行（`text/wrap.mbt`）：断点取 UAX #14，汉字间可断、标点避头尾，超长单词按字形断开。
-  moon_cosmic 自带的折行只在空格处断开，连续汉字无法换行，所以只用它塑形
+- [x] 折行用 moon_cosmic（`Wrap::WordOrGlyph`）：断点取 UAX #14，汉字间可断、标点避头尾，超长单词按字形断开。
+  移植版原先只在空白处切词，连续汉字整串挪行；`vendor/moon_cosmic` 补丁让折行在 UAX #14 断点处切词，和上游 cosmic-text 一致（应提给上游）
 - [x] 塑形和排版分两级缓存，按帧轮换（`FrameCache`，每帧末调用 `finish_frame`）；只改宽度时复用塑形结果
 - [x] 单通道字形图集（`scene.Atlas`）：货架分配、多页、页版本号，渲染器整页同步到 R8 纹理
 - [x] `MonochromeSprite` 图元 + 精灵管线：字形按设备像素光栅化（1/4 像素水平子像素定位），`textureLoad` 1:1 取值，支持内容遮罩
@@ -74,14 +74,18 @@ Windows / Linux / Web 留好接口，后续再接。
 | 加载系统字体（SF + 苹方，25 个字体） | 约 25 ms |
 | 首次排版（含字体回退等缓存预热） | 约 70 ms |
 | 换一段新文本排版（塑形 + 折行） | 约 50 ms |
-| 只改宽度重新折行（复用塑形） | 0.3 ms |
+| 只改宽度重新折行（复用塑形） | 约 0.85 ms（改用 moon_cosmic 折行前 0.3 ms） |
 | 命中缓存的排版 | 0.01 ms |
 | 首次绘制（光栅化进图集） | 约 8 ms |
 | 再次绘制（字形已在图集中） | 约 0.9 ms |
 
 - [x] 彩色 emoji：`PolychromeSprite` 图元 + 彩色精灵管线，图集增加 RGBA 页（sRGB 编码、非预乘）；Apple Color Emoji（sbix，约 190 MB）在文本里第一次出现 emoji 时才加载（debug 约 90 ms）；肤色修饰、国旗、ZWJ 序列由塑形合成；真实窗口粘贴验证
   - moon_swash 把 sbix 位图左下角原点的 `originOffsetY` 当成了顶边，emoji 会画到基线下面；文字层对彩色位图按 `top + height` 换算（应提给上游）
-- [ ] 从右到左文字：自己的折行只处理从左到右的字形顺序
+- [x] 从右到左文字：段落方向和行内混排按 UAX #9 由 moon_cosmic 处理，字形按显示顺序给出
+  - 光标位置和点击定位按字形的 bidi level 判断逻辑起点（奇数 level 起点在右边），两者互逆
+  - 从右到左的段落贴容器右边缘（有折行宽度时取折行宽度）
+  - 希伯来文（SF Hebrew）、阿拉伯文（SF Arabic）字体和 emoji 一样，文本里第一次用到时才加载
+  - 展示页说明卡片加了中文嵌希伯来文、阿拉伯文折行两个示例，离屏截图验证
 - [x] 小字号偏紧：已核实是两个原因叠加。SF 是可变字体，`opsz` 轴默认取 28，小字号时字形应当更宽；另外 CoreText 会按 `trak` 表随字号调整字距，我们原先两样都没做，12px 时宽度窄约 13%。现在的做法：
   - `vendor/moon_cosmic` 补丁：`Attrs::optical_size` 一路传到 `LayoutGlyph` 和 `CacheKey`，塑形和光栅化都按它设置 `opsz`（应提给上游）
   - `text/tracking.mbt` 解析默认字体的 `trak` 表，按字号插值得到字间距

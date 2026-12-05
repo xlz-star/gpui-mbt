@@ -62,7 +62,8 @@ See [docs/TODO.md](docs/TODO.md) for the roadmap.
 - `vendor/window`: patched copy of `Milky2018/window` (`unmarkText` commits
   the marked text instead of dropping it).
 - `vendor/moon_cosmic`: patched copy of `Milky2018/moon_cosmic`
-  (`Attrs::optical_size` drives the `opsz` axis in shaping and rasterization).
+  (`Attrs::optical_size` drives the `opsz` axis in shaping and rasterization;
+  word wrapping splits words at UAX #14 break opportunities).
 - `examples/showcase`: the demo views (component showcase, counter, todo)
   shared by the examples.
 - `examples/hello_window`: shows the showcase in a window.

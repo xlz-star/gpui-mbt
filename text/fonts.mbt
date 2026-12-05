@@ -13,8 +13,44 @@ let mac_cjk_fallbacks : Array[String] = [
 ]
 
 ///|
-/// macOS 的彩色 emoji 字体（sbix 位图）。
-let mac_emoji_font : String = "/System/Library/Fonts/Apple Color Emoji.ttc"
+/// 按需加载的回退字体：文本里第一次出现 `covers` 认可的字符时才加载。
+priv struct PendingFont {
+  path : String
+  covers : (Int32) -> Bool
+}
+
+///|
+/// macOS 的回退字体，都在文本里第一次用到时才加载。彩色 emoji 字体（sbix
+/// 位图）约 190 MB；希伯来文和阿拉伯文 SF 不包含，没有它们会画成方块。
+let mac_pending_fonts : Array[PendingFont] = [
+  { path: "/System/Library/Fonts/Apple Color Emoji.ttc", covers: is_emoji, },
+  { path: "/System/Library/Fonts/SFHebrew.ttf", covers: is_hebrew, },
+  { path: "/System/Library/Fonts/SFArabic.ttf", covers: is_arabic, },
+]
+
+///|
+/// 通常按 emoji 显示的字符（表情、符号、旗帜、肤色、ZWJ 序列等）。
+fn is_emoji(code : Int32) -> Bool {
+  (code >= 0x1F000 && code <= 0x1FAFF) ||
+  (code >= 0x2600 && code <= 0x27BF) ||
+  (code >= 0x2B00 && code <= 0x2BFF) ||
+  (code >= 0x2300 && code <= 0x23FF) ||
+  code == 0xFE0F
+}
+
+///|
+fn is_hebrew(code : Int32) -> Bool {
+  (code >= 0x0590 && code <= 0x05FF) || (code >= 0xFB1D && code <= 0xFB4F)
+}
+
+///|
+fn is_arabic(code : Int32) -> Bool {
+  (code >= 0x0600 && code <= 0x06FF) ||
+  (code >= 0x0750 && code <= 0x077F) ||
+  (code >= 0x08A0 && code <= 0x08FF) ||
+  (code >= 0xFB50 && code <= 0xFDFF) ||
+  (code >= 0xFE70 && code <= 0xFEFF)
+}
 
 ///|
 /// 在 `AssetsV2/com_apple_MobileAsset_Font*/<哈希>.asset/AssetData/` 下找苹方。
@@ -46,7 +82,8 @@ fn TextSystem::load_font_file(self : TextSystem, path : String) -> Bool {
 ///|
 /// 加载 macOS 系统字体：SF（拉丁文字）和苹方（中文），苹方缺失时退回
 /// 冬青黑体或华文黑体。加载到 SF 时把它设为默认字体。返回成功加载的文件数。
-/// 彩色 emoji 字体只记下路径，文本里第一次出现 emoji 时再加载（不计入返回值）。
+/// emoji、希伯来文和阿拉伯文字体只记下路径，文本里第一次用到时再加载（不计入
+/// 返回值）。
 pub fn TextSystem::load_system_fonts(self : TextSystem) -> Int32 {
   let mut loaded = 0
   let sf = Some(@fs.read_file_to_bytes(mac_ui_font)) catch { _ => None }
@@ -66,8 +103,10 @@ pub fn TextSystem::load_system_fonts(self : TextSystem) -> Int32 {
       break
     }
   }
-  if @fs.path_exists(mac_emoji_font) {
-    self.emoji_font = Some(mac_emoji_font)
+  for font in mac_pending_fonts {
+    if @fs.path_exists(font.path) {
+      self.pending_fonts.push(font)
+    }
   }
   loaded
 }

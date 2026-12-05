@@ -1,7 +1,7 @@
 import {
   "local/gpui-mbt/scene",
   "Milky2018/moon_cosmic" @cosmic,
-  "Milky2018/moon_cosmic/linebreak",
+  "moonbitlang/core/float",
   "moonbitlang/core/hashmap",
   "moonbitlang/x/fs",
 }

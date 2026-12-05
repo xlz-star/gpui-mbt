@@ -44,30 +44,22 @@ priv struct LayoutKey {
 }
 
 ///|
-/// 一个硬换行段落的塑形结果（不限宽，一行到底）。
-priv struct ShapedLine {
-  text : String
-  /// 段落在整段文本中的起点（UTF-16 偏移）；字形的 `start` / `end` 相对段落。
-  offset : Int32
-  glyphs : Array[@cosmic.LayoutGlyph]
-  /// 基线到行顶的距离。
-  ascent : Float
-  width : Float
-}
-
-///|
 priv struct LaidLine {
   /// 行顶相对文本块顶部的距离（逻辑像素）。
   top : Float
   /// 基线相对文本块顶部的距离（逻辑像素）。
   baseline : Float
-  /// 行首字形在塑形结果中的 x；绘制时减去它，让每行从左边缘开始。
+  /// 绘制时字形 x 要减去的量：从左到右的行贴左边缘，从右到左的行贴右边缘
+  /// （有折行宽度时取折行宽度，即容器宽度；否则取最宽一行）。
   x : Float
+  /// 所在段落从右到左（段落方向由第一个强方向字符决定）。
+  rtl : Bool
   /// 本行所在段落在整段文本中的起点（UTF-16 偏移）。
   offset : Int32
-  /// 本行覆盖的文本范围（UTF-16 偏移，相对整段文本）。
+  /// 本行第一个字符的偏移（UTF-16，相对整段文本）。
   start : Int32
-  end : Int32
+  /// 按显示顺序（从左到右）排列的字形；`start` / `end` 相对段落。从右到左的
+  /// 字形（bidi level 为奇数）逻辑起点在右边。
   glyphs : ArrayView[@cosmic.LayoutGlyph]
 }
 
@@ -106,7 +98,7 @@ pub fn TextLayout::line_height(self : TextLayout) -> Float {
 
 ///|
 /// 文本偏移 `index`（UTF-16）处的光标位置：(x, 所在行的行顶 y)，相对文本块左上角。
-/// 落在换行处的偏移算到下一行行首。
+/// 落在换行处的偏移算到下一行行首。从右到左的文字里，字符的起点在字形右边。
 pub fn TextLayout::position_for_index(
   self : TextLayout,
   index : Int32,
@@ -123,27 +115,40 @@ pub fn TextLayout::position_for_index(
 
 ///|
 fn line_x_for_index(line : LaidLine, index : Int32) -> Float {
+  guard !line.glyphs.is_empty() else { return 0.0 }
+  // 偏移正好在某个字形末尾时光标贴着该字形的逻辑终点
+  let mut after : Float? = None
+  let mut left = line.glyphs[0].x
+  let mut right = left
   for g in line.glyphs {
     let start = line.offset + g.start
     let end = line.offset + g.end
-    if index < start {
-      return g.x - line.x
-    }
-    if index < end {
+    let rtl = g.level % 2 == 1
+    if index >= start && index < end {
       // 一个字形对应多个字符（连字等）时按比例分
-      let ratio = Float::from_int(index - start) / Float::from_int(end - start)
-      return g.x - line.x + g.w * ratio
+      let along = g.w *
+        Float::from_int(index - start) /
+        Float::from_int(end - start)
+      return (if rtl { g.x + g.w - along } else { g.x + along }) - line.x
     }
+    if index == end {
+      after = Some(if rtl { g.x } else { g.x + g.w })
+    }
+    left = left.min(g.x)
+    right = right.max(g.x + g.w)
   }
-  match line.glyphs.last() {
-    Some(g) => g.x - line.x + g.w
-    None => 0.0
+  if after is Some(x) {
+    return x - line.x
   }
+  // 不在本行任何字形上（折行处被吞掉的空格等）：取行的逻辑起点或终点
+  let at_start = index <= line.start
+  (if at_start != line.rtl { left } else { right }) - line.x
 }
 
 ///|
 /// 离 (`x`, `y`)（相对文本块左上角）最近的光标位置，返回文本偏移（UTF-16）。
-/// 点在字形左半边时光标落在字形前，右半边时落在字形后。
+/// 取水平方向最近的字形：点在它的逻辑前半部分时光标落在字形前，后半部分时
+/// 落在字形后（从右到左的字形，前半部分在右边）。
 pub fn TextLayout::index_for_position(
   self : TextLayout,
   x : Float,
@@ -156,12 +161,26 @@ pub fn TextLayout::index_for_position(
     0
   }
   let line = self.lines[row.clamp(min=0, max=self.lines.length() - 1)]
+  guard !line.glyphs.is_empty() else { return line.start }
+  let mut best = line.glyphs[0]
+  let mut best_distance = @float.infinity
   for g in line.glyphs {
-    if x < g.x - line.x + g.w / 2.0 {
-      return line.offset + g.start
+    let left = g.x - line.x
+    let distance = if x < left {
+      left - x
+    } else if x > left + g.w {
+      x - left - g.w
+    } else {
+      0.0
+    }
+    if distance < best_distance {
+      best = g
+      best_distance = distance
     }
   }
-  line.end
+  let left_half = x < best.x - line.x + best.w / 2.0
+  let rtl = best.level % 2 == 1
+  line.offset + (if left_half != rtl { best.start } else { best.end })
 }
 
 ///|
@@ -185,11 +204,11 @@ struct TextSystem {
   scaler : @cosmic.SwashCache
   /// 光栅化结果缓存；`None` 表示该字形没有可绘制的像素（空格等）。
   glyphs : @hashmap.HashMap[@cosmic.CacheKey, GlyphTile?]
-  shapes : FrameCache[ShapeKey, Array[ShapedLine]]
+  shapes : FrameCache[ShapeKey, @cosmic.Buffer]
   layouts : FrameCache[LayoutKey, TextLayout]
-  /// 彩色 emoji 字体的路径。字体很大（macOS 上约 190 MB），文本里第一次出现
-  /// emoji 时才加载
-  mut emoji_font : String?
+  /// 还没加载的回退字体，文本里第一次出现它覆盖的字符时才加载（见
+  /// `load_system_fonts`）
+  pending_fonts : Array[PendingFont]
   /// 默认字体的 `trak` 字距表，见 `tracking.mbt`
   mut tracking : Tracking?
 }
@@ -203,7 +222,7 @@ pub fn TextSystem::new() -> TextSystem {
     glyphs: @hashmap.HashMap([]),
     shapes: FrameCache::new(),
     layouts: FrameCache::new(),
-    emoji_font: None,
+    pending_fonts: [],
     tracking: None,
   }
 }
@@ -244,7 +263,10 @@ fn TextSystem::attrs(self : TextSystem, style : TextStyle) -> @cosmic.Attrs {
 }
 
 ///|
-/// 排版 `text`。给出 `wrap_width` 时自动换行（断点规则见 `wrap_glyphs`）。
+/// 排版 `text`。给出 `wrap_width` 时自动换行：断点取自 UAX #14（拉丁文字在
+/// 词间断开，汉字之间可以断开，避头尾由断行算法处理），一个词比整行还宽时
+/// 在字形之间断开；行尾空格不计入宽度。混排方向按 UAX #9 逐行重排。
+///
 /// 同一帧或上一帧排过的相同文本直接复用；只有宽度变了时复用塑形结果，只重新折行。
 pub fn TextSystem::layout(
   self : TextSystem,
@@ -258,46 +280,48 @@ pub fn TextSystem::layout(
       let shaped = self.shapes.get_or_insert({ text, style, }, () => {
         self.shape(text, style)
       })
-      lay_out(shaped, style.line_height, wrap_width)
+      self.lay_out(shaped, text, style.line_height, wrap_width)
     },
   )
 }
 
 ///|
-/// 用 moon_cosmic 塑形，不限宽。
-///
-/// 不用 moon_cosmic 的折行：它只在空格处断开，连续的汉字无法换行。
+/// 用 moon_cosmic 塑形（不限宽）。返回的 Buffer 换宽度重新折行时复用塑形结果。
 fn TextSystem::shape(
   self : TextSystem,
   text : String,
   style : TextStyle,
-) -> Array[ShapedLine] {
-  if self.emoji_font is Some(path) && contains_emoji(text) {
-    self.emoji_font = None
-    self.load_font_file(path) |> ignore
-  }
-  let buffer = @cosmic.Buffer::new(
-      @cosmic.Metrics::new(style.font_size, style.line_height),
-    )
-    .set_wrap(None)
-    .set_text(text, @cosmic.AttrsList::new(self.attrs(style)), Advanced)
-    .layout_all_with_font_system(self.font_system)
-  // 段落之间隔着换行符；按顺序在原文里找出每个段落的起点
-  let mut offset = 0
-  buffer
-  .layout_runs()
-  .map(run => {
-    let start = offset
-    offset = skip_line_ending(text, start + run.text.length())
-    {
-      text: run.text,
-      offset: start,
-      glyphs: run.glyphs,
-      ascent: run.line_y - run.line_top,
-      width: run.line_w,
+) -> @cosmic.Buffer {
+  self.load_pending_fonts(text)
+  @cosmic.Buffer::new(@cosmic.Metrics::new(style.font_size, style.line_height))
+  .set_wrap(WordOrGlyph)
+  .set_text(text, @cosmic.AttrsList::new(self.attrs(style)), Advanced)
+  .layout_all_with_font_system(self.font_system)
+}
+
+///|
+/// 加载 `text` 用得到、还没加载的回退字体。
+fn TextSystem::load_pending_fonts(self : TextSystem, text : String) -> Unit {
+  let mut i = 0
+  while i < self.pending_fonts.length() {
+    let font = self.pending_fonts[i]
+    if text.iter().any(c => (font.covers)(c.to_int())) {
+      self.pending_fonts.remove(i) |> ignore
+      self.load_font_file(font.path) |> ignore
+    } else {
+      i += 1
     }
-  })
-  .to_array()
+  }
+}
+
+///|
+fn is_blank_unit(text : String, index : Int32) -> Bool {
+  guard index >= 0 && index < text.length() else { return false }
+  match text.code_unit_at(index) {
+    // 空格、制表符、不换行空格、全角空格
+    0x20 | 0x09 | 0xA0 | 0x3000 => true
+    _ => false
+  }
 }
 
 ///|
@@ -317,47 +341,91 @@ fn skip_line_ending(text : String, i : Int32) -> Int32 {
 }
 
 ///|
-/// 把塑形结果按 `wrap_width` 折行并排成行；所有行等高。
-fn lay_out(
-  shaped : Array[ShapedLine],
+/// 按 `wrap_width` 折行并排成行；所有行等高。从左到右的行贴左边缘，从右到左
+/// 的行贴右边缘：有折行宽度时是容器的右边缘，否则是最宽一行的右边缘。
+fn TextSystem::lay_out(
+  self : TextSystem,
+  shaped : @cosmic.Buffer,
+  text : String,
   line_height : Float,
   wrap_width : Float?,
 ) -> TextLayout {
-  let lines = []
+  let runs = shaped
+    .set_size(wrap_width, None)
+    .layout_all_with_font_system(self.font_system)
+    .layout_runs()
+    .to_array()
+  // 先求每行的范围和可见宽度（行尾空格不算），最宽的一行决定右边缘
+  let extents : Array[(Float, Float)] = []
   let mut width : Float = 0.0
-  for paragraph in shaped {
-    let wrapped = match wrap_width {
-      Some(max_width) =>
-        wrap_glyphs(paragraph.text, paragraph.glyphs, max_width)
-      None =>
-        [
-          {
-            start: 0,
-            end: paragraph.glyphs.length(),
-            x: 0.0,
-            width: paragraph.width,
-          },
-        ]
-    }
-    for line in wrapped {
-      let top = Float::from_int(lines.length()) * line_height
-      let glyphs = paragraph.glyphs[line.start:line.end]
-      let (start, end) = match (glyphs.get(0), glyphs.last()) {
-        (Some(first), Some(last)) =>
-          (paragraph.offset + first.start, paragraph.offset + last.end)
-        _ => (paragraph.offset, paragraph.offset)
+  for run in runs {
+    let mut left = @float.infinity
+    let mut right = -@float.infinity
+    let mut visible_left = @float.infinity
+    let mut visible_right = -@float.infinity
+    for g in run.glyphs {
+      left = left.min(g.x)
+      right = right.max(g.x + g.w)
+      if !is_blank_unit(run.text, g.start) {
+        visible_left = visible_left.min(g.x)
+        visible_right = visible_right.max(g.x + g.w)
       }
-      lines.push({
-        top,
-        baseline: top + paragraph.ascent,
-        x: line.x,
-        offset: paragraph.offset,
-        start,
-        end,
-        glyphs,
-      })
-      width = width.max(line.width)
     }
+    let line_width : Float = if visible_right < visible_left {
+      0.0
+    } else if run.rtl {
+      right - visible_left
+    } else {
+      visible_right - left
+    }
+    width = width.max(line_width)
+    extents.push((left, right))
+  }
+  // 文本元素按自己的宽度折行，从右到左的行要贴元素的右边缘，而不是最宽
+  // 一行的右边缘；只求最小内容宽度（折行宽度 0）时退回最宽一行
+  let right_edge = match wrap_width {
+    Some(w) => w.max(width)
+    None => width
+  }
+  let lines = []
+  // 段落之间隔着换行符；按顺序在原文里找出每个段落的起点
+  let mut paragraph = -1
+  let mut paragraph_len = 0
+  let mut offset = 0
+  for i, run in runs {
+    if run.line_i != paragraph {
+      if paragraph >= 0 {
+        offset = skip_line_ending(text, offset + paragraph_len)
+      }
+      paragraph = run.line_i
+      paragraph_len = run.text.length()
+    }
+    let top = Float::from_int(i) * line_height
+    let (left, right) = extents[i]
+    let x : Float = if run.glyphs.is_empty() {
+      0.0
+    } else if run.rtl {
+      right - right_edge
+    } else {
+      left
+    }
+    let mut start = if run.glyphs.is_empty() {
+      offset
+    } else {
+      offset + paragraph_len
+    }
+    for g in run.glyphs {
+      start = start.min(offset + g.start)
+    }
+    lines.push({
+      top,
+      baseline: top + run.line_y - run.line_top,
+      x,
+      rtl: run.rtl,
+      offset,
+      start,
+      glyphs: run.glyphs[:],
+    })
   }
   {
     lines,
@@ -444,19 +512,4 @@ pub fn TextSystem::paint(
       }
     }
   }
-}
-
-///|
-/// 文本里有没有通常按 emoji 显示的字符（表情、符号、旗帜、肤色、ZWJ 序列等）。
-fn contains_emoji(text : String) -> Bool {
-  text
-  .iter()
-  .any(c => {
-    let code = c.to_int()
-    (code >= 0x1F000 && code <= 0x1FAFF) ||
-    (code >= 0x2600 && code <= 0x27BF) ||
-    (code >= 0x2B00 && code <= 0x2BFF) ||
-    (code >= 0x2300 && code <= 0x23FF) ||
-    code == 0xFE0F
-  })
 }

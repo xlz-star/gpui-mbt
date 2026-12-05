@@ -650,14 +650,24 @@ priv struct VisualRangeLayout {
 }
 
 ///|
+/// 把塑形结果按方向分段，每段再切成词。`split_at_line_breaks` 为真时
+/// （gpui-mbt 补丁），非空白的词还会在 UAX #14 允许断开的位置切开，和上游
+/// cosmic-text 一样：汉字之间、拉丁单词与紧跟的汉字之间都可以折行。原先只按
+/// 空白切，一串汉字被当成一个词，放不下时整串挪到下一行再按字形硬拆。
 fn build_wrap_spans_from_shape(
   text : String,
   shape : ShapeLine,
   font_size : Float,
   cell_w : Float,
+  split_at_line_breaks~ : Bool = false,
 ) -> Array[WrapSpanLayout] {
   let spans : Array[WrapSpanLayout] = []
   let n = shape.glyphs.length()
+  let breaks = if split_at_line_breaks {
+    wrap_break_positions(text)
+  } else {
+    FixedArray::make(0, false)
+  }
   let mut span_start = 0
   while span_start < n {
     let level = shape.glyphs[span_start].level
@@ -676,7 +686,10 @@ fn build_wrap_spans_from_shape(
       } else {
         let word_start = i
         let mut w = 0.0F
-        while i < span_end && !layout_glyph_is_blank(text, shape.glyphs[i]) {
+        while i < span_end &&
+              !layout_glyph_is_blank(text, shape.glyphs[i]) &&
+              !(i > word_start &&
+              wrap_break_between(breaks, shape.glyphs[i - 1], shape.glyphs[i])) {
           w = w + glyph_layout_width(shape.glyphs[i], font_size, cell_w)
           i = i + 1
         }
@@ -687,6 +700,30 @@ fn build_wrap_spans_from_shape(
     span_start = span_end
   }
   spans
+}
+
+///|
+/// UAX #14 允许断开的位置（UTF-16 偏移，在该偏移之前断开），gpui-mbt 补丁。
+fn wrap_break_positions(text : String) -> FixedArray[Bool] {
+  let allowed = FixedArray::make(text.length() + 1, false)
+  for b in @linebreak.linebreaks(text) {
+    if !(b.1 is Prohibited) && b.0 >= 0 && b.0 <= text.length() {
+      allowed[b.0] = true
+    }
+  }
+  allowed
+}
+
+///|
+/// 相邻两个字形之间能否断行（gpui-mbt 补丁）。两者之间的文本边界是逻辑上
+/// 靠后那个字形的起点；从右到左的段里字形按显示顺序排，所以取两者起点的较大值。
+fn wrap_break_between(
+  breaks : FixedArray[Bool],
+  a : ShapeGlyph,
+  b : ShapeGlyph,
+) -> Bool {
+  let boundary = if a.start > b.start { a.start } else { b.start }
+  a.start != b.start && boundary < breaks.length() && breaks[boundary]
 }
 
 ///|
@@ -1026,7 +1063,11 @@ pub fn layout_from_shape(
   match wrap {
     Glyph | Word | WordOrGlyph => {
       let spans = build_wrap_spans_from_shape(
-        text, shape_for_wrap, font_size, cell_w,
+        text,
+        shape_for_wrap,
+        font_size,
+        cell_w,
+        split_at_line_breaks=true,
       )
       let visual_ranges : Array[Array[VisualRangeLayout]] = []
       let visual_widths : Array[Float] = []

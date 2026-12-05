@@ -169,3 +169,65 @@ test "小字号按 opsz 和 trak 排版：宽度与 CoreText 一致" {
     )
   }
 }
+
+///|
+test "从右到左：希伯来文按需加载字体，逻辑起点在右边，点击位置和光标位置互逆" {
+  let text = system_text()
+  let fonts_before = text.font_count()
+  let style = @text.TextStyle::new(font_size=14.0, line_height=20.0)
+  let content = "שלום עולם"
+  let layout = text.layout(content, style)
+  assert_true(text.font_count() > fonts_before)
+  assert_eq(layout.line_count(), 1)
+  // 第一个字符在最右边，末尾在最左边，偏移越大 x 越小
+  let (start_x, _) = layout.position_for_index(0)
+  let (end_x, _) = layout.position_for_index(content.length())
+  assert_true((start_x - layout.width()).abs() < 0.5)
+  assert_true(end_x.abs() < 0.5)
+  let mut prev = start_x + 1.0
+  for i in 0..<=content.length() {
+    let (x, _) = layout.position_for_index(i)
+    assert_true(x < prev, msg="偏移 \{i}: \{x} 不小于 \{prev}")
+    assert_eq(layout.index_for_position(x, 10.0), i)
+    prev = x
+  }
+}
+
+///|
+test "从右到左：拉丁段落里嵌一段希伯来文，嵌入段内部反向" {
+  let text = system_text()
+  let style = @text.TextStyle::new(font_size=14.0, line_height=20.0)
+  let content = "abc שלום def"
+  let layout = text.layout(content, style)
+  let x = (i : Int32) => layout.position_for_index(i).0
+  // 段落从左到右："abc" 在最左，"def" 在最右
+  assert_true(x(0) < x(1))
+  assert_true(x(9) < x(12))
+  assert_true(x(3) < x(9))
+  // 希伯来文 4..8 在中间，从右往左排
+  assert_true(x(4) > x(5) && x(5) > x(6) && x(6) > x(7))
+  assert_true(x(4) > x(3) && x(7) < x(9))
+}
+
+///|
+test "从右到左：阿拉伯文折行后每行不超宽，各行贴容器右边缘" {
+  let text = system_text()
+  let style = @text.TextStyle::new(font_size=14.0, line_height=20.0)
+  let content = "مرحبا بالعالم هذا نص تجريبي طويل"
+  let wrapped = text.layout(content, style, wrap_width=80.0)
+  assert_true(wrapped.line_count() >= 3)
+  assert_true(wrapped.width() <= 80.0)
+  // 每行行首（逻辑起点）都在折行宽度处，即容器右边缘，而不是最宽一行的右边缘
+  assert_true((wrapped.position_for_index(0).0 - 80.0).abs() < 0.5)
+  let mut line_start = 0
+  for i in 0..<content.length() {
+    let (x, y) = wrapped.position_for_index(i)
+    if y > wrapped.position_for_index(line_start).1 {
+      line_start = i
+      assert_true(
+        (x - 80.0).abs() < 0.5,
+        msg="第 \{i} 个字符所在行没贴右边缘: \{x}",
+      )
+    }
+  }
+}
