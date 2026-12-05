@@ -1,4 +1,5 @@
 import {
+  "local/gpui-mbt/background",
   "local/gpui-mbt/image",
   "local/gpui-mbt/scene",
   "local/gpui-mbt/text",
@@ -10,9 +11,10 @@ import {
   "moonbitlang/core/hashset",
   "moonbit-community/unicode-segmentation" @segmentation,
   "moonbitlang/core/bench",
-  "moonbitlang/x/fs",
 }
 
 import {
   "moonbitstack/moonimage",
 } for "test"
+
+supported_targets = "native"

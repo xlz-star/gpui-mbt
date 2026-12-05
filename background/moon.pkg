@@ -1,0 +1,10 @@
+import {
+  "local/gpui-mbt/background",
+  "moonbitlang/core/bench",
+} for "test"
+
+supported_targets = "native"
+
+options(
+  "native-stub": [ "background.c" ],
+)

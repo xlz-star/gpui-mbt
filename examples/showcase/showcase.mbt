@@ -159,8 +159,8 @@ fn header() -> @ui.Div {
 }
 
 ///|
-/// 标题栏的头像：程序生成的 160x160 渐变图（蓝紫底、偏上的暖色圆斑），编码成
-/// PNG 后按普通图片解码显示，不用往仓库里放图片文件。
+/// 标题栏的头像：程序生成的 160x160 渐变图（蓝紫底、偏上的暖色圆斑），像素
+/// 直接交给 `ImageSource::Rgba`，不用往仓库里放图片文件。
 let avatar : @ui.ImageSource = {
   let size = 160
   let pixels = Bytes::makei(size * size * 4, i => {
@@ -177,13 +177,7 @@ let avatar : @ui.ImageSource = {
     }
     channel.clamp(min=0.0, max=255.0).to_int().to_byte()
   })
-  let image = @moonimage.Image::of(size, size, Rgba8, pixels) catch {
-    _ => abort("头像像素与尺寸不符")
-  }
-  let bytes = @moonimage.encode(image, Png) catch {
-    _ => abort("头像编码失败")
-  }
-  Data(key="showcase/avatar", bytes~)
+  Rgba(key="showcase/avatar", width=size, height=size, pixels~)
 }
 
 ///|

@@ -621,36 +621,47 @@ fn png_source(key : String, width : Int32, height : Int32) -> @ui.ImageSource {
 }
 
 ///|
-test "img：没给尺寸时取像素尺寸，只给宽度时按宽高比算高度，换算成设备像素" {
+test "img：后台解码，加载期间不画；解完窗口变脏，重绘后按像素尺寸摆放" {
+  let app = @ui.App::new()
   let wide = png_source("wide", 40, 20)
-  let window = draw(
+  let root = () => {
     @ui.div()
     .p(10.0)
     .flex_row()
     .items_start()
     .gap(10.0)
     .child(@ui.img(wide))
-    .child(@ui.img(wide).w(100.0)),
-    scale=2.0,
-  )
+    .child(@ui.img(wide).w(100.0))
+  }
+  let window = draw(root(), scale=2.0, app~)
+  assert_eq(window.scene().images().length(), 0)
+  assert_eq(window.image_size(wide), None)
+  assert_false(window.is_dirty())
+  app.wait_background()
+  assert_true(window.is_dirty())
+  window.draw(root().into_any(), 400.0, 300.0, 2.0)
   let images = window.scene().images()
   assert_eq(images.length(), 2)
   assert_eq(images[0].bounds, @scene.Bounds::new(20.0, 20.0, 80.0, 40.0))
   assert_eq(images[1].bounds, @scene.Bounds::new(120.0, 20.0, 200.0, 100.0))
-  // 同一来源只解码、登记一次
+  // 两个元素用同一来源：只解码、登记一次
   assert_eq(images[1].image, images[0].image)
   assert_eq(window.atlas().image_ids().length(), 1)
 }
 
 ///|
 test "img：Contain 整张放进元素并居中，Cover 铺满后由元素的圆角遮罩裁剪" {
+  let app = @ui.App::new()
   let wide = png_source("wide", 40, 20)
-  let window = draw(
+  let root = () => {
     @ui.div()
     .flex_row()
     .child(@ui.img(wide).size(60.0))
-    .child(@ui.img(wide).size(60.0).object_fit(Cover).rounded(8.0)),
-  )
+    .child(@ui.img(wide).size(60.0).object_fit(Cover).rounded(8.0))
+  }
+  let window = draw(root(), app~)
+  app.wait_background()
+  window.draw(root().into_any(), 400.0, 300.0, 1.0)
   let images = window.scene().images()
   assert_eq(images[0].bounds, @scene.Bounds::new(0.0, 15.0, 60.0, 30.0))
   assert_eq(images[1].bounds, @scene.Bounds::new(30.0, 0.0, 120.0, 60.0))
@@ -664,22 +675,96 @@ test "img：Contain 整张放进元素并居中，Cover 铺满后由元素的圆
 }
 
 ///|
-test "img：release_image 释放图集里的图片，再用到时重新解码；坏数据什么也不画" {
+test "img：release_image 释放图集里的图片，再用到时重新解码；加载中释放会取消解码" {
+  let app = @ui.App::new()
   let source = png_source("icon", 8, 8)
-  let window = draw(@ui.div().child(@ui.img(source)))
+  let root = () => @ui.div().child(@ui.img(source))
+  let window = draw(root(), app~)
+  app.wait_background()
+  window.draw(root().into_any(), 400.0, 300.0, 1.0)
   let first = window.scene().images()[0].image
   window.release_image(source)
   assert_eq(window.atlas().image_ids().length(), 0)
-  window.draw(@ui.div().child(@ui.img(source)).into_any(), 400.0, 300.0, 1.0)
-  assert_true(window.scene().images()[0].image != first)
-  let broken : @ui.ImageSource = Data(key="broken", bytes=b"not a png")
-  window.draw(
-    @ui.div().child(@ui.img(broken).size(20.0)).into_any(),
-    400.0,
-    300.0,
-    1.0,
-  )
+  window.draw(root().into_any(), 400.0, 300.0, 1.0)
   assert_eq(window.scene().images().length(), 0)
-  assert_true(window.image_error(broken) is Some(_))
+  app.wait_background()
+  window.draw(root().into_any(), 400.0, 300.0, 1.0)
+  assert_true(window.scene().images()[0].image != first)
+  let other = png_source("other", 4, 4)
+  window.draw(@ui.div().child(@ui.img(other)).into_any(), 400.0, 300.0, 1.0)
+  window.release_image(other)
+  app.wait_background()
   assert_eq(window.atlas().image_ids().length(), 1)
+  assert_false(window.is_dirty())
+}
+
+///|
+test "img：加载超过 200 ms 才显示 loading；解不出来时显示 fallback 并记下原因" {
+  let app = @ui.App::new()
+  let now = Ref(1000.0)
+  app.set_clock(() => now.val)
+  let good = png_source("good", 10, 10)
+  let broken : @ui.ImageSource = Data(key="broken", bytes=b"not a png")
+  let root = () => {
+    @ui.div()
+    .flex_row()
+    .items_start()
+    .child(@ui.img(good).size(30.0).loading(@ui.div().size_full().bg(color(1))))
+    .child(
+      @ui.img(broken)
+      .size(20.0)
+      .loading(@ui.div().size_full().bg(color(2)))
+      .fallback(@ui.div().size_full().bg(color(3))),
+    )
+  }
+  // 刚开始加载：什么也不画，约好 200 ms 后重绘
+  let window = draw(root(), app~)
+  for quad in window.scene().quads() {
+    assert_true(quad.background != color(1) && quad.background != color(2))
+  }
+  assert_eq(window.next_frame_at(), Some(1200.0))
+  now.val = 1250.0
+  assert_true(window.advance_time())
+  window.draw(root().into_any(), 400.0, 300.0, 1.0)
+  assert_eq(
+    bounds_of(window, color(1)),
+    @scene.Bounds::new(0.0, 0.0, 30.0, 30.0),
+  )
+  assert_eq(
+    bounds_of(window, color(2)),
+    @scene.Bounds::new(30.0, 0.0, 20.0, 20.0),
+  )
+  app.wait_background()
+  window.draw(root().into_any(), 400.0, 300.0, 1.0)
+  let images = window.scene().images()
+  assert_eq(images.length(), 1)
+  assert_eq(images[0].bounds, @scene.Bounds::new(0.0, 0.0, 30.0, 30.0))
+  assert_true(window.image_error(broken) is Some(_))
+  assert_eq(
+    bounds_of(window, color(3)),
+    @scene.Bounds::new(30.0, 0.0, 20.0, 20.0),
+  )
+  for quad in window.scene().quads() {
+    assert_true(quad.background != color(1) && quad.background != color(2))
+  }
+}
+
+///|
+test "img：Rgba 来源不经过解码，第一帧就画出；像素数不符时记下原因" {
+  let app = @ui.App::new()
+  let generated : @ui.ImageSource = Rgba(
+    key="generated",
+    width=6,
+    height=3,
+    pixels=Bytes::make(6 * 3 * 4, b'\x80'),
+  )
+  let bad : @ui.ImageSource = Rgba(key="bad", width=6, height=3, pixels=b"\x00")
+  let window = draw(
+    @ui.div().items_start().child(@ui.img(generated)).child(@ui.img(bad)),
+    app~,
+  )
+  let images = window.scene().images()
+  assert_eq(images.length(), 1)
+  assert_eq(images[0].bounds, @scene.Bounds::new(0.0, 0.0, 6.0, 3.0))
+  assert_true(window.image_error(bad) is Some(_))
 }

@@ -1,9 +1,17 @@
 import {
+  "local/gpui-mbt/background",
   "local/gpui-mbt/scene",
-  "moonbitstack/moonimage",
+  "moonbitlang/core/encoding/utf8",
 }
 
 import {
   "local/gpui-mbt/image",
   "moonbitstack/moonimage",
+  "moonbitlang/x/fs",
 } for "test"
+
+supported_targets = "native"
+
+options(
+  "native-stub": [ "native.c" ],
+)

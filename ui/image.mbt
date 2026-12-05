@@ -6,6 +6,9 @@ pub(all) enum ImageSource {
   /// 内存里的编码数据（PNG、JPEG 等）。`key` 标识这份数据：同一窗口里 key
   /// 相同的图片只解码一次。
   Data(key~ : String, bytes~ : Bytes)
+  /// 程序生成的像素：`width` x `height`，逐行紧密排列的 RGBA8（sRGB 编码、
+  /// 非预乘 alpha）。不需要解码，第一次用到时直接登记。`key` 的含义同 `Data`。
+  Rgba(key~ : String, width~ : Int32, height~ : Int32, pixels~ : Bytes)
 }
 
 ///|
@@ -14,89 +17,129 @@ pub fn ImageSource::cache_key(self : ImageSource) -> String {
   match self {
     File(path) => "file:" + path
     Data(key~, ..) => "data:" + key
+    Rgba(key~, ..) => "rgba:" + key
   }
 }
 
 ///|
-/// 登记进图集的图片：编号和第 0 层的像素尺寸。
-priv struct LoadedImage {
-  id : Int32
-  width : Int32
-  height : Int32
+/// 图片在窗口里的状态。
+priv enum ImageState {
+  /// 在后台线程解码，`started` 是开始的时间（`App::now`）
+  Loading(BackgroundTask, started~ : Double)
+  /// 登记进了图集：编号和第 0 层的像素尺寸
+  Loaded(id~ : Int32, width~ : Int32, height~ : Int32)
+  /// 解不出来；记下原因，不再重试
+  Failed(String)
 }
 
 ///|
-/// 取图片，第一次用到时同步解码并登记进图集（1920x1280 的 JPEG 在 release 下
-/// 约 80 ms），之后直接复用。解不出来时记下原因，不再重试。
-fn Window::loaded_image(self : Window, source : ImageSource) -> LoadedImage? {
+/// 加载超过这么久（毫秒）才显示 `Img::loading` 给的元素，避免很快就加载完的
+/// 图片先闪一下加载提示（与 GPUI 的 `LOADING_DELAY` 相同）。
+let loading_delay : Double = 200.0
+
+///|
+/// 图片的状态，第一次用到时开始加载。文件和编码数据交给后台线程解码
+/// （1920x1280 的 JPEG 约 10 ms），解完后窗口重绘；`Rgba` 只做预乘和
+/// mipmap，直接在当前线程完成。
+fn Window::image_state(self : Window, source : ImageSource) -> ImageState {
   let key = source.cache_key()
-  let result = match self.images.get(key) {
-    Some(cached) => cached
-    None => {
-      let decoded : Result[@scene.ImageData, String] = match source {
-        File(path) =>
-          Ok(@image.decode(@fs.read_file_to_bytes(path)[:])) catch {
-            @image.ImageError(reason~) => Err(reason)
-            e => Err(e.to_string())
-          }
-        Data(bytes~, ..) =>
-          Ok(@image.decode(bytes[:])) catch {
-            @image.ImageError(reason~) => Err(reason)
-          }
-      }
-      let loaded = decoded.map(data => {
-        id: self.atlas.insert_image(data),
-        width: data.width,
-        height: data.height,
-      })
-      self.images.set(key, loaded)
-      loaded
-    }
+  if self.images.get(key) is Some(state) {
+    return state
   }
-  result.to_option()
+  let state = match source {
+    Rgba(width~, height~, pixels~, ..) =>
+      self.register_image(@image.from_rgba(width, height, pixels)) catch {
+        @image.ImageError(reason~) => Failed(reason)
+      }
+    File(path) => self.decode_in_background(key, @image.decode_file_job(path))
+    Data(bytes~, ..) =>
+      self.decode_in_background(key, @image.decode_job(bytes[:]))
+  }
+  self.images.set(key, state)
+  state
 }
 
 ///|
-/// 图片的像素尺寸（第一次调用时解码）。解不出来时返回 `None`，原因见
-/// `image_error`。
+fn Window::register_image(self : Window, data : @scene.ImageData) -> ImageState {
+  Loaded(id=self.atlas.insert_image(data), width=data.width, height=data.height)
+}
+
+///|
+fn Window::decode_in_background(
+  self : Window,
+  key : String,
+  job : @background.Job,
+) -> ImageState {
+  let task = self.app.spawn_background(job, (job, _) => {
+    let state = self.register_image(@image.take(job)) catch {
+      @image.ImageError(reason~) => Failed(reason)
+    }
+    self.images.set(key, state)
+    self.refresh()
+  })
+  Loading(task, started=self.app.now())
+}
+
+///|
+/// 图片还在加载，并且已经超过 `loading_delay`。还没到时请求在到点时重绘。
+fn Window::image_loading_long(self : Window, source : ImageSource) -> Bool {
+  guard self.image_state(source) is Loading(_, started~) else { return false }
+  let at = started + loading_delay
+  if self.app.now() >= at {
+    true
+  } else {
+    self.request_frame_at(at)
+    false
+  }
+}
+
+///|
+/// 图片的像素尺寸，第一次调用时开始加载。还在加载或解不出来时返回 `None`，
+/// 原因见 `image_error`。
 pub fn Window::image_size(
   self : Window,
   source : ImageSource,
 ) -> (Int32, Int32)? {
-  self.loaded_image(source).map(image => (image.width, image.height))
-}
-
-///|
-/// 图片解码失败的原因；还没加载过或加载成功时返回 `None`。
-pub fn Window::image_error(self : Window, source : ImageSource) -> String? {
-  match self.images.get(source.cache_key()) {
-    Some(Err(reason)) => Some(reason)
+  match self.image_state(source) {
+    Loaded(width~, height~, ..) => Some((width, height))
     _ => None
   }
 }
 
 ///|
-/// 把整张图片缩放到 `bounds`（逻辑像素）画出来，受当前裁剪区域限制。
+/// 图片解码失败的原因；还没加载、正在加载或加载成功时返回 `None`。
+pub fn Window::image_error(self : Window, source : ImageSource) -> String? {
+  match self.images.get(source.cache_key()) {
+    Some(Failed(reason)) => Some(reason)
+    _ => None
+  }
+}
+
+///|
+/// 把整张图片缩放到 `bounds`（逻辑像素）画出来，受当前裁剪区域限制。还在
+/// 加载或解不出来时什么也不画。
 pub fn Window::paint_image(
   self : Window,
   source : ImageSource,
   bounds : @scene.Bounds,
 ) -> Unit {
-  guard self.loaded_image(source) is Some(image) else { return }
+  guard self.image_state(source) is Loaded(id~, ..) else { return }
   self.scene.insert_image({
     bounds: self.device(bounds),
     content_mask: self.device_mask(),
-    image: image.id,
+    image: id,
   })
 }
 
 ///|
-/// 释放图片占用的内存和 GPU 纹理；之后再用到时重新解码。解码结果默认在窗口
-/// 存活期间一直保留，不再显示的大图可以用它释放。
+/// 释放图片占用的内存和 GPU 纹理，还在后台解码的取消掉；之后再用到时重新
+/// 加载。图片默认在窗口存活期间一直保留，不再显示的大图可以用它释放。
 pub fn Window::release_image(self : Window, source : ImageSource) -> Unit {
   let key = source.cache_key()
-  if self.images.get(key) is Some(Ok(image)) {
-    self.atlas.remove_image(image.id)
+  match self.images.get(key) {
+    Some(Loading(task, ..)) => task.cancel()
+    Some(Loaded(id~, ..)) => self.atlas.remove_image(id)
+    _ => ()
   }
   self.images.remove(key)
 }
@@ -149,17 +192,47 @@ pub fn ObjectFit::fit(
 ///|
 /// 图片元素。没给尺寸时取图片的像素尺寸（按逻辑像素），只给宽或高时按宽高比
 /// 算出另一边；摆放方式见 `ObjectFit`，默认 `Contain`（与 GPUI 一致）。
-/// 解不出来的图片什么也不画（原因见 `Window::image_error`）。
+///
+/// 文件和编码数据在后台线程解码。加载超过 200 ms 后显示 `loading` 给的元素，
+/// 解不出来时（原因见 `Window::image_error`）显示 `fallback` 给的元素；没给或
+/// 还没到时什么也不画：给了尺寸的占住尺寸，没给的按 0 算，加载完再撑开。
 struct Img {
   source : ImageSource
   style : Style
   mut fit : ObjectFit
   mut size : (Int32, Int32)?
+  mut loading : AnyElement?
+  mut fallback : AnyElement?
+  /// 本帧代替图片显示的元素
+  mut placeholder : AnyElement?
 }
 
 ///|
 pub fn img(source : ImageSource) -> Img {
-  { source, style: Style::new(), fit: Contain, size: None, }
+  {
+    source,
+    style: Style::new(),
+    fit: Contain,
+    size: None,
+    loading: None,
+    fallback: None,
+    placeholder: None,
+  }
+}
+
+///|
+/// 加载超过 200 ms 后代替图片显示的元素，摆在图片元素里面。很快就加载完的
+/// 图片不会先闪一下加载提示。
+pub fn[E : IntoElement] Img::loading(self : Img, element : E) -> Img {
+  self.loading = Some(element.into_any())
+  self
+}
+
+///|
+/// 解不出来时代替图片显示的元素，摆在图片元素里面。
+pub fn[E : IntoElement] Img::fallback(self : Img, element : E) -> Img {
+  self.fallback = Some(element.into_any())
+  self
 }
 
 ///|
@@ -221,6 +294,21 @@ pub extend Img with IntoElement::{into_any}
 pub impl Element for Img with fn request_layout(self, window) {
   let size = window.image_size(self.source)
   self.size = size
+  self.placeholder = match size {
+    Some(_) => None
+    None =>
+      if window.image_error(self.source) is Some(_) {
+        self.fallback
+      } else if self.loading is Some(_) &&
+        window.image_loading_long(self.source) {
+        self.loading
+      } else {
+        None
+      }
+  }
+  if self.placeholder is Some(child) {
+    return window.request_layout(self.style, [child.request_layout(window)])
+  }
   window.request_measured_layout(
     self.style,
     (known_width, known_height, _, _) => {
@@ -238,17 +326,29 @@ pub impl Element for Img with fn request_layout(self, window) {
         }
       }
     },
-    key="img\u{1}" + self.source.cache_key(),
+    // 加载完成后尺寸变了，测量结果不能沿用
+    key="img\u{1}" +
+      self.source.cache_key() +
+      (match size {
+        Some((w, h)) => "\u{1}\{w}x\{h}"
+        None => ""
+      }),
   )
 }
 
 ///|
-pub impl Element for Img with fn prepaint(_, _, _) {
-
+pub impl Element for Img with fn prepaint(self, bounds, window) {
+  if self.placeholder is Some(child) {
+    child.prepaint_at(bounds.x, bounds.y, window)
+  }
 }
 
 ///|
 pub impl Element for Img with fn paint(self, bounds, window) {
+  if self.placeholder is Some(child) {
+    child.paint(window)
+    return
+  }
   guard self.size is Some((width, height)) else { return }
   window.with_content_mask(
     bounds,

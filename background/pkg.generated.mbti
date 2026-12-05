@@ -1,0 +1,29 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "local/gpui-mbt/background"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+type Executor
+pub fn Executor::cancel(Self, TaskId) -> Unit
+pub fn Executor::new() -> Self
+pub fn Executor::outstanding(Self) -> Int32
+pub fn Executor::spawn(Self, Job) -> TaskId
+pub fn Executor::try_next(Self) -> (TaskId, Job)?
+pub fn Executor::wait_next(Self) -> (TaskId, Job)?
+
+type Job
+pub fn Job::run_now(Self) -> Unit
+
+#derive(Eq, Hash, @debug.Debug)
+pub struct TaskId(Int64)
+
+// Type aliases
+
+// Traits

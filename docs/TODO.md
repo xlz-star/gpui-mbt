@@ -24,7 +24,7 @@ Windows / Linux / Web 留好接口，后续再接。
 
 | 层 | 包 | 说明 |
 |---|---|---|
-| 窗口 / 事件 / IME | `Milky2018/window` 0.6.2 | macOS 已实现 NSTextInputClient：`setMarkedText` → `Ime::Preedit`，`insertText` → `Ime::Commit`。打过补丁的副本放在 `vendor/window`（`unmarkText` 按原样提交预编辑文字，见 M5） |
+| 窗口 / 事件 / IME | `Milky2018/window` 0.6.2 | macOS 已实现 NSTextInputClient：`setMarkedText` → `Ime::Preedit`，`insertText` → `Ime::Commit`。打过补丁的副本放在 `vendor/window`（`unmarkText` 按原样提交预编辑文字，见 M5；定时唤醒补回 `CFRunLoopTimer`，见“后台线程”） |
 | GPU | `Milky2018/wgpu_mbt` 0.16.2 | macOS 正式，Linux / Windows 实验性 |
 | 布局 | `Milky2018/chicle` 0.6.5 | 同一作者在 moon_taffy 之后的版本，API 相同。moon_taffy 0.5.3 在当前工具链上编译不过（`impl` 方法不能再直接当方法调用）。打过补丁的副本放在 `vendor/chicle`，通过 `moon.work` 取代注册表版本（见 M4） |
 | 文本 | `Milky2018/moon_cosmic` 0.3.10 | cosmic-text 移植：塑形、换行、BiDi、光栅缓存、编辑器原语。打过补丁的副本放在 `vendor/moon_cosmic`（`Attrs::optical_size` 设置 `opsz` 轴；折行在 UAX #14 断点处切词，见 M2） |
@@ -32,7 +32,7 @@ Windows / Linux / Web 留好接口，后续再接。
 | 剪贴板 | `moonbit-community/clipboard` | macOS 走 `pbcopy` / `pbpaste` |
 | 矢量路径 | `Milky2018/moon_zeno` 0.1.6 | zeno 移植：SVG 路径语法、填充 / 描边、变换，光栅化成覆盖率遮罩 |
 | SVG | `Milky2018/svg` 0.6.0 | SVG 解析和软件渲染；图标取 alpha 通道当遮罩 |
-| 图片解码 | `moonbitstack/moonimage` 0.2.1 | PNG、JPEG、GIF、WebP、BMP 等，解码前按尺寸限制检查；不依赖 `moonbitlang/x` |
+| 图片解码 | Wuffs v0.4（单文件 C 库，放在 `vendor/wuffs`） | PNG、JPEG、GIF、BMP、WebP，在后台线程上解码。mooncakes 上没有图片解码的 C 绑定；纯 MoonBit 的解码器不能放到后台线程（MoonBit 的引用计数不是原子操作），所以自己绑。Wuffs 由内存安全的语言生成，解码器实例之间不共享状态。`moonbitstack/moonimage` 只在测试里用来编码测试图片 |
 | 无障碍 | `Milky2018/moon_accesskit` | 只有数据模型，MVP 之后再接 |
 
 ## 里程碑
@@ -196,19 +196,32 @@ Windows / Linux / Web 留好接口，后续再接。
 
 ### MVP 之后：图片 ✅
 
-- [x] `image` 包：moonimage 解成 RGBA8，转预乘 alpha，2x2 盒式滤波生成 mipmap 链；一边超过 4096 的图片从 mip 链里第一个不超限的层开始用
+- [x] `image` 包：Wuffs 在 C 里解码成 RGBA8、转预乘 alpha、2x2 盒式滤波生成 mipmap 链；一边超过 4096 的图片从 mip 链里第一个不超限的层开始用
 - [x] GPU：新图元 `ImageSprite`，每张图片一张独立纹理（不受 1024 图集页限制），按原分辨率上传一次，三线性采样缩放；着色器采样后还原预乘颜色，半透明边缘没有暗边
-  - 解码耗时（release，1920x1280）：JPEG 约 75 ms、PNG 约 95 ms，只在第一次用到时发生；CPU 缩放一次约 35 ms，所以改尺寸交给 GPU，不重新缩放
-  - 解码在 UI 线程同步进行，大图第一次出现会卡一帧；等后台执行器做好后改成异步加载
+  - 解码耗时（1920x1280 的 JPEG）：Wuffs 约 10 ms，原先的 moonimage 在 release 下约 75 ms；CPU 缩放一次约 35 ms，所以改尺寸交给 GPU，不重新缩放
+  - 读文件和解码都在后台线程上进行，主线程不等待（见“后台线程”）
 - [x] 元素 `img(source)`：`ImageSource::File` / `Data(key~, bytes~)`；没给尺寸取像素尺寸，只给一边按宽高比算另一边；`object_fit`（Fill / Contain / Cover / ScaleDown / None，默认 Contain）；`rounded` 用圆角内容遮罩裁剪
-  - 窗口按来源缓存解码结果，解码失败也记下原因（`Window::image_error`），不每帧重试；默认在窗口存活期间一直保留，`Window::release_image` 释放内存和纹理
+  - 窗口按来源缓存解码结果，解码失败也记下原因（`Window::image_error`），不每帧重试；默认在窗口存活期间一直保留，`Window::release_image` 释放内存和纹理，还在解码的会被取消
+  - 加载超过 200 ms 才显示 `loading` 给的元素（与 GPUI 的 `LOADING_DELAY` 相同），很快就加载完的图片不会先闪一下加载提示；解不出来显示 `fallback` 给的元素；`ImageSource::Rgba` 不经过解码，当帧就能画
 - [x] 展示页标题栏加圆形头像（程序生成的渐变图编码成 PNG 再解码），离屏截图验证
+
+### MVP 之后：后台线程 ✅
+
+- [x] `background` 包：C 写的任务线程池（CPU 核数减一，1 到 4 个线程），任务队列、取消和结果通道都在 C 里
+  - 工作线程上只跑纯 C 函数，不碰 MoonBit 对象：MoonBit 的引用计数不是原子操作，官方还没有多线程方案。输入在创建任务时复制进 C 内存，结果由主线程取回后再转成 MoonBit 对象
+  - 其他包的 C 代码通过 `background.h` 的 `gpui_bg_job_new` 创建任务，并提供取结果的函数（例如 `@image.take`）
+- [x] `App::spawn_background` / `Context::spawn_background`：任务完成后在主线程的一次更新里调用回调；`BackgroundTask::cancel` 取消任务，实体已经释放时丢弃结果
+  - 窗口程序里，工作线程通过 CFRunLoopSource 唤醒主线程，平台层在事件循环空闲前用 `poll_background` 交付结果；离屏渲染和测试用 `wait_background` 等待
+- [x] 验收
+  - 压力测试：多个工作线程同时解码，每张图都和同步解码的结果相同
+  - ThreadSanitizer：`background`、`image` 的测试在 TSan 下没有报告；故意去掉一处加锁后 TSan 能报出数据竞争，说明插桩确实生效。编译参数要写在 `moon.pkg` 的 `options(link: { "native": { ... } })` 里（`stub-cc-flags`、`cc-flags`、`cc-link-flags`），写在顶层会被忽略
+  - 实机窗口：连续加载、释放 200 张图片用时约 3.3 s，每次交付都靠唤醒；去掉唤醒后，4 s 内连 25 张都没加载完
+- [x] `vendor/window` 的定时唤醒：移植版把 winit 的 `CFRunLoopTimer` 换成了“设定时间时立刻唤醒一次”，空闲窗口里 `request_frame_at` 请求的重绘不会按时发生，`img` 的加载提示和光标闪烁都受影响。补回 timer 后，每 500 ms 请求一帧的探针在 10、515、1020、1524 ms 各画了一帧，之后进程保持空闲
 
 ## 其余待做
 
 - 动画、虚拟列表、view 缓存
 - 多窗口、菜单、托盘
-- 后台线程执行器
 - 无障碍（AccessKit 平台适配）
 - Windows / Linux 后端（切到 `wzzc-dev/window` 或自写）、Web 后端（WebGPU）
 - 多行编辑器、富文本、主题系统
@@ -218,6 +231,7 @@ Windows / Linux / Web 留好接口，后续再接。
 - Windows / Linux 上窗口库和 wgpu 都不稳定，MVP 只承诺 macOS
 - 纯 MoonBit 塑形约 5 µs/字形（1 万字形 50 ms），靠两级缓存兜住；超长文档（编辑器）需要按可见区域增量排版。
   每帧重建 element 树约 0.23 ms（约 200 个元素，release，布局没变时）；整树重新布局约 1.1 ms
-- 依赖打了补丁的 chicle 副本，升级注册表版本时要重新比对补丁，或等上游合并
+- 后台任务只能用 C 写；要在后台跑 MoonBit 代码（例如纯 MoonBit 的解析器），得等 MoonBit 官方的多线程方案
+- 依赖打了补丁的 chicle、window、moon_cosmic 副本，升级注册表版本时要重新比对补丁，或等上游合并
 - 生态里已有同类项目：`wzzc-dev/moui`（window + wgpu/skia/metal）、`laplaceliu/tycho_ui`（Flutter 三棵树）；
   本项目的差异点是 GPUI 式设计（Entity、每帧重建 element、三阶段、SDF Scene）和编辑器类应用支持（action、keymap）

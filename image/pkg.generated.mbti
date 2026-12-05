@@ -2,6 +2,7 @@
 package "local/gpui-mbt/image"
 
 import {
+  "local/gpui-mbt/background",
   "local/gpui-mbt/scene",
   "moonbitlang/core/debug",
 }
@@ -11,7 +12,15 @@ pub const MAX_TEXTURE_SIZE : Int32 = 4096
 
 pub fn decode(BytesView, max_size? : Int32) -> @scene.ImageData raise ImageError
 
+pub fn decode_file_job(String, max_size? : Int32) -> @background.Job
+
+pub fn decode_job(BytesView, max_size? : Int32) -> @background.Job
+
 pub fn from_rgba(Int32, Int32, Bytes, max_size? : Int32) -> @scene.ImageData raise ImageError
+
+pub fn rgba_job(Int32, Int32, Bytes, max_size? : Int32) -> @background.Job
+
+pub fn take(@background.Job) -> @scene.ImageData raise ImageError
 
 // Errors
 #derive(@debug.Debug)

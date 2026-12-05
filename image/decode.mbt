@@ -1,9 +1,9 @@
-// 图片解码：moonimage 把文件解成 RGBA8，这里转成预乘 alpha 并生成 mipmap 链，
-// 得到可以登记进图集的 `@scene.ImageData`。
+// 图片解码：Wuffs（vendor/wuffs）把文件解成 RGBA8，转成预乘 alpha 并生成
+// mipmap 链，得到可以登记进图集的 `@scene.ImageData`。整个过程在 C 里完成
+// （`native.c`），可以作为后台任务交给 `@background.Executor`，也可以同步执行。
 
 ///|
-/// 图片解不出来：格式不认识、文件损坏，或尺寸超过解码限制。`reason` 是
-/// moonimage 给出的说明。
+/// 图片解不出来：格式不认识、文件读不了或损坏、尺寸太大。`reason` 是说明。
 #derive(Debug)
 pub(all) suberror ImageError {
   ImageError(reason~ : String)
@@ -15,95 +15,124 @@ pub(all) suberror ImageError {
 pub const MAX_TEXTURE_SIZE : Int32 = 4096
 
 ///|
-/// 解码 PNG、JPEG、GIF（第一帧）、WebP、BMP 等格式的图片。
+#borrow(path)
+extern "C" fn native_file_job(
+  path : Bytes,
+  max_size : Int32,
+) -> @background.Job = "gpui_image_file_job"
+
+///|
+#borrow(data)
+extern "C" fn native_data_job(
+  data : Bytes,
+  offset : Int32,
+  length : Int32,
+  max_size : Int32,
+) -> @background.Job = "gpui_image_data_job"
+
+///|
+#borrow(pixels)
+extern "C" fn native_rgba_job(
+  pixels : Bytes,
+  width : Int32,
+  height : Int32,
+  max_size : Int32,
+) -> @background.Job = "gpui_image_rgba_job"
+
+///|
+#borrow(job)
+extern "C" fn result_state(job : @background.Job) -> Int32 = "gpui_image_result_state"
+
+///|
+#borrow(job)
+extern "C" fn result_error(job : @background.Job) -> Bytes = "gpui_image_result_error"
+
+///|
+#borrow(job)
+extern "C" fn result_width(job : @background.Job) -> Int32 = "gpui_image_result_width"
+
+///|
+#borrow(job)
+extern "C" fn result_height(job : @background.Job) -> Int32 = "gpui_image_result_height"
+
+///|
+#borrow(job)
+extern "C" fn result_level_count(job : @background.Job) -> Int32 = "gpui_image_result_level_count"
+
+///|
+#borrow(job)
+extern "C" fn result_take_level(job : @background.Job, level : Int32) -> Bytes = "gpui_image_result_take_level"
+
+///|
+/// 解码图片文件（PNG、JPEG、GIF 第一帧、BMP、WebP）的任务：读文件也在任务里。
+/// 交给 `@background.Executor::spawn` 或 `run_now`，完成后用 `take` 取结果。
+pub fn decode_file_job(
+  path : String,
+  max_size~ : Int32 = MAX_TEXTURE_SIZE,
+) -> @background.Job {
+  native_file_job(@utf8.encode(path), max_size)
+}
+
+///|
+/// 解码内存里的编码数据的任务。`data` 在返回前复制。
+pub fn decode_job(
+  data : BytesView,
+  max_size~ : Int32 = MAX_TEXTURE_SIZE,
+) -> @background.Job {
+  native_data_job(data.data(), data.start_offset(), data.length(), max_size)
+}
+
+///|
+/// 由逐行紧密排列、非预乘的 RGBA8 像素生成预乘 mip 链的任务（程序生成的图片
+/// 等）。`pixels` 在返回前复制。
+pub fn rgba_job(
+  width : Int32,
+  height : Int32,
+  pixels : Bytes,
+  max_size~ : Int32 = MAX_TEXTURE_SIZE,
+) -> @background.Job {
+  native_rgba_job(pixels, width, height, max_size)
+}
+
+///|
+/// 取出已完成任务的图片；解码失败时抛出原因。每个任务只能取一次，任务还没
+/// 完成或已经取过属于程序缺陷，直接中止。
+pub fn take(job : @background.Job) -> @scene.ImageData raise ImageError {
+  match result_state(job) {
+    1 => {
+      let width = result_width(job)
+      let height = result_height(job)
+      let levels = Array::makei(result_level_count(job), i => {
+        result_take_level(job, i)
+      })
+      { width, height, levels, }
+    }
+    2 => raise ImageError(reason=@utf8.decode_lossy(result_error(job)))
+    0 => abort("图片任务还没完成")
+    _ => abort("图片任务的结果已经取走")
+  }
+}
+
+///|
+/// 在当前线程上同步解码。
 pub fn decode(
   data : BytesView,
   max_size~ : Int32 = MAX_TEXTURE_SIZE,
 ) -> @scene.ImageData raise ImageError {
-  let image = @moonimage.decode(data, format=Rgba8) catch {
-    e => raise ImageError(reason=e.to_string())
-  }
-  from_rgba(image.width, image.height, tight_rows(image), max_size~)
+  let job = decode_job(data, max_size~)
+  job.run_now()
+  take(job)
 }
 
 ///|
-/// 由逐行紧密排列、非预乘的 RGBA8 像素构造（程序生成的图片等）。
+/// 在当前线程上同步生成，见 `rgba_job`。
 pub fn from_rgba(
   width : Int32,
   height : Int32,
   pixels : Bytes,
   max_size~ : Int32 = MAX_TEXTURE_SIZE,
 ) -> @scene.ImageData raise ImageError {
-  guard width > 0 && height > 0 && pixels.length() == width * height * 4 else {
-    raise ImageError(reason="像素数据与尺寸不符：\{width}x\{height}")
-  }
-  let mut level = premultiply(pixels)
-  let mut w = width
-  let mut h = height
-  while w > max_size || h > max_size {
-    let (next, nw, nh) = downsample(level, w, h)
-    level = next
-    w = nw
-    h = nh
-  }
-  let base_width = w
-  let base_height = h
-  let levels = [level]
-  while w > 1 || h > 1 {
-    let (next, nw, nh) = downsample(level, w, h)
-    levels.push(next)
-    level = next
-    w = nw
-    h = nh
-  }
-  { width: base_width, height: base_height, levels, }
-}
-
-///|
-/// 去掉行尾填充，得到逐行紧密排列的像素。
-fn tight_rows(image : @moonimage.Image) -> Bytes {
-  let row = image.width * 4
-  if image.stride == row {
-    return image.pixels
-  }
-  Bytes::makei(row * image.height, i => {
-    image.pixels[i / row * image.stride + i % row]
-  })
-}
-
-///|
-/// 非预乘转预乘：颜色乘以 alpha（四舍五入）。
-fn premultiply(pixels : Bytes) -> Bytes {
-  Bytes::makei(pixels.length(), i => {
-    if i % 4 == 3 {
-      pixels[i]
-    } else {
-      let a = pixels[i - i % 4 + 3].to_int()
-      ((pixels[i].to_int() * a + 127) / 255).to_byte()
-    }
-  })
-}
-
-///|
-/// 宽高各减半（向下取整，至少 1），每个目标像素取 2x2 源像素的平均（预乘
-/// 空间里求平均，透明像素不会把颜色拉暗）。只剩一列或一行时沿另一个方向减半。
-fn downsample(
-  src : Bytes,
-  width : Int32,
-  height : Int32,
-) -> (Bytes, Int32, Int32) {
-  let w = (width / 2).max(1)
-  let h = (height / 2).max(1)
-  let dx = if width > 1 { 1 } else { 0 }
-  let dy = if height > 1 { 1 } else { 0 }
-  let out = Bytes::makei(w * h * 4, i => {
-    let c = i % 4
-    let p = i / 4
-    let x = p % w * (dx + 1)
-    let y = p / w * (dy + 1)
-    let at = (xx : Int32, yy : Int32) => src[(yy * width + xx) * 4 + c].to_int()
-    let sum = at(x, y) + at(x + dx, y) + at(x, y + dy) + at(x + dx, y + dy)
-    ((sum + 2) / 4).to_byte()
-  })
-  (out, w, h)
+  let job = rgba_job(width, height, pixels, max_size~)
+  job.run_now()
+  take(job)
 }

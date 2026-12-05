@@ -63,6 +63,8 @@ pub fn run(
   })
   // 与 `ControlFlow::WaitUntil` 同一时间基，定时重绘直接用请求的时间
   app.set_clock(macos_now_ms)
+  // 后台任务完成时唤醒事件循环，在 `about_to_wait` 里交付结果
+  macos_install_background_waker()
   let event_loop = @macos.EventLoop::EventLoop()
   event_loop.run_app({
     app,
@@ -323,6 +325,8 @@ fn Host::schedule(
 
 ///|
 impl @macos.ApplicationHandler for Host with fn about_to_wait(self, event_loop) {
+  // 回调改了状态时会让窗口变脏并请求重绘
+  self.app.poll_background() |> ignore
   if self.window is Some(window) {
     self.schedule(event_loop, window)
   }
@@ -330,6 +334,9 @@ impl @macos.ApplicationHandler for Host with fn about_to_wait(self, event_loop) 
 
 ///|
 extern "C" fn macos_now_ms() -> Double = "gpui_mbt_macos_now_ms"
+
+///|
+extern "C" fn macos_install_background_waker() = "gpui_mbt_macos_install_background_waker"
 
 ///|
 #borrow(ns_view)

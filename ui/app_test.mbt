@@ -139,3 +139,97 @@ test "按键匹配：键名加修饰键，或按输入的字符匹配（此时�
   assert_false(@ui.Keystroke::parse("+").matches(cmd_plus))
   assert_true(@ui.Keystroke::parse("cmd-+").matches(cmd_plus))
 }
+
+///|
+/// `width` x `height` 的不透明白色 PNG。
+fn white_png(width : Int32, height : Int32) -> Bytes {
+  let image = @moonimage.Image::of(
+    width,
+    height,
+    Rgba8,
+    Bytes::make(width * height * 4, b'\xFF'),
+  ) catch {
+    _ => abort("构造图片失败")
+  }
+  @moonimage.encode(image, Png) catch {
+    _ => abort("编码失败")
+  }
+}
+
+///|
+/// 解码任务交回后，取出图片的宽度。
+fn decoded_width(job : @background.Job) -> Int32 {
+  (@image.take(job) catch { _ => abort("解码失败") }).width
+}
+
+///|
+fn decode(width : Int32) -> @background.Job {
+  @image.decode_job(white_png(width, 1)[:])
+}
+
+///|
+test "spawn_background：任务交回后在主线程的一次更新中调用回调，取消的任务不回调" {
+  let app = @ui.App::new()
+  let log : Array[Int32] = []
+  let kept = app.spawn_background(decode(3), (job, _) => {
+    log.push(decoded_width(job))
+  })
+  let dropped = app.spawn_background(decode(5), (job, _) => {
+    log.push(decoded_width(job))
+  })
+  dropped.cancel()
+  assert_true(kept.is_pending())
+  assert_false(dropped.is_pending())
+  app.wait_background()
+  assert_eq(log, [3])
+  assert_false(kept.is_pending())
+}
+
+///|
+test "Context::spawn_background：回调在实体的更新中运行并能通知观察者，实体释放后丢弃结果" {
+  let app = @ui.App::new()
+  let live = app.new_entity(cx => {
+    cx.spawn_background(decode(4), (state : Ref[Int32], job, cx) => {
+      state.val = decoded_width(job)
+      cx.notify()
+    })
+    |> ignore
+    Ref(0)
+  })
+  let notified = Ref(0)
+  app.observe(live, (_, _) => notified.val += 1) |> ignore
+  let dead = app.new_entity(cx => {
+    cx.spawn_background(decode(6), (state : Ref[Int32], job, _) => {
+      state.val = decoded_width(job)
+    })
+    |> ignore
+    Ref(0)
+  })
+  let dead_state = dead.read(app)
+  app.release(dead)
+  app.wait_background()
+  assert_eq(live.read(app).val, 4)
+  assert_eq(notified.val, 1)
+  assert_eq(dead_state.val, 0)
+}
+
+///|
+test "poll_background 不等待，任务完成后才交付；回调里提交的任务 wait_background 也会等" {
+  let app = @ui.App::new()
+  assert_eq(app.poll_background(), 0)
+  let log : Array[Int32] = []
+  app.spawn_background(decode(1), (job, app) => {
+    log.push(decoded_width(job))
+    app.spawn_background(decode(2), (job, _) => log.push(decoded_width(job)))
+    |> ignore
+  })
+  |> ignore
+  while app.poll_background() == 0 {
+
+  }
+  // 第二个任务可能已经在同一次 poll 里交付
+  assert_eq(log[0], 1)
+  app.wait_background()
+  assert_eq(log, [1, 2])
+  assert_eq(app.poll_background(), 0)
+}

@@ -75,6 +75,11 @@ fn main {
     window.dispatch_ime_preedit("kai hui", Some((7, 7)))
     window.render_root(logical_width, logical_height, scale) |> ignore
   }
+  // 图片在后台线程解码：等解完，有变化时再画一帧
+  app.wait_background()
+  if window.is_dirty() {
+    window.render_root(logical_width, logical_height, scale) |> ignore
+  }
   let width = (logical_width * scale).to_int().reinterpret_as_uint()
   let height = (logical_height * scale).to_int().reinterpret_as_uint()
   let rgba = @gpu.render_offscreen(

@@ -57,8 +57,12 @@ See [docs/TODO.md](docs/TODO.md) for the roadmap.
 - `vector`: `Path` builder and a raster cache that turns paths (via
   `moon_zeno`) and SVG icons (via `Milky2018/svg`) into atlas masks drawn as
   tinted sprites.
-- `image`: decodes PNG, JPEG and other formats (via `moonbitstack/moonimage`)
-  into premultiplied RGBA with a mipmap chain for GPU sampling.
+- `image`: decodes PNG, JPEG, GIF, BMP and WebP (via Wuffs, `vendor/wuffs`)
+  into premultiplied RGBA with a mipmap chain for GPU sampling; decoding runs
+  as a background job.
+- `background`: C worker thread pool for background jobs. Jobs are created by
+  C code and run only C on the workers; `App::spawn_background` delivers the
+  result on the main thread.
 - `gpu`: wgpu pipelines; `Renderer` draws a `Scene` to a window,
   `render_offscreen` draws it to RGBA bytes.
 - `platform`: macOS event loop: runs an `App` in a window, forwards input and
@@ -67,10 +71,13 @@ See [docs/TODO.md](docs/TODO.md) for the roadmap.
 - `vendor/chicle`: patched copy of `Milky2018/chicle` (workspace member, see
   docs/TODO.md).
 - `vendor/window`: patched copy of `Milky2018/window` (`unmarkText` commits
-  the marked text instead of dropping it).
+  the marked text instead of dropping it; `ControlFlow::WaitUntil` arms a
+  `CFRunLoopTimer` so timed redraws fire while the window is idle).
 - `vendor/moon_cosmic`: patched copy of `Milky2018/moon_cosmic`
   (`Attrs::optical_size` drives the `opsz` axis in shaping and rasterization;
   word wrapping splits words at UAX #14 break opportunities).
+- `vendor/wuffs`: unmodified Wuffs v0.4 single-file C release (see its
+  README for version and checksum).
 - `examples/showcase`: the demo views (component showcase, counter, todo)
   shared by the examples.
 - `examples/hello_window`: shows the showcase in a window.

@@ -2,6 +2,7 @@
 package "local/gpui-mbt/ui"
 
 import {
+  "local/gpui-mbt/background",
   "local/gpui-mbt/scene",
   "local/gpui-mbt/text",
   "local/gpui-mbt/vector",
@@ -105,12 +106,15 @@ pub fn App::new() -> Self
 pub fn[T] App::new_entity(Self, (Context[T]) -> T) -> Entity[T]
 pub fn App::now(Self) -> Double
 pub fn[T] App::observe(Self, Entity[T], (Entity[T], Self) -> Unit) -> Subscription
+pub fn App::poll_background(Self) -> Int32
 pub fn App::read_clipboard(Self) -> String?
 pub fn[T] App::release(Self, Entity[T]) -> Unit
 pub fn App::set_clipboard(Self, () -> String?, (String) -> Unit) -> Unit
 pub fn App::set_clock(Self, () -> Double) -> Unit
+pub fn App::spawn_background(Self, @background.Job, (@background.Job, Self) -> Unit) -> BackgroundTask
 pub fn App::text_system(Self) -> @text.TextSystem
 pub fn[R] App::update(Self, () -> R) -> R
+pub fn App::wait_background(Self) -> Unit
 pub fn App::write_clipboard(Self, String) -> Unit
 
 #derive(Eq, @debug.Debug)
@@ -119,6 +123,12 @@ pub(all) enum AvailableSpace {
   MinContent
   MaxContent
 }
+
+pub struct BackgroundTask {
+  // private fields
+}
+pub fn BackgroundTask::cancel(Self) -> Unit
+pub fn BackgroundTask::is_pending(Self) -> Bool
 
 #derive(Eq, @debug.Debug)
 pub(all) struct BoxShadow {
@@ -154,6 +164,7 @@ pub fn[T, E] Context::listener(Self[T], (T, E, Window, Self[T]) -> Unit) -> (E, 
 pub fn[T, U] Context::new_entity(Self[T], (Self[U]) -> U) -> Entity[U]
 pub fn[T] Context::notify(Self[T]) -> Unit
 pub fn[T, U] Context::observe(Self[T], Entity[U], (T, Entity[U], Self[T]) -> Unit) -> Subscription
+pub fn[T] Context::spawn_background(Self[T], @background.Job, (T, @background.Job, Self[T]) -> Unit) -> BackgroundTask
 pub fn[T, E] Context::subscribe(Self[T], EventEmitter[E], (T, E, Self[T]) -> Unit) -> Subscription
 pub fn[T] Context::weak_entity(Self[T]) -> WeakEntity[T]
 
@@ -300,13 +311,16 @@ pub struct HitboxId(Int32)
 pub(all) enum ImageSource {
   File(String)
   Data(key~ : String, bytes~ : Bytes)
+  Rgba(key~ : String, width~ : Int32, height~ : Int32, pixels~ : Bytes)
 }
 pub fn ImageSource::cache_key(Self) -> String
 
 type Img
+pub fn[E : IntoElement] Img::fallback(Self, E) -> Self
 pub fn Img::flex_none(Self) -> Self
 pub fn Img::h(Self, Float) -> Self
 pub fn Img::into_any(Self) -> AnyElement
+pub fn[E : IntoElement] Img::loading(Self, E) -> Self
 pub fn Img::object_fit(Self, ObjectFit) -> Self
 pub fn Img::rounded(Self, Float) -> Self
 pub fn Img::size(Self, Float) -> Self

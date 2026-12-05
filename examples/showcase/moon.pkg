@@ -2,5 +2,6 @@ import {
   "local/gpui-mbt/scene",
   "local/gpui-mbt/ui",
   "local/gpui-mbt/vector",
-  "moonbitstack/moonimage",
 }
+
+supported_targets = "native"

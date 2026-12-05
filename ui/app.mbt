@@ -45,6 +45,13 @@ struct App {
   /// 当前时间（毫秒，单调递增）；默认从创建 `App` 起算，平台层换成系统时钟，
   /// 测试里可以换成假时钟
   mut clock : () -> Double
+  /// 后台任务的结果通道，第一次提交后台任务时创建，见 `background.mbt`
+  mut background : @background.Executor?
+  /// 还没交付的后台任务 -> 完成后在主线程调用的回调
+  background_callbacks : @hashmap.HashMap[
+    @background.TaskId,
+    (@background.Job, App) -> Unit,
+  ]
 }
 
 ///|
@@ -65,6 +72,8 @@ pub fn App::new() -> App {
     bindings: [],
     clipboard: (() => memory.val, text => memory.val = Some(text)),
     clock: () => @bench.monotonic_clock_end(start) / 1000.0,
+    background: None,
+    background_callbacks: @hashmap.HashMap([]),
   }
   app.bind_keys(text_input_bindings())
   app
