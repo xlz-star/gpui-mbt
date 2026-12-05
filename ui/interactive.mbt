@@ -128,7 +128,9 @@ pub fn Div::track_focus(self : Div, handle : FocusHandle) -> Div {
 }
 
 ///|
-/// 按键上下文：带 `context` 的按键绑定只在焦点位于本元素内时生效。
+/// 按键上下文：带 `context` 的按键绑定只在焦点位于本元素内时生效。可以写多个，
+/// 用空格隔开（`"TextInput ChatMenu"`），同一个元素上的几个上下文优先级相同，
+/// 按键冲突时后登记的绑定优先。
 pub fn Div::key_context(self : Div, context : String) -> Div {
   self.interactivity.key_context = Some(context)
   self

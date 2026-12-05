@@ -1,4 +1,5 @@
-// 单行文字输入框：光标、选区、按字形簇移动、剪贴板和输入法预编辑。
+// 文字输入框：光标、选区、按字形簇移动、剪贴板和输入法预编辑；可以是单行，
+// 也可以是多行（按宽度折行、随内容增高）。
 //
 // 预编辑文字直接写进内容并记成预编辑区（与 GPUI / macOS 的 marked text 一致），
 // 输入法提交时用提交的文字替换它。偏移都是 UTF-16。
@@ -73,6 +74,31 @@ pub let input_undo : Action = action("input::undo")
 pub let input_redo : Action = action("input::redo")
 
 ///|
+/// 光标上移一行（多行输入框）。
+pub let input_up : Action = action("input::up")
+
+///|
+pub let input_down : Action = action("input::down")
+
+///|
+pub let input_select_up : Action = action("input::select_up")
+
+///|
+pub let input_select_down : Action = action("input::select_down")
+
+///|
+/// 插入换行（多行输入框）。
+pub let input_newline : Action = action("input::newline")
+
+///|
+/// 光标移到全文开头。
+pub let input_doc_start : Action = action("input::doc_start")
+
+///|
+/// 光标移到全文末尾。
+pub let input_doc_end : Action = action("input::doc_end")
+
+///|
 /// 输入框的默认按键（macOS 习惯），`App::new` 自动登记；之后登记的同名绑定优先。
 fn text_input_bindings() -> Array[KeyBinding] {
   let context = "TextInput"
@@ -104,6 +130,14 @@ fn text_input_bindings() -> Array[KeyBinding] {
     ("cmd-backspace", input_delete_to_start),
     ("cmd-z", input_undo),
     ("cmd-shift-z", input_redo),
+    ("up", input_up),
+    ("down", input_down),
+    ("shift-up", input_select_up),
+    ("shift-down", input_select_down),
+    ("shift-enter", input_newline),
+    ("alt-enter", input_newline),
+    ("cmd-up", input_doc_start),
+    ("cmd-down", input_doc_end),
   ].map(entry => KeyBinding::new(entry.0, entry.1, context~))
 }
 
@@ -144,8 +178,9 @@ pub fn TextInputStyle::default() -> TextInputStyle {
 }
 
 ///|
-/// 单行输入框的状态。用 `App::new_entity(cx => TextInput::new(cx))` 创建，
-/// 作为子元素放进元素树；宽度占满父元素，高度为一行文字加内边距。
+/// 输入框的状态。用 `App::new_entity(cx => TextInput::new(cx))` 创建，作为子元素
+/// 放进元素树；宽度占满父元素，高度为一行文字（多行时为折行后的行数，有上限）
+/// 加内边距。
 struct TextInput {
   mut content : String
   placeholder : String
@@ -157,6 +192,14 @@ struct TextInput {
   /// 输入法预编辑区
   mut marked : (Int32, Int32)?
   focus : FocusHandle
+  /// 多行：Shift+Enter 换行，按宽度折行，高度随行数增加
+  multiline : Bool
+  /// 多行时最多显示几行，再多就在框内滚动
+  max_lines : Int32
+  /// 拥有者加的按键上下文，见 `TextInput::set_key_context`
+  mut extra_context : String
+  /// 连续上下移动光标时保持的列（相对文字区域左边缘）
+  mut goal_x : Float?
   /// 按下鼠标后拖动选择中
   mut selecting : Bool
   // ---- 上一帧的排版结果，鼠标定位和候选框位置用 ----
@@ -166,6 +209,13 @@ struct TextInput {
   mut bounds : @scene.Bounds
   /// 内容比输入框宽时向左滚动的距离
   mut scroll_x : Float
+  /// 多行时内容比输入框高，向上滚动的距离
+  mut scroll_y : Float
+  mut max_scroll_y : Float
+  /// 下一帧把光标滚到可见范围（编辑、移动光标后）；滚轮滚动不设置
+  mut autoscroll : Bool
+  /// 行高（逻辑像素），取自继承的文字样式
+  mut line_height : Float
   // ---- 光标闪烁 ----
   /// 闪烁的起点：最近一次编辑、移动光标或获得焦点的时间，之后先亮半个周期
   mut blink_epoch : Double
@@ -205,10 +255,15 @@ let max_undo : Int32 = 200
 let caret_blink_interval : Double = 500.0
 
 ///|
+/// `multiline` 为真时是多行输入框：Shift+Enter（或 Option+Enter）换行，按宽度
+/// 折行，高度随行数增加，超过 `max_lines` 行后在框内滚动，上下方向键在行间
+/// 移动光标。回车不归输入框管，交给外层元素（比如发送）。
 pub fn TextInput::new(
   cx : Context[TextInput],
   placeholder~ : String = "",
   style~ : TextInputStyle = TextInputStyle::default(),
+  multiline~ : Bool = false,
+  max_lines~ : Int32 = 8,
 ) -> TextInput {
   {
     content: "",
@@ -218,10 +273,18 @@ pub fn TextInput::new(
     reversed: false,
     marked: None,
     focus: cx.focus_handle().tab_stop(true),
+    multiline,
+    max_lines: max_lines.max(1),
+    extra_context: "",
+    goal_x: None,
     selecting: false,
     layout: None,
     bounds: @scene.Bounds::new(0.0, 0.0, 0.0, 0.0),
     scroll_x: 0.0,
+    scroll_y: 0.0,
+    max_scroll_y: 0.0,
+    autoscroll: false,
+    line_height: 0.0,
     blink_epoch: 0.0,
     was_focused: false,
     undo_stack: [],
@@ -259,12 +322,37 @@ pub fn TextInput::set_text(
   cx : Context[TextInput],
 ) -> Unit {
   self.record_edit(None, 0, 0, cx.app().now())
-  self.content = single_line(text)
+  self.content = self.normalize(text)
   let end = self.content.length()
   self.selected = (end, end)
   self.reversed = false
   self.marked = None
   self.changed(cx)
+}
+
+///|
+/// 额外的按键上下文，和 `TextInput` 挂在同一个元素上（见 `Div::key_context`）。
+/// 拥有者借它在某些状态下接管输入框的按键：比如补全菜单打开时加上 `Menu`，
+/// 之后登记的、绑定在 `Menu` 上的上下键就先于输入框自己的。传空字符串去掉。
+pub fn TextInput::set_key_context(
+  self : TextInput,
+  context : String,
+  cx : Context[TextInput],
+) -> Unit {
+  if self.extra_context != context {
+    self.extra_context = context
+    cx.notify()
+  }
+}
+
+///|
+/// 写进内容的文字：单行时换行换成空格，多行时统一成 `\n`。
+fn TextInput::normalize(self : TextInput, text : String) -> String {
+  if self.multiline {
+    normalize_newlines(text)
+  } else {
+    single_line(text)
+  }
 }
 
 ///|
@@ -286,6 +374,9 @@ pub fn TextInput::marked_range(self : TextInput) -> (Int32, Int32)? {
 /// 状态有变化：光标重新开始闪烁（先亮），并通知重绘。
 fn TextInput::changed(self : TextInput, cx : Context[TextInput]) -> Unit {
   self.blink_epoch = cx.app().now()
+  // 光标回到可见范围；上下移动时的目标列由调用方重新设置
+  self.autoscroll = true
+  self.goal_x = None
   cx.notify()
 }
 
@@ -425,7 +516,7 @@ pub fn TextInput::replace_text_in_range(
   text : String,
   cx : Context[TextInput],
 ) -> Unit {
-  let text = single_line(text)
+  let text = self.normalize(text)
   let (start, end) = self.target_range(range)
   let now = cx.app().now()
   // 预编辑区里的修改属于同一次输入法组字，组字开始时已经记过一步
@@ -469,7 +560,7 @@ pub fn TextInput::replace_and_mark_text_in_range(
   selected : (Int32, Int32)?,
   cx : Context[TextInput],
 ) -> Unit {
-  let text = single_line(text)
+  let text = self.normalize(text)
   // 没有预编辑区时的空预编辑（输入法取消、平台重置）什么都不做，不能删选区
   if text.is_empty() && self.marked is None {
     return
@@ -512,6 +603,70 @@ fn TextInput::right(self : TextInput, cx : Context[TextInput]) -> Unit {
   } else {
     self.move_to(end, cx)
   }
+}
+
+///|
+/// 上下移动光标的目标：同一列（连续上下移动时保持最初的列）的上一行或下一行；
+/// 已经在第一行时到开头，在最后一行时到末尾（macOS 习惯）。返回目标和列。
+fn TextInput::vertical_target(
+  self : TextInput,
+  delta : Int32,
+) -> (Int32, Float) {
+  let cursor = self.cursor_offset()
+  guard self.layout is Some(layout) else {
+    return (if delta < 0 { 0 } else { self.content.length() }, 0.0)
+  }
+  let (x, y) = layout.position_for_index(cursor)
+  let goal = self.goal_x.unwrap_or(x)
+  let line_height = layout.line_height()
+  let target_y = y + Float::from_int(delta) * line_height + line_height / 2.0
+  let target = if target_y < 0.0 {
+    0
+  } else if target_y >= layout.height() {
+    self.content.length()
+  } else {
+    layout.index_for_position(goal, target_y)
+  }
+  (target, goal)
+}
+
+///|
+fn TextInput::vertical(
+  self : TextInput,
+  delta : Int32,
+  select : Bool,
+  cx : Context[TextInput],
+) -> Unit {
+  let (target, goal) = self.vertical_target(delta)
+  if select {
+    self.select_to(target, cx)
+  } else {
+    self.move_to(target, cx)
+  }
+  self.goal_x = Some(goal)
+}
+
+///|
+/// 光标所在行的开头：多行时是这一段（换行符之间）的开头，单行时是 0。
+fn TextInput::line_start(self : TextInput) -> Int32 {
+  guard self.multiline else { return 0 }
+  let mut i = self.cursor_offset()
+  while i > 0 && self.content.code_unit_at(i - 1) != '\n' {
+    i -= 1
+  }
+  i
+}
+
+///|
+/// 光标所在行的末尾（换行符前）。
+fn TextInput::line_end(self : TextInput) -> Int32 {
+  let len = self.content.length()
+  guard self.multiline else { return len }
+  let mut i = self.cursor_offset()
+  while i < len && self.content.code_unit_at(i) != '\n' {
+    i += 1
+  }
+  i
 }
 
 ///|
@@ -603,20 +758,23 @@ fn TextInput::index_for_mouse(self : TextInput, position : Point) -> Int32 {
     Some(layout) =>
       layout.index_for_position(
         position.x - self.bounds.x + self.scroll_x,
-        position.y - self.bounds.y,
+        position.y - self.bounds.y + self.scroll_y,
       )
     None => 0
   }
 }
 
 ///|
-/// 文本偏移在窗口中的 x。
-fn TextInput::x_for_index(self : TextInput, index : Int32) -> Float {
-  let x = match self.layout {
-    Some(layout) => layout.position_for_index(index).0
-    None => 0.0
+/// 文本偏移在窗口中的位置：(x, 所在行的行顶 y)。
+fn TextInput::point_for_index(
+  self : TextInput,
+  index : Int32,
+) -> (Float, Float) {
+  let (x, y) = match self.layout {
+    Some(layout) => layout.position_for_index(index)
+    None => (0.0, 0.0)
   }
-  self.bounds.x - self.scroll_x + x
+  (self.bounds.x - self.scroll_x + x, self.bounds.y - self.scroll_y + y)
 }
 
 ///|
@@ -626,12 +784,8 @@ fn TextInput::cursor_bounds(self : TextInput) -> @scene.Bounds {
     Some((start, _)) => start
     None => self.cursor_offset()
   }
-  @scene.Bounds::new(
-    self.x_for_index(index),
-    self.bounds.y,
-    cursor_width,
-    self.bounds.height,
-  )
+  let (x, y) = self.point_for_index(index)
+  @scene.Bounds::new(x, y, cursor_width, self.line_height)
 }
 
 ///|
@@ -655,7 +809,13 @@ pub impl Render for TextInput with fn render(self, _window, cx) {
   root
   .cursor(Text)
   .track_focus(self.focus)
-  .key_context("TextInput")
+  .key_context(
+    if self.extra_context.is_empty() {
+      "TextInput"
+    } else {
+      "TextInput \{self.extra_context}"
+    },
+  )
   .on_action(input_backspace, cx.handler((this, _, cx) => this.backspace(cx)))
   .on_action(input_delete, cx.handler((this, _, cx) => this.delete(cx)))
   .on_action(input_left, cx.handler((this, _, cx) => this.left(cx)))
@@ -672,18 +832,21 @@ pub impl Render for TextInput with fn render(self, _window, cx) {
       this.select_to(next_boundary(this.content, this.cursor_offset()), cx)
     }),
   )
-  .on_action(input_home, cx.handler((this, _, cx) => this.move_to(0, cx)))
+  .on_action(
+    input_home,
+    cx.handler((this, _, cx) => this.move_to(this.line_start(), cx)),
+  )
   .on_action(
     input_end,
-    cx.handler((this, _, cx) => this.move_to(this.content.length(), cx)),
+    cx.handler((this, _, cx) => this.move_to(this.line_end(), cx)),
   )
   .on_action(
     input_select_home,
-    cx.handler((this, _, cx) => this.select_to(0, cx)),
+    cx.handler((this, _, cx) => this.select_to(this.line_start(), cx)),
   )
   .on_action(
     input_select_end,
-    cx.handler((this, _, cx) => this.select_to(this.content.length(), cx)),
+    cx.handler((this, _, cx) => this.select_to(this.line_end(), cx)),
   )
   .on_action(input_select_all, cx.handler((this, _, cx) => this.select_all(cx)))
   .on_action(
@@ -734,13 +897,45 @@ pub impl Render for TextInput with fn render(self, _window, cx) {
   )
   .on_action(
     input_delete_to_start,
-    cx.handler((this, _, cx) => this.delete_to(0, cx)),
+    cx.handler((this, _, cx) => this.delete_to(this.line_start(), cx)),
   )
   .on_action(input_undo, cx.handler((this, _, cx) => this.undo(cx)))
   .on_action(input_redo, cx.handler((this, _, cx) => this.redo(cx)))
   .on_action(input_copy, cx.handler((this, _, cx) => this.copy(cx)))
   .on_action(input_cut, cx.handler((this, _, cx) => this.cut(cx)))
   .on_action(input_paste, cx.handler((this, _, cx) => this.paste(cx)))
+  .on_action(input_doc_start, cx.handler((this, _, cx) => this.move_to(0, cx)))
+  .on_action(
+    input_doc_end,
+    cx.handler((this, _, cx) => this.move_to(this.content.length(), cx)),
+  )
+  |> ignore
+  // 单行时不处理上下键和换行，按键交给外层
+  if self.multiline {
+    root
+    .on_action(
+      input_up,
+      cx.handler((this, _, cx) => this.vertical(-1, false, cx)),
+    )
+    .on_action(
+      input_down,
+      cx.handler((this, _, cx) => this.vertical(1, false, cx)),
+    )
+    .on_action(
+      input_select_up,
+      cx.handler((this, _, cx) => this.vertical(-1, true, cx)),
+    )
+    .on_action(
+      input_select_down,
+      cx.handler((this, _, cx) => this.vertical(1, true, cx)),
+    )
+    .on_action(
+      input_newline,
+      cx.handler((this, _, cx) => this.replace_text_in_range(None, "\n", cx)),
+    )
+    |> ignore
+  }
+  root
   .child(
     AnyElement::new(TextInputElement::{
       input: cx.entity(),
@@ -753,8 +948,8 @@ pub impl Render for TextInput with fn render(self, _window, cx) {
 }
 
 ///|
-/// 输入框里的文字区域：一行高，宽度占满父元素；绘制选区、文字、预编辑下划线和光标，
-/// 获得焦点时登记输入处理器。
+/// 输入框里的文字区域：宽度占满父元素，单行时一行高，多行时按折行后的行数；
+/// 绘制选区、文字、预编辑下划线和光标，获得焦点时登记输入处理器。
 priv struct TextInputElement {
   input : Entity[TextInput]
   mut text_style : ResolvedText
@@ -766,13 +961,47 @@ priv struct TextInputElement {
 ///|
 impl Element for TextInputElement with fn request_layout(self, window) {
   self.text_style = window.text_style()
-  window.request_layout(
-    {
-      ..Style::new(),
-      width: Fraction(1.0),
-      height: Px(self.text_style.style.line_height),
+  let state = self.input.read(window.app())
+  let style = self.text_style.style
+  guard state.multiline else {
+    return window.request_layout(
+      { ..Style::new(), width: Fraction(1.0), height: Px(style.line_height), },
+      [],
+    )
+  }
+  // 多行：按宽度折行（给行尾的光标留出宽度），高度是行数乘行高，至少一行、
+  // 最多 `max_lines` 行
+  let text_system = window.text_system()
+  let text = if state.content.is_empty() {
+    state.placeholder
+  } else {
+    state.content
+  }
+  let max_lines = state.max_lines
+  window.request_measured_layout(
+    { ..Style::new(), width: Fraction(1.0), },
+    (known_width, _, available_width, _) => {
+      let wrap = match known_width {
+        Some(w) => Some(w)
+        None =>
+          match available_width {
+            Definite(w) => Some(w)
+            MinContent => Some(0.0)
+            MaxContent => None
+          }
+      }
+      let layout = text_system.layout(
+        text,
+        style,
+        wrap_width?=wrap.map(w => (w - cursor_width).max(0.0)),
+      )
+      let lines = layout.line_count().clamp(min=1, max=max_lines)
+      (
+        wrap.unwrap_or(layout.width().ceil() + cursor_width),
+        Float::from_int(lines) * style.line_height,
+      )
     },
-    [],
+    key="\{max_lines}\u{2}" + text_measure_key(text, style),
   )
 }
 
@@ -780,34 +1009,59 @@ impl Element for TextInputElement with fn request_layout(self, window) {
 impl Element for TextInputElement with fn prepaint(self, bounds, window) {
   let state = self.input.read(window.app())
   let text_system = window.text_system()
+  let style = self.text_style.style
   state.bounds = bounds
+  state.line_height = style.line_height
+  let wrap_width : Float? = if state.multiline {
+    Some((bounds.width - cursor_width).max(0.0))
+  } else {
+    None
+  }
   if state.content.is_empty() {
     state.layout = None
     state.scroll_x = 0.0
+    state.scroll_y = 0.0
+    state.max_scroll_y = 0.0
     self.display = if state.placeholder.is_empty() {
       None
     } else {
-      Some(text_system.layout(state.placeholder, self.text_style.style))
+      Some(text_system.layout(state.placeholder, style, wrap_width?))
     }
   } else {
-    let layout = text_system.layout(state.content, self.text_style.style)
+    let layout = text_system.layout(state.content, style, wrap_width?)
     state.layout = Some(layout)
     self.display = Some(layout)
-    // 让光标留在可见范围内
-    let x = layout.position_for_index(state.cursor_offset()).0
-    let visible = bounds.width - cursor_width
-    let mut scroll = state.scroll_x
-    if x - scroll > visible {
-      scroll = x - visible
+    let (x, y) = layout.position_for_index(state.cursor_offset())
+    if state.multiline {
+      // 编辑或移动光标后让光标所在行露出来；滚轮滚过的位置不动
+      state.max_scroll_y = (layout.height() - bounds.height).max(0.0)
+      let mut scroll = state.scroll_y
+      if state.autoscroll {
+        if y < scroll {
+          scroll = y
+        }
+        if y + style.line_height > scroll + bounds.height {
+          scroll = y + style.line_height - bounds.height
+        }
+      }
+      state.scroll_y = scroll.clamp(min=0.0, max=state.max_scroll_y)
+    } else {
+      // 让光标留在可见范围内
+      let visible = bounds.width - cursor_width
+      let mut scroll = state.scroll_x
+      if x - scroll > visible {
+        scroll = x - visible
+      }
+      if x < scroll {
+        scroll = x
+      }
+      state.scroll_x = scroll.clamp(
+        min=0.0,
+        max=(layout.width() - visible).max(0.0),
+      )
     }
-    if x < scroll {
-      scroll = x
-    }
-    state.scroll_x = scroll.clamp(
-      min=0.0,
-      max=(layout.width() - visible).max(0.0),
-    )
   }
+  state.autoscroll = false
   self.hitbox = Some(window.insert_hitbox(bounds, cursor=Text))
 }
 
@@ -819,17 +1073,20 @@ impl Element for TextInputElement with fn paint(self, bounds, window) {
   let focused = state.focus.is_focused(window)
   window.with_content_mask(bounds, () => {
     let (start, end) = state.selected
-    if focused && start != end && state.layout is Some(_) {
-      let x0 = state.x_for_index(start)
-      window.paint_quad(
-        @scene.Bounds::new(
-          x0,
-          bounds.y,
-          state.x_for_index(end) - x0,
-          bounds.height,
-        ),
-        background=state.style.selection_color,
-      )
+    let origin_x = bounds.x - state.scroll_x
+    let origin_y = bounds.y - state.scroll_y
+    if focused && start != end && state.layout is Some(layout) {
+      for rect in layout.range_bounds(start, end) {
+        window.paint_quad(
+          @scene.Bounds::new(
+            origin_x + rect.x,
+            origin_y + rect.y,
+            rect.width,
+            rect.height,
+          ),
+          background=state.style.selection_color,
+        )
+      }
     }
     if self.display is Some(layout) {
       let color = if state.content.is_empty() {
@@ -837,19 +1094,20 @@ impl Element for TextInputElement with fn paint(self, bounds, window) {
       } else {
         self.text_style.color
       }
-      window.paint_text(layout, bounds.x - state.scroll_x, bounds.y, color)
+      window.paint_text(layout, origin_x, origin_y, color)
     }
-    if state.marked is Some((m0, m1)) && state.layout is Some(_) {
-      let x0 = state.x_for_index(m0)
-      window.paint_quad(
-        @scene.Bounds::new(
-          x0,
-          bounds.bottom() - 1.0,
-          state.x_for_index(m1) - x0,
-          1.0,
-        ),
-        background=self.text_style.color,
-      )
+    if state.marked is Some((m0, m1)) && state.layout is Some(layout) {
+      for rect in layout.range_bounds(m0, m1) {
+        window.paint_quad(
+          @scene.Bounds::new(
+            origin_x + rect.x,
+            origin_y + rect.bottom() - 1.0,
+            rect.width,
+            1.0,
+          ),
+          background=self.text_style.color,
+        )
+      }
     }
     if focused && start == end {
       // 编辑或移动光标后先亮半个周期，之后亮灭交替；到下一次切换时重绘
@@ -859,13 +1117,9 @@ impl Element for TextInputElement with fn paint(self, bounds, window) {
       }
       let phase = ((now - state.blink_epoch) / caret_blink_interval).floor()
       if phase.to_int() % 2 == 0 {
+        let (x, y) = state.point_for_index(state.cursor_offset())
         window.paint_quad(
-          @scene.Bounds::new(
-            state.x_for_index(state.cursor_offset()),
-            bounds.y,
-            cursor_width,
-            bounds.height,
-          ),
+          @scene.Bounds::new(x, y, cursor_width, state.line_height),
           background=state.style.caret_color,
         )
       }
@@ -927,6 +1181,19 @@ impl Element for TextInputElement with fn paint(self, bounds, window) {
           this.select_to(this.index_for_mouse(e.position), cx)
         })
       Up(e) if e.button is Left => input.read(app).selecting = false
+      // 多行内容超出输入框高度时，滚轮在框内滚动
+      ScrollWheel(e) if window.is_hovered(hitbox) => {
+        let this = input.read(app)
+        let before = this.scroll_y
+        this.scroll_y = (before - e.delta_y).clamp(
+          min=0.0,
+          max=this.max_scroll_y,
+        )
+        if this.scroll_y != before {
+          window.refresh()
+          window.stop_propagation()
+        }
+      }
       _ => ()
     }
   })
@@ -950,6 +1217,16 @@ fn single_line(text : String) -> String {
     .replace_all(old="\r\n", new=" ")
     .replace_all(old="\n", new=" ")
     .replace_all(old="\r", new=" ")
+  } else {
+    text
+  }
+}
+
+///|
+/// 多行输入框里的换行统一成 `\n`。
+fn normalize_newlines(text : String) -> String {
+  if text.contains_char('\r') {
+    text.replace_all(old="\r\n", new="\n").replace_all(old="\r", new="\n")
   } else {
     text
   }

@@ -1,5 +1,6 @@
 ///|
-/// 文字元素：单一样式，样式和颜色继承自祖先元素；宽度受限时自动换行。
+/// 文字元素：单一样式，样式和颜色继承自祖先元素；宽度受限时自动换行，继承到
+/// `truncate` 时只排一行、超宽截短。
 struct Text {
   content : String
   mut resolved : ResolvedText
@@ -31,27 +32,33 @@ pub impl Element for Text with fn request_layout(self, window) {
   self.resolved = resolved
   let text_system = window.text_system()
   let content = self.content
+  let key = text_measure_key(content, resolved.style)
   window.request_measured_layout(
     Style::new(),
     (known_width, known_height, available_width, _) => {
-      let wrap_width = match known_width {
+      let width = match known_width {
         Some(w) => Some(w)
         None =>
           match available_width {
             Definite(w) => Some(w)
-            // 在每个断点都换行，得到最长的不可断片段宽度
+            // 换行时在每个断点都换行，得到最长的不可断片段宽度；截短时只剩
+            // 省略号
             MinContent => Some(0.0)
             MaxContent => None
           }
       }
-      let layout = text_system.layout(content, resolved.style, wrap_width?)
+      let layout = if resolved.truncate {
+        text_system.layout_truncated(content, resolved.style, max_width?=width)
+      } else {
+        text_system.layout(content, resolved.style, wrap_width?=width)
+      }
       // 向上取整：布局会把尺寸取整，宽度被截短会在绘制时多折出一行
       (
         known_width.unwrap_or(layout.width().ceil()),
         known_height.unwrap_or(layout.height().ceil()),
       )
     },
-    key=text_measure_key(content, resolved.style),
+    key=if resolved.truncate { "truncate\u{1}" + key } else { key },
   )
 }
 
@@ -63,10 +70,21 @@ fn text_measure_key(content : String, style : @text.TextStyle) -> String {
 
 ///|
 pub impl Element for Text with fn prepaint(self, bounds, window) {
+  let text_system = window.text_system()
   self.layout = Some(
-    window
-    .text_system()
-    .layout(self.content, self.resolved.style, wrap_width=bounds.width),
+    if self.resolved.truncate {
+      text_system.layout_truncated(
+        self.content,
+        self.resolved.style,
+        max_width=bounds.width,
+      )
+    } else {
+      text_system.layout(
+        self.content,
+        self.resolved.style,
+        wrap_width=bounds.width,
+      )
+    },
   )
 }
 

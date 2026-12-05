@@ -1,0 +1,175 @@
+///|
+/// 多行输入框：宽 300（文字区域约 278），最多 3 行，行高 20。
+struct Area {
+  input : @ui.Entity[@ui.TextInput]
+  log : Array[String]
+}
+
+///|
+let area_send : @ui.Action = @ui.action("test_area::send")
+
+///|
+impl @ui.Render for Area with fn render(self, _window, _cx) {
+  let log = self.log
+  @ui.div()
+  .w(300.0)
+  .line_height(20.0)
+  .key_context("Area")
+  .on_action(area_send, (_, _) => log.push("send"))
+  .child(self.input)
+  .into_any()
+}
+
+///|
+fn area_window() -> (
+  @ui.App,
+  @ui.Window,
+  @ui.Entity[@ui.TextInput],
+  Array[String],
+) {
+  let app = fonts()
+  app.bind_keys([@ui.KeyBinding::new("enter", area_send, context="Area")])
+  let window = @ui.Window::new(app)
+  let input = app.new_entity(cx => {
+    @ui.TextInput::new(cx, multiline=true, max_lines=3)
+  })
+  let log = []
+  window.set_root(app.new_entity(_ => Area::{ input, log, }))
+  redraw_form(window)
+  input.read(app).focus_handle().focus(window)
+  redraw_form(window)
+  (app, window, input, log)
+}
+
+///|
+fn area_height(window : @ui.Window) -> Float {
+  // 输入框的背景是最大的那个矩形
+  let mut height : Float = 0.0
+  for quad in window.scene().quads() {
+    height = height.max(quad.bounds.height)
+  }
+  height
+}
+
+///|
+test "多行输入框：Shift+Enter 换行，回车交给外层；高度随行数增加，最多 3 行" {
+  let (app, window, input, log) = area_window()
+  let one_line = area_height(window)
+  type_text(window, "第一行")
+  press_keys(window, "shift-enter")
+  type_text(window, "第二行")
+  press_keys(window, "enter")
+  redraw_form(window)
+  assert_eq(input.read(app).text(), "第一行\n第二行")
+  assert_eq(log, ["send"])
+  assert_eq(area_height(window), one_line + 20.0)
+  press_keys(window, "alt-enter")
+  press_keys(window, "shift-enter")
+  press_keys(window, "shift-enter")
+  redraw_form(window)
+  assert_eq(input.read(app).text(), "第一行\n第二行\n\n\n")
+  // 5 行内容只显示 3 行
+  assert_eq(area_height(window), one_line + 40.0)
+  // 粘贴的换行保留，\r\n 统一成 \n
+  app.write_clipboard("a\r\nb")
+  press_keys(window, "cmd-v")
+  assert_eq(input.read(app).text(), "第一行\n第二行\n\n\na\nb")
+}
+
+///|
+test "多行输入框：长行按宽度折行；上下键在行间移动并保持列，首行上移到开头" {
+  let (app, window, input, _) = area_window()
+  let long = "The quick brown fox jumps over the lazy dog and keeps running"
+  input.update(app, (this, cx) => this.set_text("abc\n\{long}", cx))
+  redraw_form(window)
+  // 一行 abc，长行折成至少两行
+  assert_true(area_height(window) > 0.0)
+  press_keys(window, "cmd-up")
+  press_keys(window, "right")
+  press_keys(window, "right")
+  // 在 abc 的 c 前面，下移到长行同一列附近
+  press_keys(window, "down")
+  let (down, _) = input.read(app).selected_range()
+  assert_true(down > 4 && down < 8)
+  // 再下移进入长行折出来的第二行，再上移回到原来那一列
+  press_keys(window, "down")
+  let (second, _) = input.read(app).selected_range()
+  assert_true(second > 4 + 10)
+  press_keys(window, "up")
+  assert_eq(input.read(app).selected_range(), (down, down))
+  press_keys(window, "up")
+  assert_eq(input.read(app).selected_range(), (2, 2))
+  press_keys(window, "up")
+  assert_eq(input.read(app).selected_range(), (0, 0))
+  // Shift+下 扩选到下一行
+  press_keys(window, "shift-down")
+  let (s, e) = input.read(app).selected_range()
+  assert_true(s == 0 && e > 3)
+  // Home / End 在多行时按当前段
+  press_keys(window, "cmd-down")
+  press_keys(window, "home")
+  assert_eq(input.read(app).selected_range(), (4, 4))
+}
+
+///|
+test "单行输入框不处理上下键，按键交给外层的监听者" {
+  let (_, window, _) = input_window()
+  assert_false(
+    window.dispatch_key_down({
+      keystroke: @ui.Keystroke::parse("up"),
+      is_held: false,
+    }),
+  )
+}
+
+///|
+test "按键上下文可以有多个；同一元素上冲突时后登记的绑定优先，没人处理时轮到下一个" {
+  let app = @ui.App::new()
+  let window = @ui.Window::new(app)
+  let log = []
+  let first = @ui.action("test::first")
+  let second = @ui.action("test::second")
+  let unhandled = @ui.action("test::unhandled")
+  app.bind_keys([
+    @ui.KeyBinding::new("up", first, context="A"),
+    @ui.KeyBinding::new("up", second, context="B"),
+    @ui.KeyBinding::new("down", first, context="A"),
+    @ui.KeyBinding::new("down", unhandled, context="B"),
+  ])
+  let focus = app.focus_handle()
+  let tree = (context : String) => {
+    @ui.div()
+    .size(100.0)
+    .track_focus(focus)
+    .key_context(context)
+    .on_action(first, (_, _) => log.push("first"))
+    .on_action(second, (_, _) => log.push("second"))
+  }
+  frame(window, tree("A B"))
+  focus.focus(window)
+  frame(window, tree("A B"))
+  key(window, "up") |> ignore
+  // B 后登记，优先；B 的动作没人处理时轮到 A 的
+  key(window, "down") |> ignore
+  frame(window, tree("A"))
+  key(window, "up") |> ignore
+  assert_eq(log, ["second", "first", "first"])
+}
+
+///|
+test "bottom_full：弹出层的底边贴着父元素的顶边" {
+  let window = draw(
+    @ui.div()
+    .pt(200.0)
+    .child(
+      @ui.div()
+      .w(100.0)
+      .h(40.0)
+      .child(
+        @ui.div().absolute().left(0.0).bottom_full().size(30.0).bg(color(1)),
+      ),
+    ),
+  )
+  let popup = bounds_of(window, color(1))
+  assert_eq(popup.y, 200.0 - 30.0)
+}

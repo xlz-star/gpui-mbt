@@ -298,6 +298,13 @@ pub fn Div::bottom(self : Div, offset : Float) -> Div {
   self.update(s => s.inset = { ..s.inset, bottom: Px(offset), })
 }
 
+///|
+/// 底边贴着父元素的顶边（`bottom: 100%`），配合 `absolute()` 把弹出层放在父
+/// 元素上方。
+pub fn Div::bottom_full(self : Div) -> Div {
+  self.update(s => s.inset = { ..s.inset, bottom: Fraction(1.0), })
+}
+
 // ---- 外观 ----
 
 ///|
@@ -389,6 +396,18 @@ pub fn Div::shadow_lg(self : Div) -> Div {
 /// 裁剪超出边框的子元素（矩形裁剪，不跟随圆角）。
 pub fn Div::overflow_hidden(self : Div) -> Div {
   self.update(s => {
+    s.overflow_x = Hidden
+    s.overflow_y = Hidden
+  })
+}
+
+///|
+/// 文字只排一行，超出宽度时截短并在末尾加省略号（由子孙的文字元素继承，与
+/// GPUI 的 `truncate` 相同），同时裁剪超出边框的内容。富文本（`styled_text`）
+/// 不截短。在横排的 flex 容器里要能缩窄时配合 `min_w(0.0)`。
+pub fn Div::truncate(self : Div) -> Div {
+  self.update(s => {
+    s.text.truncate = Some(true)
     s.overflow_x = Hidden
     s.overflow_y = Hidden
   })

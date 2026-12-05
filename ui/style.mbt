@@ -98,6 +98,8 @@ pub(all) struct TextRefinement {
   mut italic : Bool?
   mut underline : Bool?
   mut strikethrough : Bool?
+  /// 只排一行，超出宽度时截短并加省略号
+  mut truncate : Bool?
 }
 
 ///|
@@ -111,6 +113,7 @@ pub fn TextRefinement::new() -> TextRefinement {
     italic: None,
     underline: None,
     strikethrough: None,
+    truncate: None,
   }
 }
 

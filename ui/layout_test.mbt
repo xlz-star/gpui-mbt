@@ -846,3 +846,86 @@ test "img：Rgba 来源不经过解码，第一帧就画出；像素数不符时
   assert_eq(images[0].bounds, @scene.Bounds::new(0.0, 0.0, 6.0, 3.0))
   assert_true(window.image_error(bad) is Some(_))
 }
+
+///|
+test "truncate：子孙文字只排一行，超宽截短；flex 行里能缩窄，带 max_w 的标签夹在最大宽度" {
+  let app = fonts()
+  let long = "在 notes.md 末尾加一行“第三行”，再用一句话说明改了什么。"
+  let window = draw(
+    @ui.div()
+    .w(300.0)
+    .flex_col()
+    .child(
+      // 侧栏标题：flex_1 + min_w(0) 缩到剩下的宽度，截短的属性传给孙子
+      @ui.div()
+      .flex_row()
+      .child(
+        @ui.div()
+        .flex_1()
+        .min_w(0.0)
+        .line_height(20.0)
+        .truncate()
+        .bg(color(1))
+        .child(@ui.div().child(long)),
+      )
+      .child(@ui.div().flex_none().w(40.0).h(10.0).bg(color(2))),
+    )
+    .child(
+      // 胶囊：自己不伸缩，标签夹在 max_w，后面的部分不截短
+      @ui.div()
+      .flex_row()
+      .child(
+        @ui.div()
+        .flex_none()
+        .flex_row()
+        .child(
+          @ui.div()
+          .min_w(0.0)
+          .max_w(120.0)
+          .line_height(16.0)
+          .truncate()
+          .bg(color(3))
+          .child(long),
+        )
+        .child(@ui.div().flex_none().w(30.0).h(16.0).bg(color(4))),
+      ),
+    )
+    .child(
+      // 放得下时宽度就是文字宽度
+      @ui.div()
+      .flex_row()
+      .child(@ui.div().line_height(16.0).truncate().bg(color(5)).child("short")),
+    ),
+    app~,
+  )
+  let title = bounds_of(window, color(1))
+  assert_eq((title.width, title.height), (260.0, 20.0))
+  let label = bounds_of(window, color(3))
+  // 标签宽度是截短后文字的宽度，不超过 max_w；后面的部分紧跟着
+  assert_true(label.width <= 120.0 && label.width > 60.0)
+  assert_eq(label.height, 16.0)
+  assert_eq(bounds_of(window, color(4)).x, label.x + label.width)
+  let short = bounds_of(window, color(5))
+  let style = { ..@ui.default_text.style, line_height: 16.0, }
+  assert_eq(
+    short.width,
+    app.text_system().layout("short", style).width().ceil(),
+  )
+  // 字形都画在各自的一行里，没有越过右边缘
+  let sprites = window.scene().sprites()
+  assert_true(!sprites.is_empty())
+  for sprite in sprites {
+    let b = sprite.bounds
+    let row = if b.y < 18.0 {
+      title
+    } else if b.y < 34.0 {
+      label
+    } else {
+      short
+    }
+    assert_true(b.x + b.width <= row.x + row.width + 1.0)
+    assert_true(
+      b.y >= row.y - 2.0 && b.y + b.height <= row.y + row.height + 2.0,
+    )
+  }
+}

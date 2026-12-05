@@ -402,18 +402,16 @@ fn Window::focus_path(self : Window) -> Array[Int32] {
 }
 
 ///|
-/// 找出与按键匹配的绑定：上下文所在的元素越靠近焦点越优先，同等时后登记的优先。
-/// 没有上下文的绑定优先级最低。
-fn Window::match_binding(
+/// 与按键匹配的绑定的动作，按优先级排好：上下文所在的元素越靠近焦点越优先，
+/// 同等时后登记的优先；没有上下文的绑定优先级最低，上下文不在焦点路径上的
+/// 绑定不算。
+fn Window::matching_actions(
   self : Window,
   keystroke : Keystroke,
   path : Array[Int32],
-) -> Action? {
-  let mut best : Action? = None
-  let mut best_score = -1
-  let bindings = self.app.bindings
-  for i = bindings.length() - 1; i >= 0; i = i - 1 {
-    let binding = bindings[i]
+) -> Array[Action] {
+  let found : Array[(Int32, Int32, Action)] = []
+  for i, binding in self.app.bindings {
     if !binding.keystroke.matches(keystroke) {
       continue
     }
@@ -422,7 +420,7 @@ fn Window::match_binding(
       Some(context) => {
         let mut depth = -1
         for j, node in path {
-          if self.dispatch_nodes[node].context == Some(context) {
+          if has_context(self.dispatch_nodes[node].context, context) {
             depth = path.length() - j
             break
           }
@@ -430,12 +428,25 @@ fn Window::match_binding(
         depth
       }
     }
-    if score > best_score {
-      best = Some(binding.action)
-      best_score = score
+    if score >= 0 {
+      found.push((score, i, binding.action))
     }
   }
-  best
+  found.sort_by((a, b) => {
+    if a.0 != b.0 {
+      b.0.compare(a.0)
+    } else {
+      b.1.compare(a.1)
+    }
+  })
+  found.map(entry => entry.2)
+}
+
+///|
+/// 元素的按键上下文（可以有多个，用空格隔开）里有没有 `wanted`。
+fn has_context(context : String?, wanted : String) -> Bool {
+  guard context is Some(context) else { return false }
+  context == wanted || context.split(" ").any(word => word == wanted)
 }
 
 ///|
@@ -462,15 +473,16 @@ pub fn Window::dispatch_action(self : Window, action : Action) -> Bool {
 }
 
 ///|
-/// 分发按键：先查按键绑定并分发对应动作；没有绑定或没人处理时，
-/// 从焦点元素向外调用 `on_key_down` 监听者；仍未停止传递的 Tab
-/// 用来切换焦点。返回事件是否被处理。
+/// 分发按键：先按优先级依次分发匹配的绑定的动作，有人处理就停（与 GPUI 一致：
+/// 优先的动作没人注册时轮到下一个）；都没人处理时，从焦点元素向外调用
+/// `on_key_down` 监听者；仍未停止传递的 Tab 用来切换焦点。返回事件是否被处理。
 pub fn Window::dispatch_key_down(self : Window, event : KeyDownEvent) -> Bool {
   self.app.update(() => {
     let path = self.focus_path()
-    if self.match_binding(event.keystroke, path) is Some(action) &&
-      self.dispatch_action_on_path(action, path) {
-      return true
+    for action in self.matching_actions(event.keystroke, path) {
+      if self.dispatch_action_on_path(action, path) {
+        return true
+      }
     }
     self.propagate = true
     for node in path {

@@ -23,6 +23,8 @@ pub type MeasureFn = (Float?, Float?, AvailableSpace, AvailableSpace) -> (
 pub(all) struct ResolvedText {
   style : @text.TextStyle
   color : @scene.Rgba
+  /// 文字只排一行，超出宽度时截短并加省略号（`Div::truncate`）
+  truncate : Bool
 }
 
 ///|
@@ -109,6 +111,7 @@ struct Window {
 pub let default_text : ResolvedText = {
   style: @text.TextStyle::new(),
   color: @scene.rgb(0x000000U),
+  truncate: false,
 }
 
 ///|
@@ -392,6 +395,7 @@ pub fn Window::with_text_style(
       ),
     },
     color: refinement.color.unwrap_or(base.color),
+    truncate: refinement.truncate.unwrap_or(base.truncate),
   })
   f()
   self.text_styles.pop() |> ignore

@@ -365,3 +365,51 @@ test "下划线在基线下方、删除线在基线上方，宽度覆盖整段�
   assert_true(under.bounds.bottom() <= 48.0)
   assert_true(strike.bounds.y < glyph_bottom - 6.0 && strike.bounds.y > 0.0)
 }
+
+///|
+test "单行截短：放得下原样返回；放不下截到字形簇边界再加省略号，截断处的空格去掉；多行只取第一行" {
+  let text = system_text()
+  let style = @text.TextStyle::new(font_size=14.0, line_height=20.0)
+  let width = (s : String) => text.layout(s, style).width()
+  let full = text.layout("hello world", style)
+  assert_true(physical_equal(text.layout_truncated("hello world", style), full))
+  assert_true(
+    physical_equal(
+      text.layout_truncated(
+        "hello world",
+        style,
+        max_width=width("hello world"),
+      ),
+      full,
+    ),
+  )
+  // 空格放得下、w 放不下：截在空格后，再把空格去掉
+  let cut = text.layout_truncated(
+    "hello world",
+    style,
+    max_width=width("hello …") + 1.0,
+  )
+  assert_true(physical_equal(cut, text.layout("hello…", style)))
+  assert_true(cut.width() <= width("hello …") + 1.0)
+  let cjk = text.layout_truncated(
+    "第一行很长的标题",
+    style,
+    max_width=width("第一行…") + 1.0,
+  )
+  assert_true(physical_equal(cjk, text.layout("第一行…", style)))
+  // 不止一行时总带省略号，只排一行
+  let lines = text.layout_truncated(
+    "第一行\n第二行",
+    style,
+    max_width=500.0,
+  )
+  assert_true(physical_equal(lines, text.layout("第一行…", style)))
+  assert_eq(lines.line_count(), 1)
+  // 一个字都放不下时只剩省略号
+  assert_true(
+    physical_equal(
+      text.layout_truncated("hello", style, max_width=0.0),
+      text.layout("…", style),
+    ),
+  )
+}
