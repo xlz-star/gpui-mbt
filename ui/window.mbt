@@ -45,6 +45,8 @@ struct Window {
   atlas : @scene.Atlas
   /// 矢量图形（路径、SVG 图标）的光栅化缓存，图块放在 `atlas` 里
   vectors : @vector.VectorCache
+  /// 解码过的图片（按 `ImageSource::cache_key`），见 `image.mbt`
+  images : @hashmap.HashMap[String, Result[LoadedImage, String]]
   scene : @scene.Scene
   mut scale : Float
   /// 跨帧保留的布局树，见 `layout_nodes.mbt`
@@ -111,6 +113,7 @@ pub fn Window::new(app : App) -> Window {
     app,
     atlas: @scene.Atlas::new(),
     vectors: @vector.VectorCache::new(),
+    images: @hashmap.HashMap([]),
     scene: @scene.Scene::new(),
     scale: 1.0,
     layout_tree: @layout_tree.ChicleTree::ChicleTree(),

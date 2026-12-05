@@ -44,18 +44,21 @@ See [docs/TODO.md](docs/TODO.md) for the roadmap.
 
 ## Packages
 
-- `scene`: geometry, colors, primitives (quad, shadow, monochrome sprite),
-  draw-order batching and the glyph atlas (pure MoonBit).
+- `scene`: geometry, colors, primitives (quad, shadow, monochrome sprite,
+  polychrome sprite, image), draw-order batching, the glyph atlas and the
+  image registry (pure MoonBit).
 - `ui`: `App`, entities, contexts and the effect queue; elements (`div`,
-  `text`, `svg`, `canvas`, `view`, `component`), styles, input events, focus,
-  actions and keymaps; `TextInput`, `InputHandler` and the app clipboard;
-  `Window`, which lays out and paints an element tree into a `Scene` and
-  dispatches events.
+  `text`, `svg`, `canvas`, `img`, `view`, `component`), styles, input events,
+  focus, actions and keymaps; `TextInput`, `InputHandler` and the app
+  clipboard; `Window`, which lays out and paints an element tree into a
+  `Scene` and dispatches events.
 - `text`: font loading, shaping, line wrapping, layout caches, caret ↔ offset
   mapping, underline / strikethrough, glyph rasterization into the atlas.
 - `vector`: `Path` builder and a raster cache that turns paths (via
   `moon_zeno`) and SVG icons (via `Milky2018/svg`) into atlas masks drawn as
   tinted sprites.
+- `image`: decodes PNG, JPEG and other formats (via `moonbitstack/moonimage`)
+  into premultiplied RGBA with a mipmap chain for GPU sampling.
 - `gpu`: wgpu pipelines; `Renderer` draws a `Scene` to a window,
   `render_offscreen` draws it to RGBA bytes.
 - `platform`: macOS event loop: runs an `App` in a window, forwards input and

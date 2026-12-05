@@ -604,3 +604,82 @@ test "滚动列表里的行（头像 + flex_1 文字列）：行高按实际宽�
   assert_true(first.y < 40.0, msg="第一个头像在 \{first.y}")
   assert_true(second.y - first.y < 80.0, msg="行高 \{second.y - first.y}")
 }
+
+///|
+/// `width` x `height` 的不透明 PNG。
+fn png_source(key : String, width : Int32, height : Int32) -> @ui.ImageSource {
+  let image = @moonimage.Image::of(
+    width,
+    height,
+    Rgba8,
+    Bytes::make(width * height * 4, b'\xFF'),
+  ) catch {
+    _ => abort("构造图片失败")
+  }
+  let bytes = @moonimage.encode(image, Png) catch { _ => abort("编码失败") }
+  Data(key~, bytes~)
+}
+
+///|
+test "img：没给尺寸时取像素尺寸，只给宽度时按宽高比算高度，换算成设备像素" {
+  let wide = png_source("wide", 40, 20)
+  let window = draw(
+    @ui.div()
+    .p(10.0)
+    .flex_row()
+    .items_start()
+    .gap(10.0)
+    .child(@ui.img(wide))
+    .child(@ui.img(wide).w(100.0)),
+    scale=2.0,
+  )
+  let images = window.scene().images()
+  assert_eq(images.length(), 2)
+  assert_eq(images[0].bounds, @scene.Bounds::new(20.0, 20.0, 80.0, 40.0))
+  assert_eq(images[1].bounds, @scene.Bounds::new(120.0, 20.0, 200.0, 100.0))
+  // 同一来源只解码、登记一次
+  assert_eq(images[1].image, images[0].image)
+  assert_eq(window.atlas().image_ids().length(), 1)
+}
+
+///|
+test "img：Contain 整张放进元素并居中，Cover 铺满后由元素的圆角遮罩裁剪" {
+  let wide = png_source("wide", 40, 20)
+  let window = draw(
+    @ui.div()
+    .flex_row()
+    .child(@ui.img(wide).size(60.0))
+    .child(@ui.img(wide).size(60.0).object_fit(Cover).rounded(8.0)),
+  )
+  let images = window.scene().images()
+  assert_eq(images[0].bounds, @scene.Bounds::new(0.0, 15.0, 60.0, 30.0))
+  assert_eq(images[1].bounds, @scene.Bounds::new(30.0, 0.0, 120.0, 60.0))
+  assert_eq(
+    images[1].content_mask,
+    @scene.ContentMask::new(
+      @scene.Bounds::new(60.0, 0.0, 60.0, 60.0),
+      corner_radii=@scene.Corners::all(8.0),
+    ),
+  )
+}
+
+///|
+test "img：release_image 释放图集里的图片，再用到时重新解码；坏数据什么也不画" {
+  let source = png_source("icon", 8, 8)
+  let window = draw(@ui.div().child(@ui.img(source)))
+  let first = window.scene().images()[0].image
+  window.release_image(source)
+  assert_eq(window.atlas().image_ids().length(), 0)
+  window.draw(@ui.div().child(@ui.img(source)).into_any(), 400.0, 300.0, 1.0)
+  assert_true(window.scene().images()[0].image != first)
+  let broken : @ui.ImageSource = Data(key="broken", bytes=b"not a png")
+  window.draw(
+    @ui.div().child(@ui.img(broken).size(20.0)).into_any(),
+    400.0,
+    300.0,
+    1.0,
+  )
+  assert_eq(window.scene().images().length(), 0)
+  assert_true(window.image_error(broken) is Some(_))
+  assert_eq(window.atlas().image_ids().length(), 1)
+}

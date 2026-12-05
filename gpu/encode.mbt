@@ -15,6 +15,10 @@ const SPRITE_STRIDE : Int32 = 80
 const POLY_SPRITE_STRIDE : Int32 = 64
 
 ///|
+/// 单个图片实例在 storage buffer 中的字节数：3 个 vec4<f32>。
+const IMAGE_STRIDE : Int32 = 48
+
+///|
 fn write_vec4(
   out : @buffer.Buffer,
   x : Float,
@@ -116,5 +120,17 @@ fn encode_poly_sprites(
       Float::from_int(t.width),
       Float::from_int(t.height),
     )
+  }
+}
+
+///|
+/// 按 `shaders.mbt` 中 `struct ImageSprite` 的布局写入。
+fn encode_images(
+  out : @buffer.Buffer,
+  images : ArrayView[@scene.ImageSprite],
+) -> Unit {
+  for image in images {
+    write_bounds(out, image.bounds)
+    write_mask(out, image.content_mask)
   }
 }

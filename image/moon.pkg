@@ -1,0 +1,9 @@
+import {
+  "local/gpui-mbt/scene",
+  "moonbitstack/moonimage",
+}
+
+import {
+  "local/gpui-mbt/image",
+  "moonbitstack/moonimage",
+} for "test"

@@ -184,3 +184,122 @@ test "离屏渲染：彩色精灵按非预乘 RGBA 原样混合，受内容遮�
   assert_true(near(pixel(rgba, 16, 4, 8), (0xFF, 0, 0)))
   assert_true(near(pixel(rgba, 16, 5, 8), (0, 0, 0)))
 }
+
+///|
+/// 由非预乘 RGBA8 像素构造图片数据（第 0 层预乘，mip 链按 2x2 平均生成）。
+fn image_data(
+  width : Int32,
+  height : Int32,
+  pixel : (Int32, Int32) -> (Int32, Int32, Int32, Int32),
+) -> @scene.ImageData {
+  let bytes = Bytes::makei(width * height * 4, i => {
+    let (r, g, b, a) = pixel(i / 4 % width, i / 4 / width)
+    [r, g, b, a][i % 4].to_byte()
+  })
+  @image.from_rgba(width, height, bytes) catch {
+    _ => abort("构造图片失败")
+  }
+}
+
+///|
+test "图片：按 bounds 缩放采样，半透明边缘按预乘插值，不会出现暗边" {
+  let atlas = @scene.Atlas::new()
+  // 左半不透明红，右半全透明（颜色是黑，非预乘时会把边缘拉暗）
+  let id = atlas.insert_image(
+    image_data(2, 1, (x, _) => {
+      if x == 0 {
+        (255, 0, 0, 255)
+      } else {
+        (0, 0, 0, 0)
+      }
+    }),
+  )
+  let scene = @scene.Scene::new()
+  scene.insert_image({
+    bounds: @scene.Bounds::new(0.0, 0.0, 32.0, 16.0),
+    content_mask: @scene.unmasked,
+    image: id,
+  })
+  let rgba = @gpu.render_offscreen(
+    scene,
+    atlas,
+    @scene.rgb(0xFFFFFFU),
+    32U,
+    16U,
+  )
+  assert_true(near(pixel(rgba, 32, 2, 8), (255, 0, 0)))
+  assert_true(near(pixel(rgba, 32, 30, 8), (255, 255, 255)))
+  // 中间是红色按一半不透明度叠在白底上：红通道保持 255，绿蓝约一半
+  let (r, g, b) = pixel(rgba, 32, 16, 8)
+  assert_true(r >= 250, msg="红通道 \{r}：边缘被拉暗")
+  assert_true(g > 60 && g < 200 && (g - b).abs() <= 2, msg="\{g} \{b}")
+}
+
+///|
+test "图片：大幅缩小时按 mipmap 采样，细条纹平均成灰色" {
+  let atlas = @scene.Atlas::new()
+  // 64x64，2 px 宽的黑白竖条纹
+  let id = atlas.insert_image(
+    image_data(64, 64, (x, _) => {
+      if x / 2 % 2 == 0 {
+        (0, 0, 0, 255)
+      } else {
+        (255, 255, 255, 255)
+      }
+    }),
+  )
+  let scene = @scene.Scene::new()
+  scene.insert_image({
+    bounds: @scene.Bounds::new(0.0, 0.0, 5.0, 5.0),
+    content_mask: @scene.unmasked,
+    image: id,
+  })
+  let rgba = @gpu.render_offscreen(scene, atlas, @scene.rgb(0xFF0000U), 5U, 5U)
+  for y in 0..<5 {
+    for x in 0..<5 {
+      let (r, g, b) = pixel(rgba, 5, x, y)
+      assert_true(
+        (r - 128).abs() <= 16 && (g - r).abs() <= 2 && (b - r).abs() <= 2,
+        msg="(\{x}, \{y}) = \{r} \{g} \{b}",
+      )
+    }
+  }
+}
+
+///|
+test "图片：受内容遮罩裁剪；引用已移除的图片时跳过，不影响其它图元" {
+  let atlas = @scene.Atlas::new()
+  let id = atlas.insert_image(image_data(1, 1, (_, _) => (0, 0, 255, 255)))
+  let removed = atlas.insert_image(image_data(1, 1, (_, _) => (0, 255, 0, 255)))
+  atlas.remove_image(removed)
+  let scene = @scene.Scene::new()
+  scene.insert_image({
+    bounds: @scene.Bounds::new(0.0, 0.0, 16.0, 16.0),
+    content_mask: @scene.ContentMask::new(
+      @scene.Bounds::new(0.0, 0.0, 8.0, 16.0),
+    ),
+    image: id,
+  })
+  scene.insert_image({
+    bounds: @scene.Bounds::new(16.0, 0.0, 16.0, 16.0),
+    content_mask: @scene.unmasked,
+    image: removed,
+  })
+  scene.insert_quad(
+    @scene.Quad::new(
+      @scene.Bounds::new(24.0, 0.0, 8.0, 16.0),
+      background=@scene.rgb(0xFF8000U),
+    ),
+  )
+  let rgba = @gpu.render_offscreen(
+    scene,
+    atlas,
+    @scene.rgb(0xFFFFFFU),
+    32U,
+    16U,
+  )
+  assert_true(near(pixel(rgba, 32, 4, 8), (0, 0, 255)))
+  assert_true(near(pixel(rgba, 32, 12, 8), (255, 255, 255)))
+  assert_true(near(pixel(rgba, 32, 20, 8), (255, 255, 255)))
+  assert_true(near(pixel(rgba, 32, 28, 8), (0xFF, 0x80, 0x00)))
+}

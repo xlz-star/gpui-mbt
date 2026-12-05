@@ -19,6 +19,8 @@ pub let default_text : ResolvedText
 
 pub fn div() -> Div
 
+pub fn img(ImageSource) -> Img
+
 pub let input_backspace : Action
 
 pub let input_copy : Action
@@ -295,6 +297,24 @@ pub fn FocusHandle::tab_stop(Self, Bool) -> Self
 #derive(Eq, @debug.Debug)
 pub struct HitboxId(Int32)
 
+pub(all) enum ImageSource {
+  File(String)
+  Data(key~ : String, bytes~ : Bytes)
+}
+pub fn ImageSource::cache_key(Self) -> String
+
+type Img
+pub fn Img::flex_none(Self) -> Self
+pub fn Img::h(Self, Float) -> Self
+pub fn Img::into_any(Self) -> AnyElement
+pub fn Img::object_fit(Self, ObjectFit) -> Self
+pub fn Img::rounded(Self, Float) -> Self
+pub fn Img::size(Self, Float) -> Self
+pub fn Img::w(Self, Float) -> Self
+pub fn Img::w_full(Self) -> Self
+pub impl Element for Img
+pub impl IntoElement for Img
+
 pub(all) struct InputHandler {
   replace_text : ((Int32, Int32)?, String) -> Unit
   replace_and_mark_text : ((Int32, Int32)?, String, (Int32, Int32)?) -> Unit
@@ -391,6 +411,16 @@ pub(all) struct MouseUpEvent {
   position : Point
   modifiers : Modifiers
 }
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ObjectFit {
+  Fill
+  Contain
+  Cover
+  ScaleDown
+  None
+}
+pub fn ObjectFit::fit(Self, @scene.Bounds, Int32, Int32) -> @scene.Bounds
 
 #derive(Eq, @debug.Debug)
 pub(all) enum Overflow {
@@ -570,6 +600,8 @@ pub fn Window::focus_next(Self, reverse? : Bool) -> Unit
 pub fn Window::focused_id(Self) -> Int32?
 pub fn Window::global_element_id(Self) -> String
 pub fn Window::handle_input(Self, FocusHandle, InputHandler) -> Unit
+pub fn Window::image_error(Self, ImageSource) -> String?
+pub fn Window::image_size(Self, ImageSource) -> (Int32, Int32)?
 pub fn Window::ime_cursor_bounds(Self) -> @scene.Bounds?
 pub fn Window::insert_hitbox(Self, @scene.Bounds, occlude? : Bool, cursor? : CursorStyle) -> HitboxId
 pub fn Window::is_dirty(Self) -> Bool
@@ -581,6 +613,7 @@ pub fn Window::new(App) -> Self
 pub fn Window::next_frame_at(Self) -> Double?
 pub fn Window::on_invalidate(Self, () -> Unit) -> Unit
 pub fn Window::on_mouse_event(Self, (MouseEvent, DispatchPhase, Self, App) -> Unit) -> Unit
+pub fn Window::paint_image(Self, ImageSource, @scene.Bounds) -> Unit
 pub fn Window::paint_path(Self, @vector.Path, Float, Float, @scene.Rgba, style? : @vector.PathStyle) -> Unit
 pub fn Window::paint_quad(Self, @scene.Bounds, background? : @scene.Rgba, border_color? : @scene.Rgba, border_widths? : @scene.Edges, corner_radii? : @scene.Corners) -> Unit
 pub fn Window::paint_shadow(Self, @scene.Bounds, @scene.Corners, BoxShadow) -> Unit
@@ -588,6 +621,7 @@ pub fn Window::paint_svg(Self, String, @scene.Bounds, @scene.Rgba) -> Unit
 pub fn Window::paint_text(Self, @text.TextLayout, Float, Float, @scene.Rgba) -> Unit
 pub fn Window::paint_underline(Self, Float, Float, Float, @scene.Rgba, thickness? : Float, wavy? : Bool) -> Unit
 pub fn Window::refresh(Self) -> Unit
+pub fn Window::release_image(Self, ImageSource) -> Unit
 pub fn Window::render_root(Self, Float, Float, Float) -> Bool
 pub fn Window::request_frame_at(Self, Double) -> Unit
 pub fn Window::request_layout(Self, Style, Array[LayoutId]) -> LayoutId

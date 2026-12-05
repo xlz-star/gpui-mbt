@@ -150,10 +150,40 @@ fn header() -> @ui.Div {
   .child(
     @ui.div()
     .flex_row()
+    .items_center()
     .gap(8.0)
     .child(@ui.component(Button::{ label: "导出", primary: false, }))
-    .child(@ui.component(Button::{ label: "新建项目", primary: true, })),
+    .child(@ui.component(Button::{ label: "新建项目", primary: true, }))
+    .child(@ui.img(avatar).size(36.0).object_fit(Cover).rounded(18.0)),
   )
+}
+
+///|
+/// 标题栏的头像：程序生成的 160x160 渐变图（蓝紫底、偏上的暖色圆斑），编码成
+/// PNG 后按普通图片解码显示，不用往仓库里放图片文件。
+let avatar : @ui.ImageSource = {
+  let size = 160
+  let pixels = Bytes::makei(size * size * 4, i => {
+    let x = (i / 4 % size).to_double() / size.to_double()
+    let y = (i / 4 / size).to_double() / size.to_double()
+    let dx = x - 0.5
+    let dy = y - 0.38
+    let glow = (1.0 - (dx * dx + dy * dy).sqrt() * 3.2).clamp(min=0.0, max=1.0)
+    let channel = match i % 4 {
+      0 => 60.0 + 120.0 * y + 150.0 * glow
+      1 => 70.0 + 40.0 * x + 120.0 * glow
+      2 => 230.0 - 60.0 * y - 40.0 * glow
+      _ => 255.0
+    }
+    channel.clamp(min=0.0, max=255.0).to_int().to_byte()
+  })
+  let image = @moonimage.Image::of(size, size, Rgba8, pixels) catch {
+    _ => abort("头像像素与尺寸不符")
+  }
+  let bytes = @moonimage.encode(image, Png) catch {
+    _ => abort("头像编码失败")
+  }
+  Data(key="showcase/avatar", bytes~)
 }
 
 ///|

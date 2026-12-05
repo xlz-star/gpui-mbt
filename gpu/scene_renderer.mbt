@@ -127,6 +127,21 @@ fn AtlasTexture::release(self : AtlasTexture) -> Unit {
 }
 
 ///|
+/// 一张图片在 GPU 上的纹理（带全部 mip 层）和绑定组。
+priv struct ImageTexture {
+  texture : @wgpu.Texture
+  view : @wgpu.TextureView
+  bind_group : @wgpu.BindGroup
+}
+
+///|
+fn ImageTexture::release(self : ImageTexture) -> Unit {
+  self.bind_group.release()
+  self.view.release()
+  self.texture.release()
+}
+
+///|
 /// 把 Scene 画到任意颜色目标上：管线、全局参数、各类图元的实例缓冲和图集纹理。
 /// 窗口渲染和离屏渲染共用。
 priv struct SceneRenderer {
@@ -138,14 +153,21 @@ priv struct SceneRenderer {
   shadow_pipeline : @wgpu.RenderPipeline
   sprite_pipeline : @wgpu.RenderPipeline
   poly_sprite_pipeline : @wgpu.RenderPipeline
+  image_pipeline : @wgpu.RenderPipeline
   quads : InstanceBuffer
   shadows : InstanceBuffer
   sprites : InstanceBuffer
   poly_sprites : InstanceBuffer
+  images : InstanceBuffer
   atlas_layout : @wgpu.BindGroupLayout
   atlas_textures : Array[AtlasTexture]
   color_atlas_layout : @wgpu.BindGroupLayout
   color_atlas_textures : Array[AtlasTexture]
+  image_layout : @wgpu.BindGroupLayout
+  /// 三线性过滤、边缘钳制的采样器，所有图片共用
+  image_sampler : @wgpu.Sampler
+  /// 按图集里的图片编号；图集移除图片后在下一次同步时释放
+  image_textures : @hashmap.HashMap[Int32, ImageTexture]
   /// 编码实例数据的暂存区，跨帧复用。
   staging : @buffer.Buffer
 }
@@ -170,6 +192,9 @@ fn SceneRenderer::new(
   let poly_sprite_pipeline = create_pipeline(
     device, shader, format, "vs_poly_sprite", "fs_poly_sprite",
   )
+  let image_pipeline = create_pipeline(
+    device, shader, format, "vs_image", "fs_image",
+  )
   let globals = device.create_buffer(
     size=16UL,
     usage=@wgpu.BufferUsage::from_u64(
@@ -184,6 +209,7 @@ fn SceneRenderer::new(
     shadow_pipeline,
     sprite_pipeline,
     poly_sprite_pipeline,
+    image_pipeline,
     // 管线用自动布局，各自的第 0 组布局只包含该着色器用到的绑定
     quads: InstanceBuffer::new(
       device,
@@ -213,10 +239,20 @@ fn SceneRenderer::new(
       4U,
       POLY_SPRITE_STRIDE,
     ),
+    images: InstanceBuffer::new(
+      device,
+      globals,
+      image_pipeline.get_bind_group_layout(0U),
+      5U,
+      IMAGE_STRIDE,
+    ),
     atlas_layout: sprite_pipeline.get_bind_group_layout(1U),
     atlas_textures: [],
     color_atlas_layout: poly_sprite_pipeline.get_bind_group_layout(1U),
     color_atlas_textures: [],
+    image_layout: image_pipeline.get_bind_group_layout(1U),
+    image_sampler: device.create_sampler_linear_clamp(),
+    image_textures: @hashmap.HashMap([]),
     staging: Buffer(capacity=INITIAL_INSTANCE_CAPACITY * QUAD_STRIDE),
   }
 }
@@ -315,6 +351,62 @@ fn SceneRenderer::sync_pages(
 }
 
 ///|
+/// 给图集里新登记的图片建纹理并上传全部 mip 层，释放已从图集移除的图片的纹理。
+fn SceneRenderer::sync_images(
+  self : SceneRenderer,
+  atlas : @scene.Atlas,
+) -> Unit {
+  let live = atlas.image_ids()
+  for id in live {
+    if self.image_textures.contains(id) {
+      continue
+    }
+    guard atlas.image(id) is Some(image) else { continue }
+    let texture = self.device.create_texture_u32(
+      image.width.reinterpret_as_uint(),
+      image.height.reinterpret_as_uint(),
+      1U,
+      @wgpu.TextureUsage::from_u64(
+        @wgpu.TEXTURE_USAGE_TEXTURE_BINDING | @wgpu.TEXTURE_USAGE_COPY_DST,
+      ),
+      @wgpu.TextureDimension::from_u32(@wgpu.TEXTURE_DIMENSION_2D),
+      @wgpu.TextureFormat::from_u32(@wgpu.TEXTURE_FORMAT_RGBA8_UNORM),
+      mip_level_count=image.levels.length().reinterpret_as_uint(),
+    )
+    for level, pixels in image.levels {
+      let (w, h) = @scene.mip_size(image.width, image.height, level)
+      self.queue.write_texture_2d_bytes_per_pixel_mip_layer(
+        texture,
+        level.reinterpret_as_uint(),
+        0U,
+        w.reinterpret_as_uint(),
+        h.reinterpret_as_uint(),
+        4U,
+        pixels,
+      )
+    }
+    let view = texture.create_view()
+    let builder = @wgpu.BindGroupBuilder::new(max_entries=2UL)
+    builder.add_texture_view(0U, view) |> ignore
+    builder.add_sampler(1U, self.image_sampler) |> ignore
+    let bind_group = builder.finish(self.device, self.image_layout)
+    self.image_textures.set(id, { texture, view, bind_group, })
+  }
+  if self.image_textures.length() > live.length() {
+    let removed = self.image_textures
+      .keys()
+      .filter(id => atlas.image(id) is None)
+      .to_array()
+    for id in removed {
+      if self.image_textures.get(id) is Some(texture) {
+        texture.release()
+      }
+      self.image_textures.remove(id)
+    }
+  }
+}
+
+///|
 /// 上传实例数据和图集，并在 `encoder` 里记录一个渲染通道：
 /// 先用 `background` 清空 `target`，再按绘制顺序逐批画出图元。
 fn SceneRenderer::encode(
@@ -365,7 +457,18 @@ fn SceneRenderer::encode(
     self.staging.to_bytes(),
     poly_sprites.length(),
   )
+  let images = scene.images()
+  self.staging.reset()
+  encode_images(self.staging, images)
+  self.images.upload(
+    self.device,
+    self.queue,
+    self.globals,
+    self.staging.to_bytes(),
+    images.length(),
+  )
   self.sync_atlas(atlas)
+  self.sync_images(atlas)
   let pass = encoder.begin_render_pass_color_clear(
     target,
     background.r,
@@ -393,6 +496,13 @@ fn SceneRenderer::encode(
         pass.set_bind_group(0U, self.poly_sprites.bind_group, [])
         pass.set_bind_group(1U, self.color_atlas_textures[page].bind_group, [])
       }
+      Image(id) => {
+        // 场景引用了图集里没有的图片（已移除）：跳过这一批
+        guard self.image_textures.get(id) is Some(texture) else { continue }
+        pass.set_pipeline(self.image_pipeline)
+        pass.set_bind_group(0U, self.images.bind_group, [])
+        pass.set_bind_group(1U, texture.bind_group, [])
+      }
     }
     pass.draw(
       4U,
@@ -413,16 +523,23 @@ fn SceneRenderer::release(self : SceneRenderer) -> Unit {
   for texture in self.color_atlas_textures {
     texture.release()
   }
+  for texture in self.image_textures.values() {
+    texture.release()
+  }
+  self.image_sampler.release()
+  self.image_layout.release()
   self.atlas_layout.release()
   self.color_atlas_layout.release()
   self.quads.release()
   self.shadows.release()
   self.sprites.release()
   self.poly_sprites.release()
+  self.images.release()
   self.quad_pipeline.release()
   self.shadow_pipeline.release()
   self.sprite_pipeline.release()
   self.poly_sprite_pipeline.release()
+  self.image_pipeline.release()
   self.globals.release()
   self.queue.release()
 }

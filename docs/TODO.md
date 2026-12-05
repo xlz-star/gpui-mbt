@@ -32,6 +32,7 @@ Windows / Linux / Web 留好接口，后续再接。
 | 剪贴板 | `moonbit-community/clipboard` | macOS 走 `pbcopy` / `pbpaste` |
 | 矢量路径 | `Milky2018/moon_zeno` 0.1.6 | zeno 移植：SVG 路径语法、填充 / 描边、变换，光栅化成覆盖率遮罩 |
 | SVG | `Milky2018/svg` 0.6.0 | SVG 解析和软件渲染；图标取 alpha 通道当遮罩 |
+| 图片解码 | `moonbitstack/moonimage` 0.2.1 | PNG、JPEG、GIF、WebP、BMP 等，解码前按尺寸限制检查；不依赖 `moonbitlang/x` |
 | 无障碍 | `Milky2018/moon_accesskit` | 只有数据模型，MVP 之后再接 |
 
 ## 里程碑
@@ -193,9 +194,18 @@ Windows / Linux / Web 留好接口，后续再接。
 - [x] 文字装饰：`TextStyle` 加 `underline` / `strikethrough`，`Div::underline()` / `line_through()` 由子孙继承；位置和粗细取自字体，回退字体拆开的相邻区段合成一条线
 - [x] 展示页：侧栏图标、统计卡片折线、装饰线示例，离屏截图验证
 
+### MVP 之后：图片 ✅
+
+- [x] `image` 包：moonimage 解成 RGBA8，转预乘 alpha，2x2 盒式滤波生成 mipmap 链；一边超过 4096 的图片从 mip 链里第一个不超限的层开始用
+- [x] GPU：新图元 `ImageSprite`，每张图片一张独立纹理（不受 1024 图集页限制），按原分辨率上传一次，三线性采样缩放；着色器采样后还原预乘颜色，半透明边缘没有暗边
+  - 解码耗时（release，1920x1280）：JPEG 约 75 ms、PNG 约 95 ms，只在第一次用到时发生；CPU 缩放一次约 35 ms，所以改尺寸交给 GPU，不重新缩放
+  - 解码在 UI 线程同步进行，大图第一次出现会卡一帧；等后台执行器做好后改成异步加载
+- [x] 元素 `img(source)`：`ImageSource::File` / `Data(key~, bytes~)`；没给尺寸取像素尺寸，只给一边按宽高比算另一边；`object_fit`（Fill / Contain / Cover / ScaleDown / None，默认 Contain）；`rounded` 用圆角内容遮罩裁剪
+  - 窗口按来源缓存解码结果，解码失败也记下原因（`Window::image_error`），不每帧重试；默认在窗口存活期间一直保留，`Window::release_image` 释放内存和纹理
+- [x] 展示页标题栏加圆形头像（程序生成的渐变图编码成 PNG 再解码），离屏截图验证
+
 ## 其余待做
 
-- 图片
 - 动画、虚拟列表、view 缓存
 - 多窗口、菜单、托盘
 - 后台线程执行器

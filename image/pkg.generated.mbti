@@ -1,0 +1,26 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "local/gpui-mbt/image"
+
+import {
+  "local/gpui-mbt/scene",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub const MAX_TEXTURE_SIZE : Int32 = 4096
+
+pub fn decode(BytesView, max_size? : Int32) -> @scene.ImageData raise ImageError
+
+pub fn from_rgba(Int32, Int32, Bytes, max_size? : Int32) -> @scene.ImageData raise ImageError
+
+// Errors
+#derive(@debug.Debug)
+pub(all) suberror ImageError {
+  ImageError(reason~ : String)
+}
+
+// Types and methods
+
+// Type aliases
+
+// Traits

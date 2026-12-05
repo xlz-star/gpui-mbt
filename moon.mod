@@ -20,6 +20,7 @@ import {
   "Milky2018/moon_swash@0.1.16",
   "Milky2018/moon_zeno@0.1.6",
   "Milky2018/svg@0.6.0",
+  "moonbitstack/moonimage@0.2.1",
   "Milky2018/chicle@0.6.5",
   "moonbitlang/x@0.5.9",
   "moonbit-community/clipboard@0.1.14",

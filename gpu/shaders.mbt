@@ -53,14 +53,24 @@ let shaders_wgsl : String =
   #|  tile: vec4<f32>,
   #|}
   #|
+  #|struct ImageSprite {
+  #|  bounds: vec4<f32>,
+  #|  content_mask: vec4<f32>,
+  #|  mask_radii: vec4<f32>,
+  #|}
+  #|
   #|@group(0) @binding(1) var<storage, read> b_quads: array<Quad>;
   #|@group(0) @binding(2) var<storage, read> b_shadows: array<Shadow>;
   #|@group(0) @binding(3) var<storage, read> b_sprites: array<Sprite>;
   #|@group(0) @binding(4) var<storage, read> b_poly_sprites: array<PolySprite>;
+  #|@group(0) @binding(5) var<storage, read> b_images: array<ImageSprite>;
   #|
   #|// 精灵的图集页：单色精灵用单通道覆盖率纹理，彩色精灵用 RGBA 纹理（sRGB 编码、
-  #|// 非预乘）。精灵与纹素 1:1 对齐，用 textureLoad 直接取值
+  #|// 非预乘）。精灵与纹素 1:1 对齐，用 textureLoad 直接取值。
+  #|// 图片也绑在这里：每张图片一张带 mipmap 的 RGBA 纹理（预乘 alpha），按缩放
+  #|// 用三线性采样器采样
   #|@group(1) @binding(0) var t_atlas: texture_2d<f32>;
+  #|@group(1) @binding(1) var s_image: sampler;
   #|
   #|const PI: f32 = 3.1415926;
   #|
@@ -294,4 +304,36 @@ let shaders_wgsl : String =
   #|  }
   #|  let color = textureLoad(t_atlas, vec2<i32>(floor(input.texel)), 0);
   #|  return vec4<f32>(color.rgb, color.a * mask);
+  #|}
+  #|
+  #|// ---- Image ----
+  #|
+  #|struct ImageVarying {
+  #|  @builtin(position) position: vec4<f32>,
+  #|  @location(0) @interpolate(flat) image_id: u32,
+  #|  @location(1) uv: vec2<f32>,
+  #|}
+  #|
+  #|@vertex
+  #|fn vs_image(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) instance_id: u32) -> ImageVarying {
+  #|  let unit = unit_vertex(vertex_id);
+  #|  let image = b_images[instance_id];
+  #|  var out: ImageVarying;
+  #|  out.position = to_device_position(unit, image.bounds);
+  #|  out.image_id = instance_id;
+  #|  out.uv = unit;
+  #|  return out;
+  #|}
+  #|
+  #|@fragment
+  #|fn fs_image(input: ImageVarying) -> @location(0) vec4<f32> {
+  #|  // 隐式求导选 mip 层，采样必须在任何分支之前（统一控制流）
+  #|  let color = textureSample(t_atlas, s_image, input.uv);
+  #|  let image = b_images[input.image_id];
+  #|  let mask = mask_coverage(input.position.xy, image.content_mask, image.mask_radii);
+  #|  if (mask <= 0.0 || color.a <= 0.0) {
+  #|    return vec4<f32>(0.0);
+  #|  }
+  #|  // 纹理是预乘的，混合方式按非预乘设置：还原颜色再输出
+  #|  return vec4<f32>(color.rgb / color.a, color.a * mask);
   #|}

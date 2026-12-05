@@ -88,6 +88,8 @@ pub(all) enum PrimitiveKind {
   MonochromeSprite(Int32)
   /// 参数是所用的图集彩色页。
   PolychromeSprite(Int32)
+  /// 参数是图片编号；每张图片一张纹理，不同图片不能合批。
+  Image(Int32)
 }
 
 ///|
@@ -110,12 +112,20 @@ struct Scene {
   shadows : Array[Shadow]
   sprites : Array[MonochromeSprite]
   polychrome_sprites : Array[PolychromeSprite]
+  images : Array[ImageSprite]
   batches : Array[PrimitiveBatch]
 }
 
 ///|
 pub fn Scene::new() -> Scene {
-  { quads: [], shadows: [], sprites: [], polychrome_sprites: [], batches: [], }
+  {
+    quads: [],
+    shadows: [],
+    sprites: [],
+    polychrome_sprites: [],
+    images: [],
+    batches: [],
+  }
 }
 
 ///|
@@ -125,6 +135,7 @@ pub fn Scene::clear(self : Scene) -> Unit {
   self.shadows.clear()
   self.sprites.clear()
   self.polychrome_sprites.clear()
+  self.images.clear()
   self.batches.clear()
 }
 
@@ -201,6 +212,21 @@ pub fn Scene::sprites(self : Scene) -> ArrayView[MonochromeSprite] {
 ///|
 pub fn Scene::polychrome_sprites(self : Scene) -> ArrayView[PolychromeSprite] {
   self.polychrome_sprites[:]
+}
+
+///|
+/// 追加一张图片；完全被遮罩裁掉的直接丢弃。
+pub fn Scene::insert_image(self : Scene, image : ImageSprite) -> Unit {
+  if image.bounds.intersect(image.content_mask.bounds).is_empty() {
+    return
+  }
+  self.push_batch(Image(image.image), self.images.length())
+  self.images.push(image)
+}
+
+///|
+pub fn Scene::images(self : Scene) -> ArrayView[ImageSprite] {
+  self.images[:]
 }
 
 ///|

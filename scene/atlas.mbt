@@ -35,10 +35,15 @@ priv struct AtlasPage {
 /// 每页是 `page_size` x `page_size` 的正方形，用货架算法分配；一页放满后新开一页。
 /// 图块之间留 1 纹素空隙，防止采样时串色。图集只在 CPU 侧保存像素，
 /// GPU 纹理由渲染器按页版本号同步。
+///
+/// 图片不放进图集页（尺寸任意、要按缩放采样），而是登记在这里，渲染器给每张
+/// 图片建一张带 mipmap 的独立纹理，图片移除后释放，见 `image.mbt`。
 struct Atlas {
   page_size : Int32
   pages : Array[AtlasPage]
   color_pages : Array[AtlasPage]
+  images : @hashmap.HashMap[Int32, ImageData]
+  mut next_image : Int32
 }
 
 ///|
@@ -47,7 +52,13 @@ const TILE_GAP : Int32 = 1
 
 ///|
 pub fn Atlas::new(page_size~ : Int32 = 1024) -> Atlas {
-  { page_size, pages: [], color_pages: [], }
+  {
+    page_size,
+    pages: [],
+    color_pages: [],
+    images: @hashmap.HashMap([]),
+    next_image: 0,
+  }
 }
 
 ///|

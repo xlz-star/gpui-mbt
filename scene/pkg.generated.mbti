@@ -6,6 +6,8 @@ import {
 }
 
 // Values
+pub fn mip_size(Int32, Int32, Int32) -> (Int32, Int32)
+
 pub fn rgb(UInt32) -> Rgba
 
 pub fn rgba(UInt32) -> Rgba
@@ -23,13 +25,17 @@ type Atlas
 pub fn Atlas::color_page_count(Self) -> Int32
 pub fn Atlas::color_page_pixels(Self, Int32) -> Bytes
 pub fn Atlas::color_page_version(Self, Int32) -> Int32
+pub fn Atlas::image(Self, Int32) -> ImageData?
+pub fn Atlas::image_ids(Self) -> Array[Int32]
 pub fn Atlas::insert(Self, Int32, Int32, BytesView) -> AtlasTile?
 pub fn Atlas::insert_color(Self, Int32, Int32, BytesView) -> AtlasTile?
+pub fn Atlas::insert_image(Self, ImageData) -> Int32
 pub fn Atlas::new(page_size? : Int32) -> Self
 pub fn Atlas::page_count(Self) -> Int32
 pub fn Atlas::page_pixels(Self, Int32) -> Bytes
 pub fn Atlas::page_size(Self) -> Int32
 pub fn Atlas::page_version(Self, Int32) -> Int32
+pub fn Atlas::remove_image(Self, Int32) -> Unit
 
 #derive(Eq, @debug.Debug)
 pub(all) struct AtlasTile {
@@ -83,6 +89,20 @@ pub(all) struct Edges {
 pub fn Edges::all(Float) -> Self
 
 #derive(Eq, @debug.Debug)
+pub(all) struct ImageData {
+  width : Int32
+  height : Int32
+  levels : Array[Bytes]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ImageSprite {
+  bounds : Bounds
+  content_mask : ContentMask
+  image : Int32
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) struct MonochromeSprite {
   bounds : Bounds
   content_mask : ContentMask
@@ -110,6 +130,7 @@ pub(all) enum PrimitiveKind {
   Quad
   MonochromeSprite(Int32)
   PolychromeSprite(Int32)
+  Image(Int32)
 }
 
 #derive(Eq, @debug.Debug)
@@ -135,6 +156,8 @@ pub fn Rgba::opacity(Self, Float) -> Self
 type Scene
 pub fn Scene::batches(Self) -> ArrayView[PrimitiveBatch]
 pub fn Scene::clear(Self) -> Unit
+pub fn Scene::images(Self) -> ArrayView[ImageSprite]
+pub fn Scene::insert_image(Self, ImageSprite) -> Unit
 pub fn Scene::insert_polychrome_sprite(Self, PolychromeSprite) -> Unit
 pub fn Scene::insert_quad(Self, Quad) -> Unit
 pub fn Scene::insert_shadow(Self, Shadow) -> Unit
