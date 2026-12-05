@@ -34,19 +34,103 @@ pub fn ScrollHandle::scroll_by(self : ScrollHandle, delta : Float) -> Unit {
 }
 
 ///|
-/// 通用容器：flex / 块级布局、背景、边框、圆角、阴影、裁剪和纵向滚动。
-/// 样式用链式方法设置，每个方法都修改自身并返回自身。
+/// 悬停、按下或获得焦点时覆盖的外观。
+#derive(Eq, Debug)
+pub(all) struct StyleRefinement {
+  mut background : @scene.Rgba?
+  mut border_color : @scene.Rgba?
+}
+
+///|
+pub fn StyleRefinement::new() -> StyleRefinement {
+  { background: None, border_color: None, }
+}
+
+///|
+pub fn StyleRefinement::bg(
+  self : StyleRefinement,
+  color : @scene.Rgba,
+) -> StyleRefinement {
+  self.background = Some(color)
+  self
+}
+
+///|
+pub fn StyleRefinement::border_color(
+  self : StyleRefinement,
+  color : @scene.Rgba,
+) -> StyleRefinement {
+  self.border_color = Some(color)
+  self
+}
+
+///|
+/// 元素的交互设置：事件处理、状态样式、焦点和按键上下文。
+priv struct Interactivity {
+  mut id : String?
+  /// 本帧预绘制时算出的全局元素编号
+  mut global_id : String
+  mut hitbox : HitboxId?
+  mut cursor : CursorStyle?
+  mut occlude : Bool
+  mouse_down : Array[(MouseButton, (MouseDownEvent, Window, App) -> Unit)]
+  mouse_up : Array[(MouseButton, (MouseUpEvent, Window, App) -> Unit)]
+  mouse_move : Array[(MouseMoveEvent, Window, App) -> Unit]
+  scroll_wheel : Array[(ScrollWheelEvent, Window, App) -> Unit]
+  click : Array[(ClickEvent, Window, App) -> Unit]
+  key_down : Array[(KeyDownEvent, Window, App) -> Unit]
+  actions : Array[(Action, (Window, App) -> Unit)]
+  mut key_context : String?
+  mut focus : FocusHandle?
+  mut hover : StyleRefinement?
+  mut active : StyleRefinement?
+  mut focus_style : StyleRefinement?
+}
+
+///|
+fn Interactivity::new() -> Interactivity {
+  {
+    id: None,
+    global_id: "",
+    hitbox: None,
+    cursor: None,
+    occlude: false,
+    mouse_down: [],
+    mouse_up: [],
+    mouse_move: [],
+    scroll_wheel: [],
+    click: [],
+    key_down: [],
+    actions: [],
+    key_context: None,
+    focus: None,
+    hover: None,
+    active: None,
+    focus_style: None,
+  }
+}
+
+///|
+/// 通用容器：flex / 块级布局、背景、边框、圆角、阴影、裁剪、纵向滚动，
+/// 以及鼠标、键盘交互。样式用链式方法设置，每个方法都修改自身并返回自身。
 struct Div {
   style : Style
   children : Array[AnyElement]
   mut scroll : ScrollHandle?
-  /// 本帧的布局节点；滚动时用它读取内容高度。
+  interactivity : Interactivity
+  /// 本帧的布局节点
   mut layout_id : LayoutId
 }
 
 ///|
 pub fn div() -> Div {
-  { style: Style::new(), children: [], scroll: None, layout_id: LayoutId(-1), }
+  {
+    style: Style::new(),
+    children: [],
+    scroll: None,
+    interactivity: Interactivity::new(),
+    layout_id: LayoutId(-1),
+  }
 }
 
 ///|
@@ -82,7 +166,68 @@ pub fn[E : IntoElement] Div::children(self : Div, children : Array[E]) -> Div {
 }
 
 ///|
+/// 需要登记命中区域：有鼠标处理、状态样式、光标、焦点或滚动。
+fn Div::needs_hitbox(self : Div) -> Bool {
+  let ia = self.interactivity
+  self.scroll is Some(_) ||
+  ia.focus is Some(_) ||
+  ia.cursor is Some(_) ||
+  ia.occlude ||
+  ia.hover is Some(_) ||
+  ia.active is Some(_) ||
+  !ia.mouse_down.is_empty() ||
+  !ia.mouse_up.is_empty() ||
+  !ia.mouse_move.is_empty() ||
+  !ia.scroll_wheel.is_empty() ||
+  !ia.click.is_empty()
+}
+
+///|
+/// 需要键盘分发树节点：有焦点、按键上下文或键盘处理。
+fn Div::needs_dispatch_node(self : Div) -> Bool {
+  let ia = self.interactivity
+  ia.focus is Some(_) ||
+  ia.key_context is Some(_) ||
+  !ia.key_down.is_empty() ||
+  !ia.actions.is_empty()
+}
+
+///|
+/// 裁剪子元素的区域：边框以内。不裁剪时为 `None`。
+fn Div::clip_bounds(self : Div, bounds : @scene.Bounds) -> @scene.Bounds? {
+  let style = self.style
+  if style.overflow_x is Visible && style.overflow_y is Visible {
+    return None
+  }
+  let b = style.border_widths
+  Some(
+    @scene.Bounds::new(
+      bounds.x + b.left,
+      bounds.y + b.top,
+      bounds.width - b.left - b.right,
+      bounds.height - b.top - b.bottom,
+    ),
+  )
+}
+
+///|
+fn with_optional_mask(
+  window : Window,
+  mask : @scene.Bounds?,
+  f : () -> Unit,
+) -> Unit {
+  match mask {
+    Some(mask) => window.with_content_mask(mask, f)
+    None => f()
+  }
+}
+
+///|
 pub impl Element for Div with fn request_layout(self, window) {
+  if !self.interactivity.click.is_empty() && self.interactivity.id is None {
+    // 按下和松开可能分属两帧，需要跨帧稳定的编号把它们对上
+    abort("on_click 需要先用 id() 给元素一个编号")
+  }
   let ids = []
   window.with_text_style(self.style.text, () => {
     for child in self.children {
@@ -94,24 +239,64 @@ pub impl Element for Div with fn request_layout(self, window) {
 }
 
 ///|
-pub impl Element for Div with fn prepaint(self, bounds, window) {
-  let mut offset : Float = 0.0
-  if self.scroll is Some(scroll) {
-    // 内容高度 = 最低的子元素底边 + 底部内边距和边框（布局位置相对本元素顶边）
-    let mut content_bottom : Float = 0.0
-    for child in self.children {
-      let layout = window.layout(child.layout_id)
-      content_bottom = content_bottom.max(layout.y + layout.height)
-    }
-    let content_height = content_bottom +
-      self.style.padding.bottom +
-      self.style.border_widths.bottom
-    scroll.max_offset = (content_height - bounds.height).max(0.0)
-    scroll.offset = scroll.offset.min(scroll.max_offset)
-    offset = scroll.offset
-  }
+/// 滚动内容高度 = 最低的子元素底边 + 底部内边距和边框（布局位置相对本元素顶边）。
+/// 顺带更新滚动范围，返回本帧的滚动偏移。
+fn Div::update_scroll(
+  self : Div,
+  bounds : @scene.Bounds,
+  window : Window,
+) -> Float {
+  guard self.scroll is Some(scroll) else { return 0.0 }
+  let mut content_bottom : Float = 0.0
   for child in self.children {
-    child.prepaint_at(bounds.x, bounds.y - offset, window)
+    let layout = window.layout(child.layout_id)
+    content_bottom = content_bottom.max(layout.y + layout.height)
+  }
+  let content_height = content_bottom +
+    self.style.padding.bottom +
+    self.style.border_widths.bottom
+  scroll.max_offset = (content_height - bounds.height).max(0.0)
+  scroll.offset = scroll.offset.min(scroll.max_offset)
+  scroll.offset
+}
+
+///|
+pub impl Element for Div with fn prepaint(self, bounds, window) {
+  let ia = self.interactivity
+  window.with_element_id(ia.id, () => {
+    ia.global_id = window.global_element_id()
+    // 先于子元素登记：子元素的命中区域在上层
+    ia.hitbox = if self.needs_hitbox() {
+      Some(window.insert_hitbox(bounds, occlude=ia.occlude, cursor?=ia.cursor))
+    } else {
+      None
+    }
+    let offset = self.update_scroll(bounds, window)
+    with_optional_mask(window, self.clip_bounds(bounds), () => {
+      for child in self.children {
+        child.prepaint_at(bounds.x, bounds.y - offset, window)
+      }
+    })
+  })
+}
+
+///|
+fn refine(
+  background : @scene.Rgba?,
+  border_color : @scene.Rgba,
+  refinement : StyleRefinement?,
+  apply : Bool,
+) -> (@scene.Rgba?, @scene.Rgba) {
+  match refinement {
+    Some(r) if apply =>
+      (
+        match r.background {
+          Some(bg) => Some(bg)
+          None => background
+        },
+        r.border_color.unwrap_or(border_color),
+      )
+    _ => (background, border_color)
   }
 }
 
@@ -121,6 +306,35 @@ pub impl Element for Div with fn paint(self, bounds, window) {
   if style.display is None {
     return
   }
+  let ia = self.interactivity
+  let hovered = match ia.hitbox {
+    Some(hitbox) => window.is_hovered(hitbox)
+    None => false
+  }
+  let focused = match ia.focus {
+    Some(handle) => handle.is_focused(window)
+    None => false
+  }
+  let pressed = hovered && window.is_pressed(ia.global_id)
+  // 状态样式按 焦点 < 悬停 < 按下 的顺序叠加
+  let (background, border_color) = refine(
+    style.background,
+    style.border_color,
+    ia.focus_style,
+    focused,
+  )
+  let (background, border_color) = refine(
+    background,
+    border_color,
+    ia.hover,
+    hovered,
+  )
+  let (background, border_color) = refine(
+    background,
+    border_color,
+    ia.active,
+    pressed,
+  )
   for shadow in style.box_shadows {
     window.paint_shadow(bounds, style.corner_radii, shadow)
   }
@@ -128,33 +342,137 @@ pub impl Element for Div with fn paint(self, bounds, window) {
     style.border_widths.right > 0.0 ||
     style.border_widths.bottom > 0.0 ||
     style.border_widths.left > 0.0
-  if style.background is Some(_) || has_border {
+  if background is Some(_) || has_border {
     window.paint_quad(
       bounds,
-      background=style.background.unwrap_or(@scene.transparent),
-      border_color=style.border_color,
+      background=background.unwrap_or(@scene.transparent),
+      border_color~,
       border_widths=style.border_widths,
       corner_radii=style.corner_radii,
     )
   }
-  let paint_children = () => {
+  if ia.hitbox is Some(hitbox) {
+    self.register_mouse_listeners(hitbox, window)
+  }
+  let has_node = self.needs_dispatch_node()
+  if has_node {
+    window.push_dispatch_node(
+      ia.focus.map(handle => handle.id),
+      ia.key_context,
+      ia.key_down,
+      ia.actions,
+    )
+  }
+  if ia.focus is Some(handle) && handle.tab_stop {
+    window.register_tab_stop(handle.id)
+  }
+  with_optional_mask(window, self.clip_bounds(bounds), () => {
     for child in self.children {
       child.paint(window)
     }
+  })
+  if has_node {
+    window.pop_dispatch_node()
   }
-  if style.overflow_x is Visible && style.overflow_y is Visible {
-    paint_children()
-  } else {
-    // 裁剪到边框以内
-    let b = style.border_widths
-    window.with_content_mask(
-      @scene.Bounds::new(
-        bounds.x + b.left,
-        bounds.y + b.top,
-        bounds.width - b.left - b.right,
-        bounds.height - b.top - b.bottom,
-      ),
-      paint_children,
-    )
+}
+
+///|
+/// 鼠标处理都在冒泡阶段、鼠标位于本元素命中区域时触发。
+fn Div::register_mouse_listeners(
+  self : Div,
+  hitbox : HitboxId,
+  window : Window,
+) -> Unit {
+  let ia = self.interactivity
+  for entry in ia.mouse_down {
+    let (button, handler) = entry
+    window.on_mouse_event((event, phase, window, app) => {
+      if phase is Bubble &&
+        event is Down(e) &&
+        e.button == button &&
+        window.is_hovered(hitbox) {
+        handler(e, window, app)
+      }
+    })
+  }
+  for entry in ia.mouse_up {
+    let (button, handler) = entry
+    window.on_mouse_event((event, phase, window, app) => {
+      if phase is Bubble &&
+        event is Up(e) &&
+        e.button == button &&
+        window.is_hovered(hitbox) {
+        handler(e, window, app)
+      }
+    })
+  }
+  for handler in ia.mouse_move {
+    window.on_mouse_event((event, phase, window, app) => {
+      if phase is Bubble && event is Move(e) && window.is_hovered(hitbox) {
+        handler(e, window, app)
+      }
+    })
+  }
+  for handler in ia.scroll_wheel {
+    window.on_mouse_event((event, phase, window, app) => {
+      if phase is Bubble && event is ScrollWheel(e) && window.is_hovered(hitbox) {
+        handler(e, window, app)
+      }
+    })
+  }
+  // 点击：按下时记住本元素，松开时还在本元素上才算一次点击
+  if !ia.click.is_empty() {
+    let global_id = ia.global_id
+    let handlers = ia.click
+    window.on_mouse_event((event, phase, window, app) => {
+      guard phase is Bubble && window.is_hovered(hitbox) else { return }
+      match event {
+        Down(e) if e.button is Left => window.press(global_id)
+        Up(e) if e.button is Left && window.is_pressed(global_id) =>
+          for handler in handlers {
+            handler(
+              { position: e.position, modifiers: e.modifiers, },
+              window,
+              app,
+            )
+          }
+        _ => ()
+      }
+    })
+  } else if ia.active is Some(_) {
+    let global_id = ia.global_id
+    window.on_mouse_event((event, phase, window, _) => {
+      if phase is Bubble &&
+        event is Down(e) &&
+        e.button is Left &&
+        window.is_hovered(hitbox) {
+        window.press(global_id)
+      }
+    })
+  }
+  // 可获得焦点的元素在按下时获得焦点；嵌套时只给最内层
+  if ia.focus is Some(handle) {
+    window.on_mouse_event((event, phase, window, _) => {
+      if phase is Bubble &&
+        event is Down(_) &&
+        !window.focus_taken &&
+        window.is_hovered(hitbox) {
+        window.focus_taken = true
+        handle.focus(window)
+      }
+    })
+  }
+  // 滚轮：最内层还能滚动的容器消费事件
+  if self.scroll is Some(scroll) {
+    window.on_mouse_event((event, phase, window, _) => {
+      if phase is Bubble && event is ScrollWheel(e) && window.is_hovered(hitbox) {
+        let before = scroll.offset
+        scroll.offset = (before - e.delta_y).max(0.0).min(scroll.max_offset)
+        if scroll.offset != before {
+          window.refresh()
+          window.stop_propagation()
+        }
+      }
+    })
   }
 }

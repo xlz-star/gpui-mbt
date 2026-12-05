@@ -10,9 +10,9 @@ fn draw(
   width~ : Float = 400.0,
   height~ : Float = 300.0,
   scale~ : Float = 1.0,
-  text_system~ : @text.TextSystem = @text.TextSystem::new(),
+  app~ : @ui.App = @ui.App::new(),
 ) -> @ui.Window {
-  let window = @ui.Window::new(text_system)
+  let window = @ui.Window::new(app)
   window.draw(root.into_any(), width, height, scale)
   window
 }
@@ -33,10 +33,12 @@ fn bounds_of(window : @ui.Window, c : @scene.Rgba) -> @scene.Bounds {
 }
 
 ///|
-fn fonts() -> @text.TextSystem {
-  let text_system = @text.TextSystem::new()
-  guard text_system.load_system_fonts() > 0 else { abort("没有系统字体") }
-  text_system
+fn fonts() -> @ui.App {
+  let app = @ui.App::new()
+  guard app.text_system().load_system_fonts() > 0 else {
+    abort("没有系统字体")
+  }
+  app
 }
 
 ///|
@@ -237,7 +239,7 @@ test "纵向滚动：内容不撑大容器，偏移超出范围时收回到最�
 
 ///|
 test "块级元素放在 flex 行里，里面的文字按最大内容宽度排成一行" {
-  let text_system = fonts()
+  let app = fonts()
   let window = draw(
     @ui.div()
     .flex_row()
@@ -245,12 +247,28 @@ test "块级元素放在 flex 行里，里面的文字按最大内容宽度排�
     .line_height(20.0)
     .child(@ui.div().bg(color(1)).child("组件演示 Components"))
     .child(@ui.div().bg(color(2)).child("新建项目")),
-    text_system~,
+    app~,
   )
   // chicle 的块级算法会把这里压成一字一行；按纵向 flex 布局则保持单行
   assert_eq(bounds_of(window, color(1)).height, 20.0)
   assert_eq(bounds_of(window, color(2)).height, 20.0)
   assert_true(bounds_of(window, color(1)).width > 100.0)
+}
+
+///|
+test "文字：纵向容器交叉轴居中时，块级文字元素按内容宽度居中，不被拉满整行" {
+  let app = fonts()
+  let window = draw(
+    @ui.div()
+    .size_full()
+    .flex_col()
+    .items_center()
+    .child(@ui.div().bg(color(1)).child("居中 Centered")),
+    app~,
+  )
+  let label = bounds_of(window, color(1))
+  assert_true(label.width > 0.0 && label.width < 200.0)
+  assert_true((label.x - (400.0 - label.width) / 2.0).abs() <= 1.0)
 }
 
 ///|
@@ -277,7 +295,7 @@ test "块级容器的子元素不随容器收缩，超出部分照常排在下�
 
 ///|
 test "文字：容器限宽时自动换行，父元素高度随行数增长" {
-  let text_system = fonts()
+  let app = fonts()
   let content = "敏捷的棕色狐狸跳过了懒狗 The quick brown fox jumps over the lazy dog"
   let window = draw(
     @ui.div()
@@ -290,9 +308,10 @@ test "文字：容器限宽时自动换行，父元素高度随行数增长" {
       .line_height(20.0)
       .child(content),
     ),
-    text_system~,
+    app~,
   )
-  let lines = text_system
+  let lines = app
+    .text_system()
     .layout(
       content,
       @text.TextStyle::new(font_size=14.0, line_height=20.0),
@@ -305,14 +324,14 @@ test "文字：容器限宽时自动换行，父元素高度随行数增长" {
 
 ///|
 test "文字：flex 行里按内容宽度排开，颜色从祖先继承" {
-  let text_system = fonts()
+  let app = fonts()
   let window = draw(
     @ui.div()
     .flex_row()
     .text_color(@scene.rgb(0xFF0000U))
     .child(@ui.div().bg(color(1)).child("OK"))
     .child(@ui.div().flex_1().h(10.0).bg(color(2))),
-    text_system~,
+    app~,
   )
   let label = bounds_of(window, color(1))
   assert_true(label.width > 0.0 && label.width < 40.0)
@@ -328,19 +347,16 @@ struct Counter {
 }
 
 ///|
-impl @ui.Render for Counter with fn render(self, _window) {
+impl @ui.Render for Counter with fn render(self, _window, _cx) {
   @ui.div().w(Float::from_int(self.count * 10)).h(5.0).bg(color(7)).into_any()
 }
 
 ///|
 test "视图：每次绘制都调用 render，位置与普通元素一致" {
-  let window = @ui.Window::new(@text.TextSystem::new())
-  window.draw(
-    @ui.div().p(3.0).child(@ui.view({ count: 4, })).into_any(),
-    100.0,
-    100.0,
-    1.0,
-  )
+  let app = @ui.App::new()
+  let window = @ui.Window::new(app)
+  let counter = app.new_entity(_ => Counter::{ count: 4, })
+  window.draw(@ui.div().p(3.0).child(counter).into_any(), 100.0, 100.0, 1.0)
   assert_eq(bounds_of(window, color(7)), {
     x: 3.0,
     y: 3.0,

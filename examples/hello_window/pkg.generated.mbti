@@ -6,7 +6,6 @@ package "local/gpui-mbt/examples/hello_window"
 // Errors
 
 // Types and methods
-type App
 
 // Type aliases
 

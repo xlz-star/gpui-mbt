@@ -2,24 +2,39 @@
 
 GPUI-style GPU-accelerated UI framework for MoonBit.
 
-Current stage: M3 — elements and layout. UI is written as a tree of elements
+Current stage: M4 — state and events. UI is written as a tree of elements
 (`div`, text, components, views) with GPUI's three-phase element model
 (request layout → prepaint → paint), laid out with flexbox by `chicle` and
-painted into a `Scene`. Text is shaped with `moon_cosmic` (SF + PingFang on
-macOS), wrapped with UAX #14 line breaking and drawn from a glyph atlas.
-Rendering goes through `wgpu-native` (`Milky2018/wgpu_mbt`) into a native macOS
-window (`Milky2018/window`) or an offscreen texture.
+painted into a `Scene`. State lives in entities owned by an `App`; views call
+`cx.notify()` and only then is the element tree rebuilt and redrawn. Mouse
+events are hit-tested against hitboxes (capture and bubble phases), keys go
+through a focus path with actions and context-scoped key bindings.
+Text is shaped with `moon_cosmic` (SF + PingFang on macOS), wrapped with
+UAX #14 line breaking and drawn from a glyph atlas. Rendering goes through
+`wgpu-native` (`Milky2018/wgpu_mbt`) into a native macOS window
+(`Milky2018/window`) or an offscreen texture.
 
 ```moonbit
-@ui.div()
-.flex_row()
-.items_center()
-.gap(8.0)
-.p(12.0)
-.rounded(8.0)
-.bg(@scene.rgb(0x2563EBU))
-.text_color(@scene.rgb(0xFFFFFFU))
-.child("新建项目")
+impl @ui.Render for Counter with fn render(self, _window, cx) {
+  @ui.div()
+  .flex_row()
+  .gap(8.0)
+  .child("\{self.count}")
+  .child(
+    @ui.div()
+    .id("inc")
+    .px(12.0)
+    .rounded(8.0)
+    .bg(@scene.rgb(0x2563EBU))
+    .hover(s => s.bg(@scene.rgb(0x1D4ED8U)))
+    .on_click(cx.listener((this, _, _, cx) => {
+      this.count += 1
+      cx.notify()
+    }))
+    .child("+1"),
+  )
+  .into_any()
+}
 ```
 
 See [docs/TODO.md](docs/TODO.md) for the roadmap.
@@ -28,25 +43,40 @@ See [docs/TODO.md](docs/TODO.md) for the roadmap.
 
 - `scene`: geometry, colors, primitives (quad, shadow, monochrome sprite),
   draw-order batching and the glyph atlas (pure MoonBit).
-- `ui`: elements (`div`, `text`, `view`, `component`), styles, and `Window`,
-  which lays out and paints an element tree into a `Scene`.
+- `ui`: `App`, entities, contexts and the effect queue; elements (`div`,
+  `text`, `view`, `component`), styles, input events, focus, actions and
+  keymaps; `Window`, which lays out and paints an element tree into a `Scene`
+  and dispatches events.
 - `text`: font loading, shaping, line wrapping, layout caches, glyph
   rasterization into the atlas.
 - `gpu`: wgpu pipelines; `Renderer` draws a `Scene` to a window,
   `render_offscreen` draws it to RGBA bytes.
-- `examples/showcase`: the demo view shared by the examples.
-- `examples/hello_window`: shows the demo scene in a window.
-- `examples/snapshot`: renders the demo scene offscreen and writes a BMP.
+- `platform`: macOS event loop: runs an `App` in a window, forwards input and
+  redraws when the window is dirty.
+- `vendor/chicle`: patched copy of `Milky2018/chicle` (workspace member, see
+  docs/TODO.md).
+- `examples/showcase`: the demo views (component showcase, counter) shared by
+  the examples.
+- `examples/hello_window`: shows the showcase in a window.
+- `examples/counter`: the M4 counter demo (mouse, key bindings, Tab focus).
+- `examples/snapshot`: renders a view offscreen and writes a BMP.
+- `examples/frame_bench`: per-frame element tree rebuild cost.
 - `examples/text_bench`: text layout and rasterization benchmark.
 
 ## Run
 
 ```bash
 moon run examples/hello_window --target native
-moon run examples/snapshot --target native -- out.bmp 2
+moon run examples/counter --target native
+moon run examples/snapshot --target native -- out.bmp 2 [showcase|counter]
+moon run examples/frame_bench --target native --release
 moon run examples/text_bench --target native --release
 moon test --target native
 ```
 
 Requires macOS. The first build downloads the pinned `wgpu-native` static
 library through the `wgpu_mbt` prebuild hook (needs Node.js).
+
+The module is built as a workspace (`moon.work`) so that `vendor/chicle`
+replaces the registry version; built executables land under
+`_build/native/<mode>/build/local/gpui-mbt/examples/`.

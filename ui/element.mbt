@@ -96,15 +96,16 @@ pub fn AnyElement::bounds(self : AnyElement) -> @scene.Bounds {
 }
 
 ///|
-/// 有状态的视图：每帧调用 `render` 生成元素树，视图对象本身跨帧保留。
+/// 有状态的视图：作为实体保存在 `App` 里，每帧在自己的更新中调用 `render`
+/// 生成元素树。`cx.notify()` 后渲染过它的窗口会重绘。
 pub(open) trait Render {
-  fn render(Self, Window) -> AnyElement
+  fn render(Self, Window, Context[Self]) -> AnyElement
 }
 
 ///|
 /// 无状态组件：用一次就丢，`render` 把自己展开成元素树。
 pub(open) trait RenderOnce {
-  fn render(Self, Window) -> AnyElement
+  fn render(Self, Window, App) -> AnyElement
 }
 
 ///|
@@ -138,19 +139,27 @@ impl Element for Deferred with fn paint(self, _bounds, window) {
 }
 
 ///|
-/// 把视图接入元素树；每次绘制都会调用它的 `render`。
-pub fn[V : Render] view(view : V) -> AnyElement {
+/// 把视图实体接入元素树；每次绘制都会调用它的 `render`。
+pub fn[V : Render] view(entity : Entity[V]) -> AnyElement {
   AnyElement::new({
-    build: window => Render::render(view, window),
+    build: window => {
+      window.record_view(entity.id)
+      entity.update(window.app, (state, cx) => Render::render(state, window, cx))
+    },
     child: None,
   })
+}
+
+///|
+pub impl[V : Render] IntoElement for Entity[V] with fn into_any(self) {
+  view(self)
 }
 
 ///|
 /// 把组件接入元素树。
 pub fn[C : RenderOnce] component(component : C) -> AnyElement {
   AnyElement::new({
-    build: window => RenderOnce::render(component, window),
+    build: window => RenderOnce::render(component, window, window.app),
     child: None,
   })
 }

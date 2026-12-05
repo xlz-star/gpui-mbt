@@ -5,4 +5,5 @@ import {
   "Milky2018/chicle/style" @layout_style,
   "Milky2018/chicle/tree" @layout_tree,
   "moonbitlang/core/hashmap",
+  "moonbitlang/core/hashset",
 }

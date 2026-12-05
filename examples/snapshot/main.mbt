@@ -1,7 +1,7 @@
 ///|
 /// 离屏渲染演示画面并写成 BMP，不需要窗口。
 ///
-/// 用法：`moon run examples/snapshot --target native -- <输出路径> [缩放系数]`
+/// 用法：`moon run examples/snapshot --target native -- <输出路径> [缩放系数] [showcase | counter]`
 fn main {
   let args = @env.args()
   guard args.length() >= 2 else {
@@ -19,19 +19,27 @@ fn main {
   } else {
     2.0
   }
-  let width = (@showcase.width * scale).to_int().reinterpret_as_uint()
-  let height = (@showcase.height * scale).to_int().reinterpret_as_uint()
-  let text = @text.TextSystem::new()
-  if text.load_system_fonts() == 0 {
+  // 第三个参数选择视图：showcase（默认）或 counter
+  let name = if args.length() >= 4 { args[3] } else { "showcase" }
+  let app = @ui.App::new()
+  if app.text_system().load_system_fonts() == 0 {
     println("没有找到系统字体，文字不会显示")
   }
-  let window = @ui.Window::new(text)
-  window.draw(
-    @ui.view(@showcase.Showcase::new()),
-    @showcase.width,
-    @showcase.height,
-    scale,
-  )
+  let window = @ui.Window::new(app)
+  let (logical_width, logical_height) = match name {
+    "counter" => {
+      @showcase.bind_counter_keys(app)
+      window.set_root(app.new_entity(@showcase.Counter::new))
+      (@showcase.counter_width, @showcase.counter_height)
+    }
+    _ => {
+      window.set_root(app.new_entity(_ => @showcase.Showcase::new()))
+      (@showcase.width, @showcase.height)
+    }
+  }
+  let width = (logical_width * scale).to_int().reinterpret_as_uint()
+  let height = (logical_height * scale).to_int().reinterpret_as_uint()
+  window.render_root(logical_width, logical_height, scale) |> ignore
   let rgba = @gpu.render_offscreen(
     window.scene(),
     window.atlas(),

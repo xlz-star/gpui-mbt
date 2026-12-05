@@ -1,0 +1,9 @@
+import {
+  "local/gpui-mbt/examples/showcase",
+  "local/gpui-mbt/ui",
+  "moonbitlang/core/bench",
+}
+
+supported_targets = "native"
+
+pkgtype(kind: "executable")

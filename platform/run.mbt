@@ -1,0 +1,259 @@
+///|
+/// 窗口选项。尺寸单位是逻辑像素；`background` 是根视图没有覆盖到的区域的颜色。
+pub(all) struct WindowOptions {
+  title : String
+  width : Float
+  height : Float
+  background : @scene.Rgba
+}
+
+///|
+pub fn WindowOptions::new(
+  title~ : String = "gpui-mbt",
+  width~ : Float = 800.0,
+  height~ : Float = 600.0,
+  background~ : @scene.Rgba = @scene.rgb(0xFFFFFFU),
+) -> WindowOptions {
+  { title, width, height, background, }
+}
+
+///|
+/// 平台层：把 macOS 窗口事件翻译成框架的事件交给 `@ui.Window`，
+/// 窗口变脏时请求重绘，重绘时画出根视图并用 GPU 呈现。
+priv struct Host {
+  app : @ui.App
+  options : WindowOptions
+  init : (@ui.Window, @ui.App) -> Unit
+  mut native : @macos.Window?
+  mut renderer : @gpu.Renderer?
+  mut window : @ui.Window?
+  mut cursor : @ui.CursorStyle
+}
+
+///|
+/// 打开一个窗口并运行事件循环，直到窗口关闭。`init` 在窗口创建后调用，
+/// 通常在里面创建根视图实体并交给 `window.set_root`。必须在主线程调用。
+pub fn run(
+  app : @ui.App,
+  options : WindowOptions,
+  init : (@ui.Window, @ui.App) -> Unit,
+) -> Unit {
+  let event_loop = @macos.EventLoop::EventLoop()
+  event_loop.run_app({
+    app,
+    options,
+    init,
+    native: None,
+    renderer: None,
+    window: None,
+    cursor: Arrow,
+  })
+}
+
+///|
+fn physical_u32(value : Int32) -> UInt32 {
+  if value <= 0 {
+    0U
+  } else {
+    value.reinterpret_as_uint()
+  }
+}
+
+///|
+fn Host::fail(
+  self : Host,
+  event_loop : @macos.ActiveEventLoop,
+  err : Error,
+) -> Unit {
+  println("gpui-mbt: \{err}")
+  self.shutdown(event_loop)
+}
+
+///|
+fn Host::shutdown(self : Host, event_loop : @macos.ActiveEventLoop) -> Unit {
+  if self.renderer is Some(renderer) {
+    renderer.release()
+    self.renderer = None
+  }
+  self.native = None
+  event_loop.exit()
+}
+
+///|
+impl @macos.ApplicationHandler for Host with fn can_create_surfaces(
+  self,
+  event_loop,
+) {
+  let attrs = @core.WindowAttributes::default()
+    .with_title(self.options.title)
+    .with_surface_size(
+      @dpi.LogicalSize::LogicalSize(
+        self.options.width.to_double(),
+        self.options.height.to_double(),
+      ).into_size(),
+    )
+  let native = event_loop.try_create_window(attrs) catch {
+    err => return self.fail(event_loop, err)
+  }
+  let size = native.surface_size()
+  let renderer = @gpu.Renderer::new(
+    native,
+    physical_u32(size.width()),
+    physical_u32(size.height()),
+  ) catch {
+    err => return self.fail(event_loop, err)
+  }
+  let window = @ui.Window::new(self.app)
+  window.on_invalidate(() => native.request_redraw())
+  self.native = Some(native)
+  self.renderer = Some(renderer)
+  self.window = Some(window)
+  self.app.update(() => (self.init)(window, self.app))
+  native.request_redraw()
+}
+
+///|
+impl @macos.ApplicationHandler for Host with fn window_event(
+  self,
+  event_loop,
+  _window_id,
+  event,
+) {
+  guard self.native is Some(native) &&
+    self.window is Some(window) &&
+    self.renderer is Some(renderer) else {
+    return
+  }
+  let scale = Float::from_double(native.scale_factor())
+  let point = (p : @dpi.PhysicalPositionF64) => @ui.Point::{
+    x: Float::from_double(p.x) / scale,
+    y: Float::from_double(p.y) / scale,
+  }
+  let modifiers = window.modifiers()
+  match event {
+    CloseRequested => self.shutdown(event_loop)
+    SurfaceResized(_) | ScaleFactorChanged(_, _) => {
+      let size = native.surface_size()
+      renderer.resize(physical_u32(size.width()), physical_u32(size.height())) catch {
+        err => return self.fail(event_loop, err)
+      }
+      native.request_redraw()
+    }
+    RedrawRequested => {
+      let size = native.surface_size()
+      window.render_root(
+        Float::from_int(size.width()) / scale,
+        Float::from_int(size.height()) / scale,
+        scale,
+      )
+      |> ignore
+      native.pre_present_notify()
+      renderer.draw(window.scene(), window.atlas(), self.options.background) catch {
+        err => self.fail(event_loop, err)
+      }
+    }
+    ModifiersChanged(m) =>
+      window.set_modifiers({
+        control: m.control_key(),
+        alt: m.alt_key(),
+        shift: m.shift_key(),
+        platform: m.meta_key(),
+      })
+    PointerMoved(_, position, _, _) =>
+      window.dispatch_mouse_event(
+        Move({ position: point(position), modifiers, }),
+      )
+    PointerLeft(_, _, _, _) => window.mouse_exited()
+    PointerButton(_, state, position, _, Mouse(button)) => {
+      let button : @ui.MouseButton = match button {
+        Left => Left
+        Right => Right
+        Middle => Middle
+        _ => Other
+      }
+      let position = point(position)
+      window.dispatch_mouse_event(
+        if state.is_pressed() {
+          Down({ button, position, modifiers, })
+        } else {
+          Up({ button, position, modifiers, })
+        },
+      )
+    }
+    MouseWheel(_, delta, _) =>
+      if window.mouse_position() is Some(position) {
+        let (delta_x, delta_y) = match delta {
+          // 按行滚动时一行按 20 逻辑像素算
+          LineDelta(x, y) =>
+            (Float::from_double(x) * 20.0, Float::from_double(y) * 20.0)
+          PixelDelta(p) =>
+            (Float::from_double(p.x) / scale, Float::from_double(p.y) / scale)
+        }
+        window.dispatch_mouse_event(
+          ScrollWheel({ position, delta_x, delta_y, modifiers, }),
+        )
+      }
+    KeyboardInput(_, key_event, _) =>
+      if key_event.state().is_pressed() &&
+        keystroke(key_event, modifiers) is Some(keystroke) {
+        window.dispatch_key_down({ keystroke, is_held: key_event.repeat(), })
+        |> ignore
+      }
+    _ => ()
+  }
+  self.sync_cursor(native, window)
+}
+
+///|
+fn Host::sync_cursor(
+  self : Host,
+  native : @macos.Window,
+  window : @ui.Window,
+) -> Unit {
+  let cursor = window.cursor_style()
+  if cursor != self.cursor {
+    self.cursor = cursor
+    native.set_cursor_icon(
+      match cursor {
+        Arrow => Default
+        Pointer => Pointer
+        Text => Text
+      },
+    )
+  }
+}
+
+///|
+/// 把平台按键翻译成框架的按键；修饰键本身的按下不产生按键事件。
+fn keystroke(
+  event : @core.KeyEvent,
+  modifiers : @ui.Modifiers,
+) -> @ui.Keystroke? {
+  let key = match event.key_without_modifiers() {
+    Named(named) =>
+      match named {
+        Enter => "enter"
+        Tab => "tab"
+        Backspace => "backspace"
+        Escape => "escape"
+        Delete => "delete"
+        ArrowLeft => "left"
+        ArrowRight => "right"
+        ArrowUp => "up"
+        ArrowDown => "down"
+        Home => "home"
+        End => "end"
+        PageUp => "pageup"
+        PageDown => "pagedown"
+        _ => return None
+      }
+    Character(" ") => "space"
+    Character(s) => s.to_lower()
+    _ => return None
+  }
+  let key_char = match event.logical_key() {
+    Character(s) => Some(s)
+    _ => None
+  }
+  Some({ modifiers, key, key_char, })
+}

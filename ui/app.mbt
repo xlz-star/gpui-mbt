@@ -1,0 +1,455 @@
+///|
+/// 状态变更后要做的事。`update` 结束、回到最外层时统一执行，
+/// 观察者因此不会看到更新到一半的状态，也不会被重入调用。
+priv enum Effect {
+  /// 实体调用了 `notify`
+  Notify(Int32)
+  /// 其他延后执行的工作（事件投递等）
+  Callback(() -> Unit)
+}
+
+///|
+/// 取消订阅的句柄。没有析构函数，需要显式调用 `unsubscribe`；
+/// 通过 `Context` 建立的订阅在订阅方实体释放时自动取消。
+struct Subscription {
+  mut cancel : (() -> Unit)?
+}
+
+///|
+pub fn Subscription::unsubscribe(self : Subscription) -> Unit {
+  if self.cancel is Some(cancel) {
+    self.cancel = None
+    cancel()
+  }
+}
+
+///|
+/// 应用：持有全部实体的观察关系、效果队列、按键绑定和文字系统。
+struct App {
+  text_system : @text.TextSystem
+  mut next_id : Int32
+  /// 被观察实体编号 -> (订阅编号, 回调)
+  observers : @hashmap.HashMap[Int32, Array[(Int32, (App) -> Unit)]]
+  /// 实体编号 -> 它通过 `Context` 建立的订阅，实体释放时一并取消
+  owned : @hashmap.HashMap[Int32, Array[Subscription]]
+  effects : Array[Effect]
+  mut effect_head : Int32
+  /// 队列里已有的 `Notify`，同一实体的多次通知只处理一次
+  pending_notifies : @hashset.HashSet[Int32]
+  mut update_depth : Int32
+  mut flushing : Bool
+  windows : Array[Window]
+  bindings : Array[KeyBinding]
+}
+
+///|
+pub fn App::new() -> App {
+  {
+    text_system: @text.TextSystem::new(),
+    next_id: 0,
+    observers: @hashmap.HashMap([]),
+    owned: @hashmap.HashMap([]),
+    effects: [],
+    effect_head: 0,
+    pending_notifies: @hashset.HashSet([]),
+    update_depth: 0,
+    flushing: false,
+    windows: [],
+    bindings: [],
+  }
+}
+
+///|
+pub fn App::text_system(self : App) -> @text.TextSystem {
+  self.text_system
+}
+
+///|
+fn App::next_id(self : App) -> Int32 {
+  self.next_id += 1
+  self.next_id
+}
+
+///|
+/// 在一次更新中执行 `f`；最外层更新结束时处理排队的效果。
+pub fn[R] App::update(self : App, f : () -> R) -> R {
+  self.update_depth += 1
+  let result = f()
+  self.update_depth -= 1
+  if self.update_depth == 0 {
+    self.flush_effects()
+  }
+  result
+}
+
+///|
+fn App::push_effect(self : App, effect : Effect) -> Unit {
+  self.effects.push(effect)
+  if self.update_depth == 0 {
+    self.flush_effects()
+  }
+}
+
+///|
+/// 按顺序处理效果；处理过程中新产生的效果排在后面继续处理。
+fn App::flush_effects(self : App) -> Unit {
+  if self.flushing {
+    return
+  }
+  self.flushing = true
+  while self.effect_head < self.effects.length() {
+    let effect = self.effects[self.effect_head]
+    self.effect_head += 1
+    match effect {
+      Notify(id) => {
+        self.pending_notifies.remove(id)
+        for window in self.windows {
+          window.invalidate_view(id)
+        }
+        if self.observers.get(id) is Some(list) {
+          // 回调里可能增删订阅，先拷贝一份
+          for entry in list.copy() {
+            (entry.1)(self)
+          }
+        }
+      }
+      Callback(f) => f()
+    }
+  }
+  self.effects.clear()
+  self.effect_head = 0
+  self.flushing = false
+}
+
+///|
+fn App::notify(self : App, id : Int32) -> Unit {
+  if self.pending_notifies.insert_and_check(id) {
+    self.push_effect(Notify(id))
+  }
+}
+
+///|
+/// 登记按键绑定；后登记的绑定优先。
+pub fn App::bind_keys(self : App, bindings : Array[KeyBinding]) -> Unit {
+  self.bindings.append(bindings)
+}
+
+///|
+/// 实体的存储。值在构造回调返回后才写入，构造期间为 `None`。
+priv struct Slot[T] {
+  mut value : T?
+  mut leased : Bool
+  mut released : Bool
+}
+
+///|
+/// 有状态对象的句柄。状态通过 `update` 修改，修改后调用 `notify`
+/// 通知观察者；渲染过它的窗口会在下一帧重绘。
+struct Entity[T] {
+  id : Int32
+  slot : Slot[T]
+}
+
+///|
+/// 不阻止释放的句柄，用 `upgrade` 取回实体。
+struct WeakEntity[T] {
+  id : Int32
+  slot : Slot[T]
+}
+
+///|
+/// 实体更新期间的上下文：可以通知、观察其他实体、订阅事件。
+struct Context[T] {
+  app : App
+  entity : Entity[T]
+}
+
+///|
+/// 新建实体。`build` 收到的上下文可用于建立订阅、创建焦点句柄等。
+pub fn[T] App::new_entity(self : App, build : (Context[T]) -> T) -> Entity[T] {
+  let entity : Entity[T] = {
+    id: self.next_id(),
+    slot: { value: None, leased: true, released: false, },
+  }
+  let value = self.update(() => build({ app: self, entity, }))
+  entity.slot.value = Some(value)
+  entity.slot.leased = false
+  entity
+}
+
+///|
+pub fn[T] Entity::id(self : Entity[T]) -> Int32 {
+  self.id
+}
+
+///|
+fn[T] Slot::get(self : Slot[T], id : Int32) -> T {
+  guard !self.released else { abort("实体 \{id} 已释放") }
+  match self.value {
+    Some(value) => value
+    None => abort("实体 \{id} 还在构造中")
+  }
+}
+
+///|
+/// 读取状态。不要在读出的值上做修改：改动不会通知任何人。
+pub fn[T] Entity::read(self : Entity[T], _app : App) -> T {
+  self.slot.get(self.id)
+}
+
+///|
+/// 修改状态。同一实体的 `update` 不能嵌套（例如在自己的观察回调里再更新自己），
+/// 嵌套属于程序缺陷，直接中止。
+pub fn[T, R] Entity::update(
+  self : Entity[T],
+  app : App,
+  f : (T, Context[T]) -> R,
+) -> R {
+  let value = self.slot.get(self.id)
+  guard !self.slot.leased else {
+    abort("实体 \{self.id} 正在更新，不能重入")
+  }
+  app.update(() => {
+    self.slot.leased = true
+    let result = f(value, { app, entity: self, })
+    self.slot.leased = false
+    result
+  })
+}
+
+///|
+pub fn[T] Entity::notify(self : Entity[T], app : App) -> Unit {
+  app.notify(self.id)
+}
+
+///|
+pub fn[T] Entity::downgrade(self : Entity[T]) -> WeakEntity[T] {
+  { id: self.id, slot: self.slot, }
+}
+
+///|
+/// 实体已释放时返回 `None`。
+pub fn[T] WeakEntity::upgrade(self : WeakEntity[T]) -> Entity[T]? {
+  if self.slot.released {
+    None
+  } else {
+    Some({ id: self.id, slot: self.slot, })
+  }
+}
+
+///|
+/// 释放实体：之后不能再读写，弱引用取不回，它的观察者被移除，
+/// 它通过 `Context` 建立的订阅被取消。
+pub fn[T] App::release(self : App, entity : Entity[T]) -> Unit {
+  if entity.slot.released {
+    return
+  }
+  entity.slot.released = true
+  entity.slot.value = None
+  self.observers.remove(entity.id)
+  if self.owned.get(entity.id) is Some(subscriptions) {
+    self.owned.remove(entity.id)
+    for subscription in subscriptions {
+      subscription.unsubscribe()
+    }
+  }
+}
+
+///|
+/// 在任意位置观察 `entity`：它每次 `notify` 后调用 `f`。
+pub fn[T] App::observe(
+  self : App,
+  entity : Entity[T],
+  f : (Entity[T], App) -> Unit,
+) -> Subscription {
+  let key = self.next_id()
+  let list = self.observers.get_or_init(entity.id, () => [])
+  list.push((key, app => f(entity, app)))
+  {
+    cancel: Some(() => {
+      if self.observers.get(entity.id) is Some(list) {
+        list.retain(entry => entry.0 != key)
+      }
+    }),
+  }
+}
+
+///|
+/// 事件源：在状态里放一个 `EventEmitter`，用 `emit` 发出事件，用 `subscribe` 订阅。
+/// 事件在当前更新结束后投递。
+struct EventEmitter[E] {
+  subscribers : Array[(Int32, (E, App) -> Unit)]
+  mut next_key : Int32
+}
+
+///|
+pub fn[E] EventEmitter::new() -> EventEmitter[E] {
+  { subscribers: [], next_key: 0, }
+}
+
+///|
+pub fn[E] EventEmitter::subscribe(
+  self : EventEmitter[E],
+  f : (E, App) -> Unit,
+) -> Subscription {
+  self.next_key += 1
+  let key = self.next_key
+  self.subscribers.push((key, f))
+  { cancel: Some(() => self.subscribers.retain(entry => entry.0 != key)), }
+}
+
+///|
+pub fn[E] App::emit(self : App, emitter : EventEmitter[E], event : E) -> Unit {
+  self.push_effect(
+    Callback(() => {
+      for entry in emitter.subscribers.copy() {
+        (entry.1)(event, self)
+      }
+    }),
+  )
+}
+
+///|
+/// 焦点句柄：交给元素的 `track_focus` 后，该元素获得焦点时按键事件从它开始分发。
+struct FocusHandle {
+  id : Int32
+  mut tab_stop : Bool
+}
+
+///|
+pub fn App::focus_handle(self : App) -> FocusHandle {
+  { id: self.next_id(), tab_stop: false, }
+}
+
+///|
+/// 设为 Tab 键切换焦点的停靠点（按绘制顺序排列）。
+pub fn FocusHandle::tab_stop(self : FocusHandle, value : Bool) -> FocusHandle {
+  self.tab_stop = value
+  self
+}
+
+///|
+pub fn FocusHandle::focus(self : FocusHandle, window : Window) -> Unit {
+  window.focus(self.id)
+}
+
+///|
+pub fn FocusHandle::is_focused(self : FocusHandle, window : Window) -> Bool {
+  window.focused == Some(self.id)
+}
+
+// ---- Context ----
+
+///|
+pub fn[T] Context::app(self : Context[T]) -> App {
+  self.app
+}
+
+///|
+pub fn[T] Context::entity(self : Context[T]) -> Entity[T] {
+  self.entity
+}
+
+///|
+pub fn[T] Context::weak_entity(self : Context[T]) -> WeakEntity[T] {
+  self.entity.downgrade()
+}
+
+///|
+/// 通知观察者本实体已变化；渲染过本实体的窗口会重绘。
+pub fn[T] Context::notify(self : Context[T]) -> Unit {
+  self.app.notify(self.entity.id)
+}
+
+///|
+pub fn[T, U] Context::new_entity(
+  self : Context[T],
+  build : (Context[U]) -> U,
+) -> Entity[U] {
+  self.app.new_entity(build)
+}
+
+///|
+pub fn[T] Context::focus_handle(self : Context[T]) -> FocusHandle {
+  self.app.focus_handle()
+}
+
+///|
+pub fn[T, E] Context::emit(
+  self : Context[T],
+  emitter : EventEmitter[E],
+  event : E,
+) -> Unit {
+  self.app.emit(emitter, event)
+}
+
+///|
+fn[T] Context::own(
+  self : Context[T],
+  subscription : Subscription,
+) -> Subscription {
+  self.app.owned.get_or_init(self.entity.id, () => []).push(subscription)
+  subscription
+}
+
+///|
+/// 本实体观察 `other`：`other` 每次 `notify` 后，在本实体的更新中调用 `f`。
+pub fn[T, U] Context::observe(
+  self : Context[T],
+  other : Entity[U],
+  f : (T, Entity[U], Context[T]) -> Unit,
+) -> Subscription {
+  let this = self.weak_entity()
+  self.own(
+    self.app.observe(other, (other, app) => {
+      if this.upgrade() is Some(this) {
+        this.update(app, (state, cx) => f(state, other, cx))
+      }
+    }),
+  )
+}
+
+///|
+/// 本实体订阅 `emitter` 的事件，在本实体的更新中调用 `f`。
+pub fn[T, E] Context::subscribe(
+  self : Context[T],
+  emitter : EventEmitter[E],
+  f : (T, E, Context[T]) -> Unit,
+) -> Subscription {
+  let this = self.weak_entity()
+  self.own(
+    emitter.subscribe((event, app) => {
+      if this.upgrade() is Some(this) {
+        this.update(app, (state, cx) => f(state, event, cx))
+      }
+    }),
+  )
+}
+
+///|
+/// 把处理函数包装成元素可用的事件回调：事件到来时在本实体的更新中调用 `f`。
+pub fn[T, E] Context::listener(
+  self : Context[T],
+  f : (T, E, Window, Context[T]) -> Unit,
+) -> (E, Window, App) -> Unit {
+  let this = self.weak_entity()
+  (event, window, app) => {
+    if this.upgrade() is Some(this) {
+      this.update(app, (state, cx) => f(state, event, window, cx))
+    }
+  }
+}
+
+///|
+/// 同 `listener`，用于没有事件参数的回调（动作处理）。
+pub fn[T] Context::handler(
+  self : Context[T],
+  f : (T, Window, Context[T]) -> Unit,
+) -> (Window, App) -> Unit {
+  let this = self.weak_entity()
+  (window, app) => {
+    if this.upgrade() is Some(this) {
+      this.update(app, (state, cx) => f(state, window, cx))
+    }
+  }
+}

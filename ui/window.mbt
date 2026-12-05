@@ -35,13 +35,13 @@ priv struct NodeLayout {
 }
 
 ///|
-/// 窗口：持有文字系统、字形图集和场景，负责驱动元素树完成一帧的
-/// 布局、预绘制和绘制。元素在各阶段通过它登记布局、读取继承的文字样式、
-/// 设置裁剪区域和输出图元。
+/// 窗口：持有字形图集和场景，负责驱动元素树完成一帧的布局、预绘制和绘制，
+/// 并把输入事件分发给上一帧登记的监听者。元素在各阶段通过它登记布局、
+/// 读取继承的文字样式、设置裁剪区域、登记命中区域和事件监听、输出图元。
 ///
 /// 元素看到的坐标和尺寸都是逻辑像素；写进场景时按 `scale` 换算成设备像素。
 struct Window {
-  text_system : @text.TextSystem
+  app : App
   atlas : @scene.Atlas
   scene : @scene.Scene
   mut scale : Float
@@ -51,6 +51,31 @@ struct Window {
   measures : Array[MeasureFn]
   content_masks : Array[@scene.Bounds]
   text_styles : Array[ResolvedText]
+  // ---- 每帧重建的交互数据，事件分发时使用上一帧的结果 ----
+  hitboxes : Array[Hitbox]
+  mouse_listeners : Array[MouseListener]
+  dispatch_nodes : Array[DispatchNode]
+  mut dispatch_current : Int32
+  tab_stops : Array[Int32]
+  element_ids : Array[String]
+  /// 本帧渲染过的视图实体；它们 `notify` 时窗口需要重绘
+  mut rendered_views : @hashset.HashSet[Int32]
+  mut next_rendered_views : @hashset.HashSet[Int32]
+  // ---- 跨帧保留的交互状态 ----
+  mut mouse_position : Point?
+  /// 鼠标下的命中区域，最上层在前
+  mut hovered : Array[Int32]
+  mut modifiers : Modifiers
+  /// 按下了左键、还没松开的元素（全局元素编号）
+  pressed : @hashset.HashSet[String]
+  mut focused : Int32?
+  mut propagate : Bool
+  mut focus_taken : Bool
+  // ---- 重绘调度 ----
+  mut dirty : Bool
+  mut on_invalidate : (() -> Unit)?
+  mut root : (() -> AnyElement)?
+  mut last_frame : (Float, Float, Float)
 }
 
 ///|
@@ -61,9 +86,10 @@ pub let default_text : ResolvedText = {
 }
 
 ///|
-pub fn Window::new(text_system : @text.TextSystem) -> Window {
-  {
-    text_system,
+/// 新建窗口并登记到 `app`；实体通知会让渲染过它的窗口重绘。
+pub fn Window::new(app : App) -> Window {
+  let window = {
+    app,
     atlas: @scene.Atlas::new(),
     scene: @scene.Scene::new(),
     scale: 1.0,
@@ -72,7 +98,33 @@ pub fn Window::new(text_system : @text.TextSystem) -> Window {
     measures: [],
     content_masks: [],
     text_styles: [],
+    hitboxes: [],
+    mouse_listeners: [],
+    dispatch_nodes: [],
+    dispatch_current: 0,
+    tab_stops: [],
+    element_ids: [],
+    rendered_views: @hashset.HashSet([]),
+    next_rendered_views: @hashset.HashSet([]),
+    mouse_position: None,
+    hovered: [],
+    modifiers: Modifiers::none(),
+    pressed: @hashset.HashSet([]),
+    focused: None,
+    propagate: true,
+    focus_taken: false,
+    dirty: true,
+    on_invalidate: None,
+    root: None,
+    last_frame: (0.0, 0.0, 0.0),
   }
+  app.windows.push(window)
+  window
+}
+
+///|
+pub fn Window::app(self : Window) -> App {
+  self.app
 }
 
 ///|
@@ -87,7 +139,7 @@ pub fn Window::atlas(self : Window) -> @scene.Atlas {
 
 ///|
 pub fn Window::text_system(self : Window) -> @text.TextSystem {
-  self.text_system
+  self.app.text_system
 }
 
 ///|
@@ -114,6 +166,20 @@ pub fn Window::draw(
   height : Float,
   scale : Float,
 ) -> Unit {
+  self.app.update(() => self.draw_frame(root, width, height, scale))
+}
+
+///|
+fn Window::draw_frame(
+  self : Window,
+  root : AnyElement,
+  width : Float,
+  height : Float,
+  scale : Float,
+) -> Unit {
+  // 绘制过程中再有通知，会把它重新标脏，下一帧继续重绘
+  self.dirty = false
+  self.last_frame = (width, height, scale)
   self.scene.clear()
   self.scale = scale
   self.layout_tree = @layout_tree.ChicleTree::ChicleTree()
@@ -123,6 +189,7 @@ pub fn Window::draw(
   self.content_masks.push(@scene.Bounds::new(0.0, 0.0, width, height))
   self.text_styles.clear()
   self.text_styles.push(default_text)
+  self.begin_interaction_frame()
   let child = root.request_layout(self)
   // 根元素放在与窗口等大的块级容器里
   let viewport = self.request_layout(
@@ -154,8 +221,34 @@ pub fn Window::draw(
     )
   })
   root.prepaint_at(0.0, 0.0, self)
+  // 命中区域已登记完，绘制阶段据此判断悬停
+  self.hovered = self.hit_test(self.mouse_position)
   root.paint(self)
-  self.text_system.finish_frame()
+  self.end_interaction_frame()
+  self.app.text_system.finish_frame()
+}
+
+///|
+/// 设置根视图：每帧由它生成元素树。
+pub fn[V : Render] Window::set_root(self : Window, root : Entity[V]) -> Unit {
+  self.root = Some(() => view(root))
+  self.refresh()
+}
+
+///|
+/// 绘制根视图。窗口不脏且尺寸、缩放都没变时沿用上一帧的场景，返回 `false`。
+pub fn Window::render_root(
+  self : Window,
+  width : Float,
+  height : Float,
+  scale : Float,
+) -> Bool {
+  guard self.root is Some(root) else { return false }
+  if !self.dirty && self.last_frame == (width, height, scale) {
+    return false
+  }
+  self.draw(root(), width, height, scale)
+  true
 }
 
 ///|
@@ -353,7 +446,7 @@ pub fn Window::paint_text(
   y : Float,
   color : @scene.Rgba,
 ) -> Unit {
-  self.text_system.paint(
+  self.app.text_system.paint(
     layout,
     self.scene,
     self.atlas,

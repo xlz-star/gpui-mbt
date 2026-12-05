@@ -9,13 +9,38 @@ import {
 // Values
 pub let background : @scene.Rgba
 
+pub fn bind_counter_keys(@ui.App) -> Unit
+
+pub let counter_height : Float
+
+pub let counter_width : Float
+
+pub let decrement : @ui.Action
+
 pub let height : Float
+
+pub let increment : @ui.Action
+
+pub let press : @ui.Action
+
+pub let reset : @ui.Action
 
 pub let width : Float
 
 // Errors
 
 // Types and methods
+pub struct Counter {
+  mut count : Int32
+  focus : @ui.FocusHandle
+  decrement_focus : @ui.FocusHandle
+  reset_focus : @ui.FocusHandle
+  increment_focus : @ui.FocusHandle
+}
+pub fn Counter::count(Self) -> Int32
+pub fn Counter::new(@ui.Context[Self]) -> Self
+pub impl @ui.Render for Counter
+
 type Showcase
 pub fn Showcase::new() -> Self
 pub impl @ui.Render for Showcase

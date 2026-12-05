@@ -42,6 +42,7 @@ pub(all) struct Bounds {
   height : Float
 }
 pub fn Bounds::bottom(Self) -> Float
+pub fn Bounds::contains(Self, Float, Float) -> Bool
 pub fn Bounds::dilate(Self, Float) -> Self
 pub fn Bounds::intersect(Self, Self) -> Self
 pub fn Bounds::is_empty(Self) -> Bool

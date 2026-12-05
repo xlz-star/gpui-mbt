@@ -8,6 +8,8 @@ import {
 }
 
 // Values
+pub fn action(String) -> Action
+
 pub fn[C : RenderOnce] component(C) -> AnyElement
 
 pub let default_text : ResolvedText
@@ -16,11 +18,16 @@ pub fn div() -> Div
 
 pub fn text(String) -> Text
 
-pub fn[V : Render] view(V) -> AnyElement
+pub fn[V : Render] view(Entity[V]) -> AnyElement
 
 // Errors
 
 // Types and methods
+#derive(Eq, Hash, @debug.Debug)
+pub(all) struct Action {
+  name : String
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) enum Align {
   Start
@@ -36,6 +43,17 @@ pub fn AnyElement::paint(Self, Window) -> Unit
 pub fn AnyElement::prepaint_at(Self, Float, Float, Window) -> Unit
 pub fn AnyElement::request_layout(Self, Window) -> LayoutId
 pub impl IntoElement for AnyElement
+
+type App
+pub fn App::bind_keys(Self, Array[KeyBinding]) -> Unit
+pub fn[E] App::emit(Self, EventEmitter[E], E) -> Unit
+pub fn App::focus_handle(Self) -> FocusHandle
+pub fn App::new() -> Self
+pub fn[T] App::new_entity(Self, (Context[T]) -> T) -> Entity[T]
+pub fn[T] App::observe(Self, Entity[T], (Entity[T], Self) -> Unit) -> Subscription
+pub fn[T] App::release(Self, Entity[T]) -> Unit
+pub fn App::text_system(Self) -> @text.TextSystem
+pub fn[R] App::update(Self, () -> R) -> R
 
 #derive(Eq, @debug.Debug)
 pub(all) enum AvailableSpace {
@@ -54,6 +72,38 @@ pub(all) struct BoxShadow {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) struct ClickEvent {
+  position : Point
+  modifiers : Modifiers
+}
+
+type Context[T]
+pub fn[T] Context::app(Self[T]) -> App
+pub fn[T, E] Context::emit(Self[T], EventEmitter[E], E) -> Unit
+pub fn[T] Context::entity(Self[T]) -> Entity[T]
+pub fn[T] Context::focus_handle(Self[T]) -> FocusHandle
+pub fn[T] Context::handler(Self[T], (T, Window, Self[T]) -> Unit) -> (Window, App) -> Unit
+pub fn[T, E] Context::listener(Self[T], (T, E, Window, Self[T]) -> Unit) -> (E, Window, App) -> Unit
+pub fn[T, U] Context::new_entity(Self[T], (Self[U]) -> U) -> Entity[U]
+pub fn[T] Context::notify(Self[T]) -> Unit
+pub fn[T, U] Context::observe(Self[T], Entity[U], (T, Entity[U], Self[T]) -> Unit) -> Subscription
+pub fn[T, E] Context::subscribe(Self[T], EventEmitter[E], (T, E, Self[T]) -> Unit) -> Subscription
+pub fn[T] Context::weak_entity(Self[T]) -> WeakEntity[T]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CursorStyle {
+  Arrow
+  Pointer
+  Text
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum DispatchPhase {
+  Capture
+  Bubble
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) enum Display {
   Block
   Flex
@@ -62,6 +112,7 @@ pub(all) enum Display {
 
 type Div
 pub fn Div::absolute(Self) -> Self
+pub fn Div::active(Self, (StyleRefinement) -> StyleRefinement) -> Self
 pub fn Div::bg(Self, @scene.Rgba) -> Self
 pub fn Div::border(Self, Float) -> Self
 pub fn Div::border_b(Self, Float) -> Self
@@ -71,6 +122,8 @@ pub fn Div::bottom(Self, Float) -> Self
 pub fn[E : IntoElement] Div::child(Self, E) -> Self
 pub fn[E : IntoElement] Div::children(Self, Array[E]) -> Self
 pub fn Div::corner_radii(Self, @scene.Corners) -> Self
+pub fn Div::cursor(Self, CursorStyle) -> Self
+pub fn Div::cursor_pointer(Self) -> Self
 pub fn Div::flex(Self) -> Self
 pub fn Div::flex_1(Self) -> Self
 pub fn Div::flex_col(Self) -> Self
@@ -78,6 +131,7 @@ pub fn Div::flex_grow(Self) -> Self
 pub fn Div::flex_none(Self) -> Self
 pub fn Div::flex_row(Self) -> Self
 pub fn Div::flex_wrap(Self) -> Self
+pub fn Div::focus(Self, (StyleRefinement) -> StyleRefinement) -> Self
 pub fn Div::font_family(Self, String) -> Self
 pub fn Div::font_weight(Self, Int32) -> Self
 pub fn Div::gap(Self, Float) -> Self
@@ -86,6 +140,8 @@ pub fn Div::gap_y(Self, Float) -> Self
 pub fn Div::h(Self, Float) -> Self
 pub fn Div::h_full(Self) -> Self
 pub fn Div::hidden(Self) -> Self
+pub fn Div::hover(Self, (StyleRefinement) -> StyleRefinement) -> Self
+pub fn Div::id(Self, String) -> Self
 pub fn Div::into_any(Self) -> AnyElement
 pub fn Div::items_center(Self) -> Self
 pub fn Div::items_end(Self) -> Self
@@ -96,6 +152,7 @@ pub fn Div::justify_between(Self) -> Self
 pub fn Div::justify_center(Self) -> Self
 pub fn Div::justify_end(Self) -> Self
 pub fn Div::justify_start(Self) -> Self
+pub fn Div::key_context(Self, String) -> Self
 pub fn Div::left(Self, Float) -> Self
 pub fn Div::line_height(Self, Float) -> Self
 pub fn Div::m(Self, Float) -> Self
@@ -108,6 +165,14 @@ pub fn Div::ml_auto(Self) -> Self
 pub fn Div::mt(Self, Float) -> Self
 pub fn Div::mx(Self, Float) -> Self
 pub fn Div::my(Self, Float) -> Self
+pub fn Div::occlude(Self) -> Self
+pub fn Div::on_action(Self, Action, (Window, App) -> Unit) -> Self
+pub fn Div::on_click(Self, (ClickEvent, Window, App) -> Unit) -> Self
+pub fn Div::on_key_down(Self, (KeyDownEvent, Window, App) -> Unit) -> Self
+pub fn Div::on_mouse_down(Self, MouseButton, (MouseDownEvent, Window, App) -> Unit) -> Self
+pub fn Div::on_mouse_move(Self, (MouseMoveEvent, Window, App) -> Unit) -> Self
+pub fn Div::on_mouse_up(Self, MouseButton, (MouseUpEvent, Window, App) -> Unit) -> Self
+pub fn Div::on_scroll_wheel(Self, (ScrollWheelEvent, Window, App) -> Unit) -> Self
 pub fn Div::overflow_hidden(Self) -> Self
 pub fn Div::overflow_y_scroll(Self, ScrollHandle) -> Self
 pub fn Div::p(Self, Float) -> Self
@@ -130,17 +195,38 @@ pub fn Div::style(Self) -> Style
 pub fn Div::text_color(Self, @scene.Rgba) -> Self
 pub fn Div::text_size(Self, Float) -> Self
 pub fn Div::top(Self, Float) -> Self
+pub fn Div::track_focus(Self, FocusHandle) -> Self
 pub fn Div::w(Self, Float) -> Self
 pub fn Div::w_full(Self) -> Self
 pub impl Element for Div
 pub impl IntoElement for Div
 pub impl ParentElement for Div
 
+type Entity[T]
+pub fn[T] Entity::downgrade(Self[T]) -> WeakEntity[T]
+pub fn[T] Entity::id(Self[T]) -> Int32
+pub fn[T] Entity::notify(Self[T], App) -> Unit
+pub fn[T] Entity::read(Self[T], App) -> T
+pub fn[T, R] Entity::update(Self[T], App, (T, Context[T]) -> R) -> R
+pub impl[V : Render] IntoElement for Entity[V]
+
+type EventEmitter[E]
+pub fn[E] EventEmitter::new() -> Self[E]
+pub fn[E] EventEmitter::subscribe(Self[E], (E, App) -> Unit) -> Subscription
+
 #derive(Eq, @debug.Debug)
 pub(all) enum FlexDirection {
   Row
   Column
 }
+
+type FocusHandle
+pub fn FocusHandle::focus(Self, Window) -> Unit
+pub fn FocusHandle::is_focused(Self, Window) -> Bool
+pub fn FocusHandle::tab_stop(Self, Bool) -> Self
+
+#derive(Eq, @debug.Debug)
+pub struct HitboxId(Int32)
 
 #derive(Eq, @debug.Debug)
 pub(all) enum Justify {
@@ -153,6 +239,29 @@ pub(all) enum Justify {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) struct KeyBinding {
+  keystroke : Keystroke
+  action : Action
+  context : String?
+}
+pub fn KeyBinding::new(String, Action, context? : String) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct KeyDownEvent {
+  keystroke : Keystroke
+  is_held : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Keystroke {
+  modifiers : Modifiers
+  key : String
+  key_char : String?
+}
+pub fn Keystroke::matches(Self, Self) -> Bool
+pub fn Keystroke::parse(String) -> Self
+
+#derive(Eq, @debug.Debug)
 pub struct LayoutId(Int32)
 
 #derive(Eq, @debug.Debug)
@@ -162,11 +271,63 @@ pub(all) enum Length {
   Fraction(Float)
 }
 
+#derive(Eq, Hash, @debug.Debug)
+pub(all) struct Modifiers {
+  control : Bool
+  alt : Bool
+  shift : Bool
+  platform : Bool
+}
+pub fn Modifiers::none() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MouseButton {
+  Left
+  Right
+  Middle
+  Other
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MouseDownEvent {
+  button : MouseButton
+  position : Point
+  modifiers : Modifiers
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MouseEvent {
+  Down(MouseDownEvent)
+  Up(MouseUpEvent)
+  Move(MouseMoveEvent)
+  ScrollWheel(ScrollWheelEvent)
+}
+pub fn MouseEvent::position(Self) -> Point
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MouseMoveEvent {
+  position : Point
+  modifiers : Modifiers
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MouseUpEvent {
+  button : MouseButton
+  position : Point
+  modifiers : Modifiers
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) enum Overflow {
   Visible
   Hidden
   Scroll
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Point {
+  x : Float
+  y : Float
 }
 
 #derive(Eq, @debug.Debug)
@@ -187,6 +348,14 @@ pub fn ScrollHandle::new() -> Self
 pub fn ScrollHandle::offset(Self) -> Float
 pub fn ScrollHandle::scroll_by(Self, Float) -> Unit
 pub fn ScrollHandle::scroll_to(Self, Float) -> Unit
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ScrollWheelEvent {
+  position : Point
+  delta_x : Float
+  delta_y : Float
+  modifiers : Modifiers
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) struct Sides {
@@ -231,6 +400,18 @@ pub(all) struct Style {
 }
 pub fn Style::new() -> Self
 
+#derive(Eq, @debug.Debug)
+pub(all) struct StyleRefinement {
+  mut background : @scene.Rgba?
+  mut border_color : @scene.Rgba?
+}
+pub fn StyleRefinement::bg(Self, @scene.Rgba) -> Self
+pub fn StyleRefinement::border_color(Self, @scene.Rgba) -> Self
+pub fn StyleRefinement::new() -> Self
+
+type Subscription
+pub fn Subscription::unsubscribe(Self) -> Unit
+
 type Text
 pub fn Text::into_any(Self) -> AnyElement
 pub impl Element for Text
@@ -246,25 +427,54 @@ pub(all) struct TextRefinement {
 }
 pub fn TextRefinement::new() -> Self
 
+type WeakEntity[T]
+pub fn[T] WeakEntity::upgrade(Self[T]) -> Entity[T]?
+
 type Window
+pub fn Window::app(Self) -> App
 pub fn Window::atlas(Self) -> @scene.Atlas
+pub fn Window::blur(Self) -> Unit
 pub fn Window::content_mask(Self) -> @scene.Bounds
+pub fn Window::cursor_style(Self) -> CursorStyle
+pub fn Window::dispatch_action(Self, Action) -> Bool
+pub fn Window::dispatch_key_down(Self, KeyDownEvent) -> Bool
+pub fn Window::dispatch_mouse_event(Self, MouseEvent) -> Unit
 pub fn Window::draw(Self, AnyElement, Float, Float, Float) -> Unit
-pub fn Window::new(@text.TextSystem) -> Self
+pub fn Window::focus(Self, Int32) -> Unit
+pub fn Window::focus_next(Self, reverse? : Bool) -> Unit
+pub fn Window::focused_id(Self) -> Int32?
+pub fn Window::global_element_id(Self) -> String
+pub fn Window::insert_hitbox(Self, @scene.Bounds, occlude? : Bool, cursor? : CursorStyle) -> HitboxId
+pub fn Window::is_dirty(Self) -> Bool
+pub fn Window::is_hovered(Self, HitboxId) -> Bool
+pub fn Window::modifiers(Self) -> Modifiers
+pub fn Window::mouse_exited(Self) -> Unit
+pub fn Window::mouse_position(Self) -> Point?
+pub fn Window::new(App) -> Self
+pub fn Window::on_invalidate(Self, () -> Unit) -> Unit
+pub fn Window::on_mouse_event(Self, (MouseEvent, DispatchPhase, Self, App) -> Unit) -> Unit
 pub fn Window::paint_quad(Self, @scene.Bounds, background? : @scene.Rgba, border_color? : @scene.Rgba, border_widths? : @scene.Edges, corner_radii? : @scene.Corners) -> Unit
 pub fn Window::paint_shadow(Self, @scene.Bounds, @scene.Corners, BoxShadow) -> Unit
 pub fn Window::paint_text(Self, @text.TextLayout, Float, Float, @scene.Rgba) -> Unit
+pub fn Window::refresh(Self) -> Unit
+pub fn Window::render_root(Self, Float, Float, Float) -> Bool
 pub fn Window::request_layout(Self, Style, Array[LayoutId]) -> LayoutId
 pub fn Window::request_measured_layout(Self, Style, (Float?, Float?, AvailableSpace, AvailableSpace) -> (Float, Float)) -> LayoutId
 pub fn Window::scale(Self) -> Float
 pub fn Window::scene(Self) -> @scene.Scene
+pub fn Window::set_modifiers(Self, Modifiers) -> Unit
+pub fn[V : Render] Window::set_root(Self, Entity[V]) -> Unit
+pub fn Window::stop_propagation(Self) -> Unit
 pub fn Window::text_style(Self) -> ResolvedText
 pub fn Window::text_system(Self) -> @text.TextSystem
 pub fn Window::with_content_mask(Self, @scene.Bounds, () -> Unit) -> Unit
+pub fn Window::with_element_id(Self, String?, () -> Unit) -> Unit
 pub fn Window::with_text_style(Self, TextRefinement, () -> Unit) -> Unit
 
 // Type aliases
 pub type MeasureFn = (Float?, Float?, AvailableSpace, AvailableSpace) -> (Float, Float)
+
+pub type MouseListener = (MouseEvent, DispatchPhase, Window, App) -> Unit
 
 // Traits
 pub(open) trait Element {
@@ -283,9 +493,9 @@ pub(open) trait ParentElement {
 }
 
 pub(open) trait Render {
-  fn render(Self, Window) -> AnyElement
+  fn render(Self, Window, Context[Self]) -> AnyElement
 }
 
 pub(open) trait RenderOnce {
-  fn render(Self, Window) -> AnyElement
+  fn render(Self, Window, App) -> AnyElement
 }

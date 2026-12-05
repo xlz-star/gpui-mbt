@@ -1,0 +1,10 @@
+import {
+  "local/gpui-mbt/gpu",
+  "local/gpui-mbt/scene",
+  "local/gpui-mbt/ui",
+  "Milky2018/window/core",
+  "Milky2018/window/dpi",
+  "Milky2018/window/macos",
+}
+
+supported_targets = "native"

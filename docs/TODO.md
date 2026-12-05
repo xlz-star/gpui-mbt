@@ -26,7 +26,7 @@ Windows / Linux / Web 留好接口，后续再接。
 |---|---|---|
 | 窗口 / 事件 / IME | `Milky2018/window` 0.6.2 | macOS 已实现 NSTextInputClient：`setMarkedText` → `Ime::Preedit`，`insertText` → `Ime::Commit` |
 | GPU | `Milky2018/wgpu_mbt` 0.16.2 | macOS 正式，Linux / Windows 实验性 |
-| 布局 | `Milky2018/chicle` 0.6.5 | 同一作者在 moon_taffy 之后的版本，API 相同。moon_taffy 0.5.3 在当前工具链上编译不过（`impl` 方法不能再直接当方法调用） |
+| 布局 | `Milky2018/chicle` 0.6.5 | 同一作者在 moon_taffy 之后的版本，API 相同。moon_taffy 0.5.3 在当前工具链上编译不过（`impl` 方法不能再直接当方法调用）。打过补丁的副本放在 `vendor/chicle`，通过 `moon.work` 取代注册表版本（见 M4） |
 | 文本 | `Milky2018/moon_cosmic` 0.3.10 | cosmic-text 移植：塑形、换行、BiDi、光栅缓存、编辑器原语 |
 | 字形簇 | `moonbit-community/unicode-segmentation` | 光标按字形簇移动 |
 | 剪贴板 | `moonbit-community/clipboard` | macOS 走 `pbcopy` / `pbpaste` |
@@ -99,19 +99,37 @@ Windows / Linux / Web 留好接口，后续再接。
   - 纵向 flex 里子项的左右 `auto` 外边距不生效（只在主轴上用 `ml_auto`）
   - `Layout.content_size` 为 0 → 滚动内容高度由子元素布局自己算
 - [ ] 裁剪是矩形的，不跟随圆角
-- [ ] 滚轮驱动滚动、滚动条绘制（M4 有鼠标事件后做）
+- [x] 滚轮驱动滚动（M4）
+- [ ] 滚动条绘制
 - [ ] 在真实窗口里看一遍（本次验收时屏幕锁定）
 
-### M4 状态 + 事件
+### M4 状态 + 事件 ✅
 
-- [ ] `App`、`Entity<T>`、`Context`、`WeakEntity`
-- [ ] `notify` / `observe` / `emit` / `subscribe`，update 结束时统一 flush effect 队列
-- [ ] 只在 notify 后重建 element 树并重绘
-- [ ] hitbox 命中测试；鼠标 down / up / click / hover / move / wheel，捕获和冒泡两个阶段
-- [ ] `FocusHandle`、`on_key_down`、Tab 切换焦点
-- [ ] action + 代码内配置的 keymap，沿焦点路径分发
-- [ ] 测量每帧重建 element 树的开销
-- 验收：计数器 demo 可用
+- [x] `App`、`Entity[T]`、`Context[T]`、`WeakEntity[T]`；更新期间实体被借出，重入同一实体会中止
+- [x] `notify` / `observe` / `emit`（`EventEmitter`）/ `subscribe`，最外层 update 结束时统一处理效果队列；同一实体的多次通知合并
+- [x] 只有渲染过的视图通知后窗口才变脏；不脏且尺寸、缩放不变时跳过整帧
+- [x] hitbox 命中测试（`occlude` 挡住下层，裁剪区域外不命中）；鼠标 down / up / click / move / wheel、悬停，捕获和冒泡两个阶段，`stop_propagation`
+- [x] 点击按元素编号跨帧对应：按下后重绘，松开时仍能对上
+- [x] `hover` / `active` / `focus` 状态样式，`cursor_pointer`
+- [x] 滚轮：最内层还能滚动的容器消费事件，滚到底交给外层
+- [x] `FocusHandle`、`track_focus`、按下时聚焦最内层可聚焦元素、Tab / Shift-Tab 按绘制顺序切换
+- [x] `on_key_down` 沿焦点路径冒泡；action + 代码内 keymap（`KeyBinding`，带 `key_context`），上下文越靠近焦点越优先；`+` 这类按输入字符匹配的按键忽略 Shift
+- [x] `platform` 包：`Milky2018/window` 的 macOS 事件循环转成框架事件，窗口变脏时请求重绘
+- [x] 验收：计数器 demo（`examples/counter`）支持点击、`+` / `-` / `R`、Tab 切换按钮后回车或空格触发；18 个状态与事件测试 + 3 个计数器测试；计数器和演示画面的离屏截图正确，两个窗口程序能正常启动并保持运行
+- [x] 每帧重建开销（`examples/frame_bench`，release，演示画面约 200 个元素、529 个字形）：
+
+| 项目 | 耗时 |
+|---|---|
+| 第一帧（含文字排版和光栅化） | 约 65 ms |
+| 重建一帧（文字命中缓存） | 约 8–10 ms（修 chicle 前 90 ms） |
+| 没有变化的帧 | 跳过，0 ms |
+
+- chicle 补丁（`vendor/chicle`，带回归测试，准备提给上游）：
+  - 有子节点的节点没有尺寸缓存，flex 每测一次子元素尺寸都把整棵子树完整布局一遍 → 加容器尺寸缓存
+  - flex 求子元素内容尺寸时用的是完整布局而不是尺寸请求，父元素只在求尺寸时也把子元素完整排一遍 → 改成尺寸请求，并把 run mode 传到最终排版阶段
+  - 交叉轴拉伸的测量叶子在容器宽度还没定时就被按可用宽度测量，`items_center` 下块级文字元素被拉满整行、文字偏到左边 → 只在交叉轴尺寸确定时才按拉伸宽度测量
+- [ ] 在真实窗口里手动点一遍（本次只确认窗口程序能启动；点击、按键由测试覆盖）
+- [ ] 重建一帧 8 ms 里大部分仍在 chicle 布局和 GC 上；要到 120 fps 需要 view 缓存或进一步优化布局
 
 ### M5 文本输入
 
@@ -134,6 +152,7 @@ Windows / Linux / Web 留好接口，后续再接。
 
 - Windows / Linux 上窗口库和 wgpu 都不稳定，MVP 只承诺 macOS
 - 纯 MoonBit 塑形约 5 µs/字形（1 万字形 50 ms），靠两级缓存兜住；超长文档（编辑器）需要按可见区域增量排版。
-  GC 下每帧重建 element 树的开销未测，M4 测一次
+  每帧重建 element 树约 8–10 ms（约 200 个元素），开销主要在布局；复杂界面需要 view 缓存
+- 依赖打了补丁的 chicle 副本，升级注册表版本时要重新比对补丁，或等上游合并
 - 生态里已有同类项目：`wzzc-dev/moui`（window + wgpu/skia/metal）、`laplaceliu/tycho_ui`（Flutter 三棵树）；
   本项目的差异点是 GPUI 式设计（Entity、每帧重建 element、三阶段、SDF Scene）和编辑器类应用支持（action、keymap）

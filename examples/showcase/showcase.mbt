@@ -24,7 +24,7 @@ pub fn Showcase::new() -> Showcase {
 }
 
 ///|
-pub impl @ui.Render for Showcase with fn render(self, _window) {
+pub impl @ui.Render for Showcase with fn render(self, _window, _cx) {
   @ui.div()
   .size_full()
   .flex_row()
@@ -97,7 +97,10 @@ fn sidebar() -> @ui.Div {
         .text_color(@scene.rgb(0x1D4ED8U))
         .font_weight(600)
       } else {
-        row.text_color(@scene.rgb(0x475569U))
+        row
+        .text_color(@scene.rgb(0x475569U))
+        .cursor_pointer()
+        .hover(s => s.bg(@scene.rgb(0xF1F5F9U)))
       },
     )
     |> ignore
@@ -146,22 +149,27 @@ priv struct Button {
 }
 
 ///|
-impl @ui.RenderOnce for Button with fn render(self, _window) {
+impl @ui.RenderOnce for Button with fn render(self, _window, _app) {
   let button = @ui.div()
     .px(14.0)
     .py(7.0)
     .rounded(8.0)
     .font_weight(600)
+    .cursor_pointer()
     .child(self.label)
   if self.primary {
     button
     .bg(@scene.rgb(0x2563EBU))
+    .hover(s => s.bg(@scene.rgb(0x1D4ED8U)))
+    .active(s => s.bg(@scene.rgb(0x1E40AFU)))
     .text_color(@scene.rgb(0xFFFFFFU))
     .shadow_sm()
     .into_any()
   } else {
     button
     .bg(@scene.rgb(0xFFFFFFU))
+    .hover(s => s.bg(@scene.rgb(0xF8FAFCU)).border_color(@scene.rgb(0x94A3B8U)))
+    .active(s => s.bg(@scene.rgb(0xE2E8F0U)))
     .border(1.0)
     .border_color(@scene.rgb(0xCBD5E1U))
     .text_color(@scene.rgb(0x334155U))
@@ -185,7 +193,7 @@ priv struct StatCard {
 }
 
 ///|
-impl @ui.RenderOnce for StatCard with fn render(self, _window) {
+impl @ui.RenderOnce for StatCard with fn render(self, _window, _app) {
   card()
   .flex_1()
   .flex_col()

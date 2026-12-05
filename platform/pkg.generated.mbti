@@ -1,0 +1,25 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "local/gpui-mbt/platform"
+
+import {
+  "local/gpui-mbt/scene",
+  "local/gpui-mbt/ui",
+}
+
+// Values
+pub fn run(@ui.App, WindowOptions, (@ui.Window, @ui.App) -> Unit) -> Unit
+
+// Errors
+
+// Types and methods
+pub(all) struct WindowOptions {
+  title : String
+  width : Float
+  height : Float
+  background : @scene.Rgba
+}
+pub fn WindowOptions::new(title? : String, width? : Float, height? : Float, background? : @scene.Rgba) -> Self
+
+// Type aliases
+
+// Traits

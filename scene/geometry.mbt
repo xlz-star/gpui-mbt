@@ -44,6 +44,12 @@ pub fn Bounds::is_empty(self : Bounds) -> Bool {
 }
 
 ///|
+/// 点是否在矩形内（含左上边，不含右下边）。
+pub fn Bounds::contains(self : Bounds, x : Float, y : Float) -> Bool {
+  x >= self.x && x < self.right() && y >= self.y && y < self.bottom()
+}
+
+///|
 /// 两个矩形的交集；不相交时宽或高为 0。
 pub fn Bounds::intersect(self : Bounds, other : Bounds) -> Bounds {
   let x = self.x.max(other.x)

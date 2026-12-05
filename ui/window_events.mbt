@@ -1,0 +1,442 @@
+///|
+/// 命中区域编号，只在登记它的那一帧有效。
+#derive(Eq, Debug)
+pub struct HitboxId(Int32)
+
+///|
+/// 命中区域：元素在预绘制阶段登记，事件分发和悬停判断都基于它。
+priv struct Hitbox {
+  /// 已经和当时的裁剪区域求过交集
+  bounds : @scene.Bounds
+  /// 挡住它下面的命中区域
+  occlude : Bool
+  cursor : CursorStyle?
+}
+
+///|
+/// 鼠标事件监听者：绘制阶段登记，捕获阶段按绘制顺序调用，冒泡阶段按相反顺序调用。
+pub type MouseListener = (MouseEvent, DispatchPhase, Window, App) -> Unit
+
+///|
+/// 键盘分发树的节点：带焦点、按键上下文或键盘监听的元素各占一个。
+priv struct DispatchNode {
+  parent : Int32
+  focus_id : Int32?
+  context : String?
+  key_down : Array[(KeyDownEvent, Window, App) -> Unit]
+  actions : Array[(Action, (Window, App) -> Unit)]
+}
+
+///|
+fn Window::begin_interaction_frame(self : Window) -> Unit {
+  self.hitboxes.clear()
+  self.mouse_listeners.clear()
+  self.dispatch_nodes.clear()
+  // 根节点：没有元素获得焦点时，按键从这里开始分发
+  self.dispatch_nodes.push({
+    parent: -1,
+    focus_id: None,
+    context: None,
+    key_down: [],
+    actions: [],
+  })
+  self.dispatch_current = 0
+  self.tab_stops.clear()
+  self.element_ids.clear()
+  self.next_rendered_views.clear()
+}
+
+///|
+fn Window::end_interaction_frame(self : Window) -> Unit {
+  let rendered = self.rendered_views
+  self.rendered_views = self.next_rendered_views
+  self.next_rendered_views = rendered
+}
+
+// ---- 重绘调度 ----
+
+///|
+/// 窗口需要重绘时调用，平台层在这里请求重绘。
+pub fn Window::on_invalidate(self : Window, f : () -> Unit) -> Unit {
+  self.on_invalidate = Some(f)
+}
+
+///|
+/// 标记窗口需要重绘。
+pub fn Window::refresh(self : Window) -> Unit {
+  if !self.dirty {
+    self.dirty = true
+    if self.on_invalidate is Some(f) {
+      f()
+    }
+  }
+}
+
+///|
+/// 上一帧之后是否有需要重绘的变化。
+pub fn Window::is_dirty(self : Window) -> Bool {
+  self.dirty
+}
+
+///|
+fn Window::record_view(self : Window, id : Int32) -> Unit {
+  self.next_rendered_views.insert(id)
+}
+
+///|
+fn Window::invalidate_view(self : Window, id : Int32) -> Unit {
+  if self.rendered_views.contains(id) {
+    self.refresh()
+  }
+}
+
+// ---- 元素编号 ----
+
+///|
+/// 在元素编号 `id` 下执行 `f`；`id` 为 `None` 时不压栈。
+pub fn Window::with_element_id(
+  self : Window,
+  id : String?,
+  f : () -> Unit,
+) -> Unit {
+  match id {
+    Some(id) => {
+      self.element_ids.push(id)
+      f()
+      self.element_ids.pop() |> ignore
+    }
+    None => f()
+  }
+}
+
+///|
+/// 从根到当前元素的编号路径，跨帧稳定。
+pub fn Window::global_element_id(self : Window) -> String {
+  self.element_ids.join("/")
+}
+
+///|
+fn Window::press(self : Window, global_id : String) -> Unit {
+  self.pressed.insert(global_id)
+}
+
+///|
+fn Window::is_pressed(self : Window, global_id : String) -> Bool {
+  self.pressed.contains(global_id)
+}
+
+// ---- 命中测试 ----
+
+///|
+/// 登记命中区域（逻辑像素），自动按当前裁剪区域裁剪。应在预绘制阶段调用，
+/// 先登记的在下层。
+pub fn Window::insert_hitbox(
+  self : Window,
+  bounds : @scene.Bounds,
+  occlude~ : Bool = false,
+  cursor? : CursorStyle,
+) -> HitboxId {
+  self.hitboxes.push({
+    bounds: bounds.intersect(self.content_mask()),
+    occlude,
+    cursor,
+  })
+  HitboxId(self.hitboxes.length() - 1)
+}
+
+///|
+/// 鼠标是否在命中区域上（没有被上层不透明区域挡住）。
+pub fn Window::is_hovered(self : Window, hitbox : HitboxId) -> Bool {
+  self.hovered.contains(hitbox.0)
+}
+
+///|
+fn Window::hit_test(self : Window, position : Point?) -> Array[Int32] {
+  let result = []
+  guard position is Some(p) else { return result }
+  for i = self.hitboxes.length() - 1; i >= 0; i = i - 1 {
+    let hitbox = self.hitboxes[i]
+    if hitbox.bounds.contains(p.x, p.y) {
+      result.push(i)
+      if hitbox.occlude {
+        break
+      }
+    }
+  }
+  result
+}
+
+///|
+/// 鼠标移动或移出后重新命中测试；悬停的区域变了就重绘。
+fn Window::update_hover(self : Window) -> Unit {
+  let hovered = self.hit_test(self.mouse_position)
+  if hovered != self.hovered {
+    self.hovered = hovered
+    self.refresh()
+  }
+}
+
+///|
+/// 鼠标下应显示的光标：最上层设置了光标样式的命中区域决定。
+pub fn Window::cursor_style(self : Window) -> CursorStyle {
+  for i in self.hovered {
+    if self.hitboxes[i].cursor is Some(cursor) {
+      return cursor
+    }
+  }
+  Arrow
+}
+
+// ---- 鼠标事件 ----
+
+///|
+/// 登记鼠标事件监听者。应在绘制阶段调用。
+pub fn Window::on_mouse_event(self : Window, listener : MouseListener) -> Unit {
+  self.mouse_listeners.push(listener)
+}
+
+///|
+/// 停止当前事件继续向外（或向后）传递。
+pub fn Window::stop_propagation(self : Window) -> Unit {
+  self.propagate = false
+}
+
+///|
+pub fn Window::set_modifiers(self : Window, modifiers : Modifiers) -> Unit {
+  self.modifiers = modifiers
+}
+
+///|
+pub fn Window::modifiers(self : Window) -> Modifiers {
+  self.modifiers
+}
+
+///|
+pub fn Window::mouse_position(self : Window) -> Point? {
+  self.mouse_position
+}
+
+///|
+/// 分发鼠标事件：先按绘制顺序走捕获阶段，再按相反顺序走冒泡阶段。
+pub fn Window::dispatch_mouse_event(self : Window, event : MouseEvent) -> Unit {
+  self.app.update(() => {
+    self.mouse_position = Some(event.position())
+    self.update_hover()
+    self.propagate = true
+    self.focus_taken = false
+    // 分发过程中不会重绘，监听者列表不会变；拷贝一份以防监听者自己调用 draw
+    let listeners = self.mouse_listeners.copy()
+    for listener in listeners {
+      if !self.propagate {
+        break
+      }
+      listener(event, Capture, self, self.app)
+    }
+    for i = listeners.length() - 1; i >= 0 && self.propagate; i = i - 1 {
+      listeners[i](event, Bubble, self, self.app)
+    }
+    match event {
+      // 有元素进入或离开按下状态，需要重绘按下样式
+      Down(_) => if !self.pressed.is_empty() { self.refresh() }
+      Up(_) =>
+        if !self.pressed.is_empty() {
+          self.pressed.clear()
+          self.refresh()
+        }
+      _ => ()
+    }
+  })
+}
+
+///|
+/// 鼠标离开窗口。
+pub fn Window::mouse_exited(self : Window) -> Unit {
+  self.mouse_position = None
+  self.update_hover()
+}
+
+// ---- 焦点 ----
+
+///|
+pub fn Window::focus(self : Window, id : Int32) -> Unit {
+  if self.focused != Some(id) {
+    self.focused = Some(id)
+    self.refresh()
+  }
+}
+
+///|
+pub fn Window::blur(self : Window) -> Unit {
+  if self.focused is Some(_) {
+    self.focused = None
+    self.refresh()
+  }
+}
+
+///|
+fn Window::register_tab_stop(self : Window, id : Int32) -> Unit {
+  self.tab_stops.push(id)
+}
+
+///|
+/// 按 Tab 顺序（绘制顺序）把焦点移到下一个（`reverse` 时为上一个）停靠点。
+pub fn Window::focus_next(self : Window, reverse~ : Bool = false) -> Unit {
+  let n = self.tab_stops.length()
+  guard n > 0 else { return }
+  let current = match self.focused {
+    Some(id) => self.tab_stops.search(id)
+    None => None
+  }
+  let next = match current {
+    Some(i) => if reverse { (i - 1 + n) % n } else { (i + 1) % n }
+    None => if reverse { n - 1 } else { 0 }
+  }
+  self.focus(self.tab_stops[next])
+}
+
+// ---- 键盘分发树 ----
+
+///|
+fn Window::push_dispatch_node(
+  self : Window,
+  focus_id : Int32?,
+  context : String?,
+  key_down : Array[(KeyDownEvent, Window, App) -> Unit],
+  actions : Array[(Action, (Window, App) -> Unit)],
+) -> Unit {
+  self.dispatch_nodes.push({
+    parent: self.dispatch_current,
+    focus_id,
+    context,
+    key_down,
+    actions,
+  })
+  self.dispatch_current = self.dispatch_nodes.length() - 1
+}
+
+///|
+fn Window::pop_dispatch_node(self : Window) -> Unit {
+  self.dispatch_current = self.dispatch_nodes[self.dispatch_current].parent
+}
+
+///|
+/// 从获得焦点的节点到根节点的路径；焦点元素不在上一帧的树里时只有根节点。
+fn Window::focus_path(self : Window) -> Array[Int32] {
+  let mut node = 0
+  if self.focused is Some(id) {
+    for i, n in self.dispatch_nodes {
+      if n.focus_id == Some(id) {
+        node = i
+        break
+      }
+    }
+  }
+  let path = []
+  while node >= 0 {
+    path.push(node)
+    node = self.dispatch_nodes[node].parent
+  }
+  path
+}
+
+///|
+/// 找出与按键匹配的绑定：上下文所在的元素越靠近焦点越优先，同等时后登记的优先。
+/// 没有上下文的绑定优先级最低。
+fn Window::match_binding(
+  self : Window,
+  keystroke : Keystroke,
+  path : Array[Int32],
+) -> Action? {
+  let mut best : Action? = None
+  let mut best_score = -1
+  let bindings = self.app.bindings
+  for i = bindings.length() - 1; i >= 0; i = i - 1 {
+    let binding = bindings[i]
+    if !binding.keystroke.matches(keystroke) {
+      continue
+    }
+    let score = match binding.context {
+      None => 0
+      Some(context) => {
+        let mut depth = -1
+        for j, node in path {
+          if self.dispatch_nodes[node].context == Some(context) {
+            depth = path.length() - j
+            break
+          }
+        }
+        depth
+      }
+    }
+    if score > best_score {
+      best = Some(binding.action)
+      best_score = score
+    }
+  }
+  best
+}
+
+///|
+fn Window::dispatch_action_on_path(
+  self : Window,
+  action : Action,
+  path : Array[Int32],
+) -> Bool {
+  for node in path {
+    for entry in self.dispatch_nodes[node].actions {
+      if entry.0 == action {
+        (entry.1)(self, self.app)
+        return true
+      }
+    }
+  }
+  false
+}
+
+///|
+/// 从焦点元素开始向外分发动作，交给第一个注册了它的元素。返回是否有人处理。
+pub fn Window::dispatch_action(self : Window, action : Action) -> Bool {
+  self.app.update(() => self.dispatch_action_on_path(action, self.focus_path()))
+}
+
+///|
+/// 分发按键：先查按键绑定并分发对应动作；没有绑定或没人处理时，
+/// 从焦点元素向外调用 `on_key_down` 监听者；仍未停止传递的 Tab
+/// 用来切换焦点。返回事件是否被处理。
+pub fn Window::dispatch_key_down(self : Window, event : KeyDownEvent) -> Bool {
+  self.app.update(() => {
+    let path = self.focus_path()
+    if self.match_binding(event.keystroke, path) is Some(action) &&
+      self.dispatch_action_on_path(action, path) {
+      return true
+    }
+    self.propagate = true
+    for node in path {
+      for listener in self.dispatch_nodes[node].key_down {
+        if !self.propagate {
+          break
+        }
+        listener(event, self, self.app)
+      }
+      if !self.propagate {
+        break
+      }
+    }
+    let m = event.keystroke.modifiers
+    if self.propagate &&
+      event.keystroke.key == "tab" &&
+      !m.control &&
+      !m.alt &&
+      !m.platform {
+      self.focus_next(reverse=m.shift)
+      return true
+    }
+    !self.propagate
+  })
+}
+
+///|
+/// 当前获得焦点的焦点句柄编号。
+pub fn Window::focused_id(self : Window) -> Int32? {
+  self.focused
+}
