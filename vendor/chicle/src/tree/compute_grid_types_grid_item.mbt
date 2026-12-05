@@ -1,0 +1,278 @@
+// Copyright 2025 International Digital Economy Academy
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+///|
+priv struct GridItem {
+  node : NodeId
+  source_order : Int32
+  style : Style
+  mut placed : Bool
+  mut row : Int32
+  mut column : Int32
+  mut row_span : Int32
+  mut column_span : Int32
+  mut column_minimum_contribution : Double
+  mut column_min_content_contribution : Double
+  mut column_max_content_contribution : Double
+  mut row_minimum_contribution : Double
+  mut row_max_content_contribution : Double
+  mut baseline : Double
+  mut baseline_shim : Double
+  mut crosses_flexible_row : Bool
+  mut crosses_flexible_column : Bool
+  mut crosses_intrinsic_row : Bool
+  mut crosses_intrinsic_column : Bool
+  mut y_position : Double
+  mut height : Double
+}
+
+///|
+fn GridItem::GridItem(
+  node~ : NodeId,
+  source_order~ : Int32,
+  style~ : Style,
+) -> GridItem {
+  {
+    node,
+    source_order,
+    style,
+    placed: false,
+    row: 0,
+    column: 0,
+    row_span: 1,
+    column_span: 1,
+    column_minimum_contribution: 0.0,
+    column_min_content_contribution: 0.0,
+    column_max_content_contribution: 0.0,
+    row_minimum_contribution: 0.0,
+    row_max_content_contribution: 0.0,
+    baseline: 0.0,
+    baseline_shim: 0.0,
+    crosses_flexible_row: false,
+    crosses_flexible_column: false,
+    crosses_intrinsic_row: false,
+    crosses_intrinsic_column: false,
+    y_position: 0.0,
+    height: 0.0,
+  }
+}
+
+///|
+fn GridItem::place(
+  self : GridItem,
+  row~ : Int32,
+  column~ : Int32,
+  row_span~ : Int32,
+  column_span~ : Int32,
+) -> Unit {
+  self.placed = true
+  self.row = row
+  self.column = column
+  self.row_span = row_span
+  self.column_span = column_span
+}
+
+///|
+fn[C] make_grid_items(
+  tree : ChicleTree[C],
+  children : Array[NodeId],
+) -> Array[GridItem] raise ChicleError {
+  let items : Array[GridItem] = []
+  for i, node in children {
+    let node_data = match tree.nodes.get(node) {
+      Some(data) => data
+      None => raise InvalidNodeId(node)
+    }
+    items.push(GridItem(node~, source_order=i, style=node_data.style))
+  }
+  items
+}
+
+///|
+fn GridItem::participates_in_grid(self : GridItem) -> Bool {
+  !(self.style.display is DisplayNone) && self.style.position is PosRelative
+}
+
+///|
+fn GridItem::placement_indexes_and_spans(
+  self : GridItem,
+  explicit_cols : Int32,
+  explicit_rows : Int32,
+  negative_cols : Int32,
+  negative_rows : Int32,
+) -> (Int32?, Int32, Int32?, Int32) {
+  child_start_indexes_and_spans(
+    self.style,
+    explicit_cols,
+    explicit_rows,
+    negative_cols,
+    negative_rows,
+  )
+}
+
+///|
+fn GridItem::set_column_contributions(
+  self : GridItem,
+  minimum~ : Double,
+  min_content~ : Double,
+  max_content~ : Double,
+) -> Unit {
+  self.column_minimum_contribution = minimum
+  self.column_min_content_contribution = min_content
+  self.column_max_content_contribution = max_content
+}
+
+///|
+fn GridItem::set_row_contributions(
+  self : GridItem,
+  minimum~ : Double,
+  max_content~ : Double,
+) -> Unit {
+  self.row_minimum_contribution = minimum
+  self.row_max_content_contribution = max_content
+}
+
+///|
+fn GridItem::set_baseline(self : GridItem, baseline~ : Double) -> Unit {
+  self.baseline = baseline
+}
+
+///|
+fn GridItem::set_baseline_and_shim(
+  self : GridItem,
+  baseline~ : Double,
+  baseline_shim~ : Double,
+) -> Unit {
+  self.baseline = baseline
+  self.baseline_shim = baseline_shim
+}
+
+///|
+fn GridItem::set_final_area(
+  self : GridItem,
+  y_position~ : Double,
+  height~ : Double,
+) -> Unit {
+  self.y_position = y_position
+  self.height = height
+}
+
+///|
+fn GridItem::set_track_crossings(
+  self : GridItem,
+  col_tracks : Array[Dimension],
+  row_tracks : Array[Dimension],
+) -> Unit {
+  let mut crosses_flexible_column = false
+  let mut crosses_intrinsic_column = false
+  for i in self.column..<(self.column + self.column_span) {
+    let track = col_tracks[i]
+    if track_has_flexible_max(track) {
+      crosses_flexible_column = true
+    }
+    if track_min_sizing_kind(track) != 0 {
+      crosses_intrinsic_column = true
+    }
+  }
+  let mut crosses_flexible_row = false
+  let mut crosses_intrinsic_row = false
+  for i in self.row..<(self.row + self.row_span) {
+    let track = row_tracks[i]
+    if track_has_flexible_max(track) {
+      crosses_flexible_row = true
+    }
+    if track_min_sizing_kind(track) != 0 {
+      crosses_intrinsic_row = true
+    }
+  }
+  self.crosses_flexible_column = crosses_flexible_column
+  self.crosses_intrinsic_column = crosses_intrinsic_column
+  self.crosses_flexible_row = crosses_flexible_row
+  self.crosses_intrinsic_row = crosses_intrinsic_row
+}
+
+///|
+fn initialize_grid_item_track_crossings(
+  items : Array[GridItem],
+  col_tracks : Array[Dimension],
+  row_tracks : Array[Dimension],
+) -> Unit {
+  for item in items {
+    if item.placed {
+      item.set_track_crossings(col_tracks, row_tracks)
+    }
+  }
+}
+
+///|
+fn grid_items_first_row_baseline(items : Array[GridItem]) -> Double? {
+  let mut first_row = -1
+  for item in items {
+    if item.placed && item.is_relative_grid_child() {
+      if first_row == -1 || item.row < first_row {
+        first_row = item.row
+      }
+    }
+  }
+  if first_row == -1 {
+    return None
+  }
+  let mut chosen : GridItem? = None
+  for item in items {
+    if item.placed && item.is_relative_grid_child() && item.row == first_row {
+      match chosen {
+        None => chosen = Some(item)
+        Some(existing) =>
+          if item.style.align_self is Some(ItemsBaseline) &&
+            !(existing.style.align_self is Some(ItemsBaseline)) {
+            chosen = Some(item)
+          }
+      }
+    }
+  }
+  match chosen {
+    Some(item) => {
+      let baseline = if item.baseline > 0.0 {
+        item.baseline
+      } else {
+        item.height
+      }
+      Some(item.y_position + baseline)
+    }
+    None => None
+  }
+}
+
+///|
+fn GridItem::is_in_bounds(
+  self : GridItem,
+  row_count : Int32,
+  col_count : Int32,
+) -> Bool {
+  if !self.placed {
+    false
+  } else {
+    let row_end = self.row + self.row_span - 1
+    let col_end = self.column + self.column_span - 1
+    self.row >= 0 &&
+    self.column >= 0 &&
+    row_end < row_count &&
+    col_end < col_count
+  }
+}
+
+///|
+fn GridItem::is_relative_grid_child(self : GridItem) -> Bool {
+  !(self.style.display is DisplayNone) && self.style.position is PosRelative
+}
