@@ -87,3 +87,38 @@ test "同一字形只光栅化一次：重复绘制不再写图集" {
   assert_eq(atlas.page_version(0), version)
   assert_eq(scene.sprites().length(), 10)
 }
+
+///|
+test "光标位置：偏移越大 x 越大，点回同一位置得到同一偏移" {
+  let text = system_text()
+  let style = @text.TextStyle::new(font_size=14.0, line_height=20.0)
+  let content = "ab汉字👍🏽c"
+  let layout = text.layout(content, style)
+  assert_eq(layout.position_for_index(0), (0.0, 0.0))
+  let mut previous : Float = 0.0
+  // 字形边界：a b 汉 字 👍🏽（两个代理对）c
+  for index in [1, 2, 3, 4, 8, 9] {
+    let (x, y) = layout.position_for_index(index)
+    assert_true(x > previous)
+    assert_eq(y, 0.0)
+    // 点在光标位置右边一点，落回同一偏移
+    assert_eq(layout.index_for_position(x + 0.5, 10.0), index)
+    previous = x
+  }
+  assert_eq(layout.position_for_index(content.length()).0, layout.width())
+  // 超出两端时取最近的端点
+  assert_eq(layout.index_for_position(-10.0, 10.0), 0)
+  assert_eq(layout.index_for_position(1000.0, 10.0), content.length())
+}
+
+///|
+test "光标位置：换行符后的偏移在下一行行首，按 y 选行" {
+  let text = system_text()
+  let style = @text.TextStyle::new(font_size=14.0, line_height=20.0)
+  let layout = text.layout("abc\nde", style)
+  assert_eq(layout.position_for_index(4), (0.0, 20.0))
+  assert_eq(layout.position_for_index(6).1, 20.0)
+  assert_eq(layout.index_for_position(1000.0, 5.0), 3)
+  assert_eq(layout.index_for_position(1000.0, 25.0), 6)
+  assert_eq(layout.index_for_position(-1.0, 25.0), 4)
+}

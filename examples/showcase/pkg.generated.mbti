@@ -7,9 +7,13 @@ import {
 }
 
 // Values
+pub let add_todo : @ui.Action
+
 pub let background : @scene.Rgba
 
 pub fn bind_counter_keys(@ui.App) -> Unit
+
+pub fn bind_todo_keys(@ui.App) -> Unit
 
 pub let counter_height : Float
 
@@ -24,6 +28,10 @@ pub let increment : @ui.Action
 pub let press : @ui.Action
 
 pub let reset : @ui.Action
+
+pub let todo_height : Float
+
+pub let todo_width : Float
 
 pub let width : Float
 
@@ -44,6 +52,15 @@ pub impl @ui.Render for Counter
 type Showcase
 pub fn Showcase::new() -> Self
 pub impl @ui.Render for Showcase
+
+type Todo
+pub fn Todo::add(Self, @ui.Context[Self]) -> Unit
+pub fn Todo::input(Self) -> @ui.Entity[@ui.TextInput]
+pub fn Todo::items(Self) -> Array[(String, Bool)]
+pub fn Todo::new(@ui.Context[Self]) -> Self
+pub fn Todo::remove(Self, Int32, @ui.Context[Self]) -> Unit
+pub fn Todo::toggle(Self, Int32, @ui.Context[Self]) -> Unit
+pub impl @ui.Render for Todo
 
 // Type aliases
 

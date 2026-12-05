@@ -1,7 +1,7 @@
 ///|
 /// 离屏渲染演示画面并写成 BMP，不需要窗口。
 ///
-/// 用法：`moon run examples/snapshot --target native -- <输出路径> [缩放系数] [showcase | counter]`
+/// 用法：`moon run examples/snapshot --target native -- <输出路径> [缩放系数] [showcase | counter | todo]`
 fn main {
   let args = @env.args()
   guard args.length() >= 2 else {
@@ -19,7 +19,7 @@ fn main {
   } else {
     2.0
   }
-  // 第三个参数选择视图：showcase（默认）或 counter
+  // 第三个参数选择视图：showcase（默认）、counter 或 todo
   let name = if args.length() >= 4 { args[3] } else { "showcase" }
   let app = @ui.App::new()
   if app.text_system().load_system_fonts() == 0 {
@@ -32,14 +32,51 @@ fn main {
       window.set_root(app.new_entity(@showcase.Counter::new))
       (@showcase.counter_width, @showcase.counter_height)
     }
+    "todo" => {
+      @showcase.bind_todo_keys(app)
+      window.set_root(app.new_entity(@showcase.Todo::new))
+      (@showcase.todo_width, @showcase.todo_height)
+    }
     _ => {
       window.set_root(app.new_entity(_ => @showcase.Showcase::new()))
       (@showcase.width, @showcase.height)
     }
   }
+  window.render_root(logical_width, logical_height, scale) |> ignore
+  if name == "todo" {
+    // 走真实的输入路径：输入法提交文字、回车添加，最后留一段拼音预编辑
+    let enter : @ui.KeyDownEvent = {
+      keystroke: @ui.Keystroke::parse("enter"),
+      is_held: false,
+    }
+    for
+      text in [
+        "买菜：西红柿、鸡蛋", "写 M5 文档", "Review chicle PR",
+      ] {
+      window.dispatch_ime_commit(text)
+      window.dispatch_key_down(enter) |> ignore
+      window.render_root(logical_width, logical_height, scale) |> ignore
+    }
+    window.dispatch_mouse_event(
+      Down({
+        button: Left,
+        position: { x: 46.0, y: 152.0, },
+        modifiers: @ui.Modifiers::none(),
+      }),
+    )
+    window.dispatch_mouse_event(
+      Up({
+        button: Left,
+        position: { x: 46.0, y: 152.0, },
+        modifiers: @ui.Modifiers::none(),
+      }),
+    )
+    window.dispatch_ime_commit("下午")
+    window.dispatch_ime_preedit("kai hui", Some((7, 7)))
+    window.render_root(logical_width, logical_height, scale) |> ignore
+  }
   let width = (logical_width * scale).to_int().reinterpret_as_uint()
   let height = (logical_height * scale).to_int().reinterpret_as_uint()
-  window.render_root(logical_width, logical_height, scale) |> ignore
   let rgba = @gpu.render_offscreen(
     window.scene(),
     window.atlas(),

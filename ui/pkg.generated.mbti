@@ -16,6 +16,34 @@ pub let default_text : ResolvedText
 
 pub fn div() -> Div
 
+pub let input_backspace : Action
+
+pub let input_copy : Action
+
+pub let input_cut : Action
+
+pub let input_delete : Action
+
+pub let input_end : Action
+
+pub let input_home : Action
+
+pub let input_left : Action
+
+pub let input_paste : Action
+
+pub let input_right : Action
+
+pub let input_select_all : Action
+
+pub let input_select_end : Action
+
+pub let input_select_home : Action
+
+pub let input_select_left : Action
+
+pub let input_select_right : Action
+
 pub fn text(String) -> Text
 
 pub fn[V : Render] view(Entity[V]) -> AnyElement
@@ -51,9 +79,12 @@ pub fn App::focus_handle(Self) -> FocusHandle
 pub fn App::new() -> Self
 pub fn[T] App::new_entity(Self, (Context[T]) -> T) -> Entity[T]
 pub fn[T] App::observe(Self, Entity[T], (Entity[T], Self) -> Unit) -> Subscription
+pub fn App::read_clipboard(Self) -> String?
 pub fn[T] App::release(Self, Entity[T]) -> Unit
+pub fn App::set_clipboard(Self, () -> String?, (String) -> Unit) -> Unit
 pub fn App::text_system(Self) -> @text.TextSystem
 pub fn[R] App::update(Self, () -> R) -> R
+pub fn App::write_clipboard(Self, String) -> Unit
 
 #derive(Eq, @debug.Debug)
 pub(all) enum AvailableSpace {
@@ -227,6 +258,12 @@ pub fn FocusHandle::tab_stop(Self, Bool) -> Self
 
 #derive(Eq, @debug.Debug)
 pub struct HitboxId(Int32)
+
+pub(all) struct InputHandler {
+  replace_text : ((Int32, Int32)?, String) -> Unit
+  replace_and_mark_text : ((Int32, Int32)?, String, (Int32, Int32)?) -> Unit
+  cursor_bounds : () -> @scene.Bounds?
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) enum Justify {
@@ -417,6 +454,17 @@ pub fn Text::into_any(Self) -> AnyElement
 pub impl Element for Text
 pub impl IntoElement for Text
 
+type TextInput
+pub fn TextInput::focus_handle(Self) -> FocusHandle
+pub fn TextInput::marked_range(Self) -> (Int32, Int32)?
+pub fn TextInput::new(Context[Self], placeholder? : String) -> Self
+pub fn TextInput::replace_and_mark_text_in_range(Self, (Int32, Int32)?, String, (Int32, Int32)?, Context[Self]) -> Unit
+pub fn TextInput::replace_text_in_range(Self, (Int32, Int32)?, String, Context[Self]) -> Unit
+pub fn TextInput::selected_range(Self) -> (Int32, Int32)
+pub fn TextInput::set_text(Self, String, Context[Self]) -> Unit
+pub fn TextInput::text(Self) -> String
+pub impl Render for TextInput
+
 #derive(Eq, @debug.Debug)
 pub(all) struct TextRefinement {
   mut color : @scene.Rgba?
@@ -431,12 +479,15 @@ type WeakEntity[T]
 pub fn[T] WeakEntity::upgrade(Self[T]) -> Entity[T]?
 
 type Window
+pub fn Window::accepts_text_input(Self) -> Bool
 pub fn Window::app(Self) -> App
 pub fn Window::atlas(Self) -> @scene.Atlas
 pub fn Window::blur(Self) -> Unit
 pub fn Window::content_mask(Self) -> @scene.Bounds
 pub fn Window::cursor_style(Self) -> CursorStyle
 pub fn Window::dispatch_action(Self, Action) -> Bool
+pub fn Window::dispatch_ime_commit(Self, String) -> Unit
+pub fn Window::dispatch_ime_preedit(Self, String, (Int32, Int32)?) -> Unit
 pub fn Window::dispatch_key_down(Self, KeyDownEvent) -> Bool
 pub fn Window::dispatch_mouse_event(Self, MouseEvent) -> Unit
 pub fn Window::draw(Self, AnyElement, Float, Float, Float) -> Unit
@@ -444,6 +495,8 @@ pub fn Window::focus(Self, Int32) -> Unit
 pub fn Window::focus_next(Self, reverse? : Bool) -> Unit
 pub fn Window::focused_id(Self) -> Int32?
 pub fn Window::global_element_id(Self) -> String
+pub fn Window::handle_input(Self, FocusHandle, InputHandler) -> Unit
+pub fn Window::ime_cursor_bounds(Self) -> @scene.Bounds?
 pub fn Window::insert_hitbox(Self, @scene.Bounds, occlude? : Bool, cursor? : CursorStyle) -> HitboxId
 pub fn Window::is_dirty(Self) -> Bool
 pub fn Window::is_hovered(Self, HitboxId) -> Bool

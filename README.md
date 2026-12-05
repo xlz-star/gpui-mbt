@@ -2,13 +2,16 @@
 
 GPUI-style GPU-accelerated UI framework for MoonBit.
 
-Current stage: M4 — state and events. UI is written as a tree of elements
+Current stage: M5 — text input. UI is written as a tree of elements
 (`div`, text, components, views) with GPUI's three-phase element model
 (request layout → prepaint → paint), laid out with flexbox by `chicle` and
 painted into a `Scene`. State lives in entities owned by an `App`; views call
 `cx.notify()` and only then is the element tree rebuilt and redrawn. Mouse
 events are hit-tested against hitboxes (capture and bubble phases), keys go
 through a focus path with actions and context-scoped key bindings.
+`TextInput` is a single-line input with grapheme-aware editing, selection,
+clipboard and IME preedit (marked text), fed by the focused element's
+`InputHandler`.
 Text is shaped with `moon_cosmic` (SF + PingFang on macOS), wrapped with
 UAX #14 line breaking and drawn from a glyph atlas. Rendering goes through
 `wgpu-native` (`Milky2018/wgpu_mbt`) into a native macOS window
@@ -45,20 +48,22 @@ See [docs/TODO.md](docs/TODO.md) for the roadmap.
   draw-order batching and the glyph atlas (pure MoonBit).
 - `ui`: `App`, entities, contexts and the effect queue; elements (`div`,
   `text`, `view`, `component`), styles, input events, focus, actions and
-  keymaps; `Window`, which lays out and paints an element tree into a `Scene`
-  and dispatches events.
-- `text`: font loading, shaping, line wrapping, layout caches, glyph
-  rasterization into the atlas.
+  keymaps; `TextInput`, `InputHandler` and the app clipboard; `Window`, which
+  lays out and paints an element tree into a `Scene` and dispatches events.
+- `text`: font loading, shaping, line wrapping, layout caches, caret ↔ offset
+  mapping, glyph rasterization into the atlas.
 - `gpu`: wgpu pipelines; `Renderer` draws a `Scene` to a window,
   `render_offscreen` draws it to RGBA bytes.
 - `platform`: macOS event loop: runs an `App` in a window, forwards input and
-  redraws when the window is dirty.
+  IME events, positions the IME candidate window, wires the system clipboard
+  and redraws when the window is dirty.
 - `vendor/chicle`: patched copy of `Milky2018/chicle` (workspace member, see
   docs/TODO.md).
-- `examples/showcase`: the demo views (component showcase, counter) shared by
-  the examples.
+- `examples/showcase`: the demo views (component showcase, counter, todo)
+  shared by the examples.
 - `examples/hello_window`: shows the showcase in a window.
 - `examples/counter`: the M4 counter demo (mouse, key bindings, Tab focus).
+- `examples/todo`: the M5 todo demo (text input with pinyin IME, list, buttons).
 - `examples/snapshot`: renders a view offscreen and writes a BMP.
 - `examples/frame_bench`: per-frame element tree rebuild cost.
 - `examples/text_bench`: text layout and rasterization benchmark.
@@ -68,7 +73,8 @@ See [docs/TODO.md](docs/TODO.md) for the roadmap.
 ```bash
 moon run examples/hello_window --target native
 moon run examples/counter --target native
-moon run examples/snapshot --target native -- out.bmp 2 [showcase|counter]
+moon run examples/todo --target native
+moon run examples/snapshot --target native -- out.bmp 2 [showcase|counter|todo]
 moon run examples/frame_bench --target native --release
 moon run examples/text_bench --target native --release
 moon test --target native

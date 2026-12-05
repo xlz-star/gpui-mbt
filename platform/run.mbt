@@ -28,6 +28,10 @@ priv struct Host {
   mut renderer : @gpu.Renderer?
   mut window : @ui.Window?
   mut cursor : @ui.CursorStyle
+  /// 已向系统开启输入法
+  mut ime_enabled : Bool
+  /// 上次上报给输入法的光标矩形（逻辑像素）
+  mut ime_area : @scene.Bounds?
 }
 
 ///|
@@ -38,6 +42,9 @@ pub fn run(
   options : WindowOptions,
   init : (@ui.Window, @ui.App) -> Unit,
 ) -> Unit {
+  app.set_clipboard(() => @clipboard.read_text().unwrap_or(None), text => {
+    @clipboard.write_text(text) |> ignore
+  })
   let event_loop = @macos.EventLoop::EventLoop()
   event_loop.run_app({
     app,
@@ -47,6 +54,8 @@ pub fn run(
     renderer: None,
     window: None,
     cursor: Arrow,
+    ime_enabled: false,
+    ime_area: None,
   })
 }
 
@@ -199,9 +208,71 @@ impl @macos.ApplicationHandler for Host with fn window_event(
         window.dispatch_key_down({ keystroke, is_held: key_event.repeat(), })
         |> ignore
       }
+    Ime(Preedit(text, cursor)) =>
+      window.dispatch_ime_preedit(
+        text,
+        cursor.map(r => {
+          (utf16_offset(text, r.start()), utf16_offset(text, r.end()))
+        }),
+      )
+    Ime(Commit(text)) => window.dispatch_ime_commit(text)
     _ => ()
   }
   self.sync_cursor(native, window)
+  self.sync_ime(native, window)
+}
+
+///|
+/// 有获得焦点的输入框时开启输入法，并把光标矩形告诉输入法以摆放候选框。
+fn Host::sync_ime(
+  self : Host,
+  native : @macos.Window,
+  window : @ui.Window,
+) -> Unit {
+  let wanted = window.accepts_text_input()
+  if wanted != self.ime_enabled {
+    self.ime_enabled = wanted
+    self.ime_area = None
+    native.set_ime_allowed(wanted)
+  }
+  guard wanted && window.ime_cursor_bounds() is Some(area) else { return }
+  if self.ime_area != Some(area) {
+    self.ime_area = Some(area)
+    native.set_ime_cursor_area(
+      @dpi.LogicalPosition::LogicalPosition(
+        area.x.to_double(),
+        area.y.to_double(),
+      ).into_position(),
+      @dpi.LogicalSize::LogicalSize(
+        area.width.to_double(),
+        area.height.to_double(),
+      ).into_size(),
+    )
+  }
+}
+
+///|
+/// 输入法给的 UTF-8 字节偏移换成 `text` 里的 UTF-16 偏移。
+fn utf16_offset(text : String, utf8_offset : Int32) -> Int32 {
+  let mut bytes = 0
+  let mut units = 0
+  for c in text {
+    if bytes >= utf8_offset {
+      break
+    }
+    let code = c.to_int()
+    bytes += if code < 0x80 {
+      1
+    } else if code < 0x800 {
+      2
+    } else if code < 0x10000 {
+      3
+    } else {
+      4
+    }
+    units += if code >= 0x10000 { 2 } else { 1 }
+  }
+  units
 }
 
 ///|

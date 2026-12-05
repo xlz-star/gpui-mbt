@@ -13,7 +13,10 @@ import {
 // Types and methods
 type TextLayout
 pub fn TextLayout::height(Self) -> Float
+pub fn TextLayout::index_for_position(Self, Float, Float) -> Int32
 pub fn TextLayout::line_count(Self) -> Int32
+pub fn TextLayout::line_height(Self) -> Float
+pub fn TextLayout::position_for_index(Self, Int32) -> (Float, Float)
 pub fn TextLayout::width(Self) -> Float
 
 #derive(Eq, Hash, @debug.Debug)

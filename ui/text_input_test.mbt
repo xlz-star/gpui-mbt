@@ -1,0 +1,240 @@
+///|
+struct Form {
+  input : @ui.Entity[@ui.TextInput]
+}
+
+///|
+impl @ui.Render for Form with fn render(self, _window, _cx) {
+  @ui.div().w(300.0).child(self.input).into_any()
+}
+
+///|
+/// 300 宽的输入框放在窗口左上角，已获得焦点；文字区域从 (11, 7) 开始（边框 1 + 内边距）。
+fn input_window() -> (@ui.App, @ui.Window, @ui.Entity[@ui.TextInput]) {
+  let app = fonts()
+  let window = @ui.Window::new(app)
+  let input = app.new_entity(cx => @ui.TextInput::new(cx))
+  window.set_root(app.new_entity(_ => Form::{ input, }))
+  redraw_form(window)
+  input.read(app).focus_handle().focus(window)
+  redraw_form(window)
+  (app, window, input)
+}
+
+///|
+fn redraw_form(window : @ui.Window) -> Unit {
+  window.render_root(400.0, 300.0, 1.0) |> ignore
+}
+
+///|
+/// 逐个字符键入，和平台层转来的按键一样带 `key_char`。
+fn type_text(window : @ui.Window, text : String) -> Unit {
+  for c in text {
+    let s = c.to_string()
+    window.dispatch_key_down({
+      keystroke: {
+        modifiers: @ui.Modifiers::none(),
+        key: s,
+        key_char: Some(s),
+      },
+      is_held: false,
+    })
+    |> ignore
+  }
+}
+
+///|
+fn press_keys(window : @ui.Window, keys : String) -> Unit {
+  window.dispatch_key_down({
+    keystroke: @ui.Keystroke::parse(keys),
+    is_held: false,
+  })
+  |> ignore
+}
+
+///|
+fn mouse(window : @ui.Window, event : @ui.MouseEvent) -> Unit {
+  window.dispatch_mouse_event(event)
+}
+
+///|
+fn left_down(x : Float, shift~ : Bool = false) -> @ui.MouseEvent {
+  Down({
+    button: Left,
+    position: { x, y: 15.0, },
+    modifiers: { ..@ui.Modifiers::none(), shift, },
+  })
+}
+
+///|
+test "输入框：键入的字符插到光标处，退格和左右键按字形簇处理" {
+  let (app, window, input) = input_window()
+  type_text(window, "ab")
+  press_keys(window, "left")
+  type_text(window, "X")
+  assert_eq(input.read(app).text(), "aXb")
+  press_keys(window, "end")
+  // 带肤色的表情占 4 个 UTF-16 单元、组合附加符占 2 个，都是一个字形簇
+  window.dispatch_ime_commit("👍🏽e\u{301}")
+  assert_eq(input.read(app).selected_range(), (9, 9))
+  press_keys(window, "left")
+  assert_eq(input.read(app).selected_range(), (7, 7))
+  press_keys(window, "backspace")
+  assert_eq(input.read(app).text(), "aXbe\u{301}")
+  press_keys(window, "delete")
+  assert_eq(input.read(app).text(), "aXb")
+  // 修饰键组合和控制字符不插入
+  press_keys(window, "ctrl-q")
+  press_keys(window, "enter")
+  assert_eq(input.read(app).text(), "aXb")
+}
+
+///|
+test "输入框：Shift 扩选后键入替换选区；有选区时左右键收拢到选区边缘" {
+  let (app, window, input) = input_window()
+  type_text(window, "hello")
+  press_keys(window, "shift-left")
+  press_keys(window, "shift-left")
+  assert_eq(input.read(app).selected_range(), (3, 5))
+  type_text(window, "p")
+  assert_eq(input.read(app).text(), "help")
+  press_keys(window, "cmd-a")
+  assert_eq(input.read(app).selected_range(), (0, 4))
+  press_keys(window, "right")
+  assert_eq(input.read(app).selected_range(), (4, 4))
+  // 先向左再向右扩选，选区跨过光标原位置时方向翻转
+  press_keys(window, "shift-left")
+  press_keys(window, "shift-left")
+  press_keys(window, "cmd-shift-right")
+  assert_eq(input.read(app).selected_range(), (4, 4))
+  press_keys(window, "shift-home")
+  assert_eq(input.read(app).selected_range(), (0, 4))
+}
+
+///|
+test "输入框：复制、剪切、粘贴经过 App 剪贴板，粘贴的换行变成空格" {
+  let (app, window, input) = input_window()
+  type_text(window, "hello world")
+  press_keys(window, "shift-left")
+  press_keys(window, "shift-left")
+  press_keys(window, "cmd-c")
+  assert_eq(app.read_clipboard(), Some("ld"))
+  press_keys(window, "cmd-a")
+  press_keys(window, "cmd-x")
+  assert_eq(app.read_clipboard(), Some("hello world"))
+  assert_eq(input.read(app).text(), "")
+  app.write_clipboard("第一行\r\n第二行\n")
+  press_keys(window, "cmd-v")
+  assert_eq(input.read(app).text(), "第一行 第二行 ")
+  assert_eq(input.read(app).selected_range(), (8, 8))
+}
+
+///|
+test "输入框：输入法预编辑写进内容并标记，提交时替换预编辑区" {
+  let (app, window, input) = input_window()
+  type_text(window, "A")
+  window.dispatch_ime_preedit("ni", Some((2, 2)))
+  assert_eq(input.read(app).text(), "Ani")
+  assert_eq(input.read(app).marked_range(), Some((1, 3)))
+  window.dispatch_ime_preedit("ni hao", Some((1, 1)))
+  assert_eq(input.read(app).text(), "Ani hao")
+  assert_eq(input.read(app).selected_range(), (2, 2))
+  // macOS 提交时先清空预编辑再提交
+  window.dispatch_ime_preedit("", None)
+  window.dispatch_ime_commit("你好")
+  assert_eq(input.read(app).text(), "A你好")
+  assert_eq(input.read(app).marked_range(), None)
+  assert_eq(input.read(app).selected_range(), (3, 3))
+  // 取消预编辑：预编辑文字被删掉，原内容不变
+  window.dispatch_ime_preedit("ma", None)
+  window.dispatch_ime_preedit("", None)
+  assert_eq(input.read(app).text(), "A你好")
+}
+
+///|
+test "输入框：候选框位置在预编辑区起点，随内容右移" {
+  let (app, window, input) = input_window()
+  let start = window.ime_cursor_bounds().unwrap()
+  assert_eq(start.x, 11.0)
+  assert_eq(start.y, 7.0)
+  window.dispatch_ime_commit("你好")
+  redraw_form(window)
+  window.dispatch_ime_preedit("shi jie", None)
+  redraw_form(window)
+  let area = window.ime_cursor_bounds().unwrap()
+  assert_true(area.x > start.x + 20.0)
+  assert_eq(area.height, start.height)
+  // 预编辑期间光标在预编辑文字末尾，但候选框仍对齐预编辑区起点
+  assert_eq(input.read(app).selected_range(), (9, 9))
+  window.dispatch_ime_preedit("shi jie", Some((0, 0)))
+  redraw_form(window)
+  assert_eq(window.ime_cursor_bounds().unwrap().x, area.x)
+}
+
+///|
+test "输入框：点击定位光标，拖动扩选（移出输入框也跟随），Shift 点击扩选" {
+  let (app, window, input) = input_window()
+  type_text(window, "hello world")
+  redraw_form(window)
+  mouse(window, left_down(12.0))
+  mouse(
+    window,
+    Up({
+      button: Left,
+      position: { x: 12.0, y: 15.0, },
+      modifiers: @ui.Modifiers::none(),
+    }),
+  )
+  assert_eq(input.read(app).selected_range(), (0, 0))
+  mouse(window, left_down(250.0, shift=true))
+  assert_eq(input.read(app).selected_range(), (0, 11))
+  // 从中间拖到输入框外的左侧
+  mouse(window, left_down(250.0))
+  mouse(
+    window,
+    Move({ position: { x: -50.0, y: 15.0, }, modifiers: @ui.Modifiers::none(), }),
+  )
+  assert_eq(input.read(app).selected_range(), (0, 11))
+  mouse(
+    window,
+    Up({
+      button: Left,
+      position: { x: -50.0, y: 15.0, },
+      modifiers: @ui.Modifiers::none(),
+    }),
+  )
+  // 松开后移动不再改变选区
+  mouse(
+    window,
+    Move({ position: { x: 250.0, y: 15.0, }, modifiers: @ui.Modifiers::none(), }),
+  )
+  assert_eq(input.read(app).selected_range(), (0, 11))
+}
+
+///|
+test "输入框：失去焦点后不再接收键入和输入法，也不再请求输入法" {
+  let (app, window, input) = input_window()
+  assert_true(window.accepts_text_input())
+  type_text(window, "a")
+  window.blur()
+  redraw_form(window)
+  assert_false(window.accepts_text_input())
+  assert_eq(window.ime_cursor_bounds(), None)
+  type_text(window, "b")
+  window.dispatch_ime_commit("c")
+  assert_eq(input.read(app).text(), "a")
+}
+
+///|
+test "输入框：内容比输入框宽时滚动，光标保持可见" {
+  let (app, window, input) = input_window()
+  type_text(window, "The quick brown fox jumps over the lazy dog, twice over")
+  redraw_form(window)
+  let area = window.ime_cursor_bounds().unwrap()
+  // 文字区域右边缘 = 300 - 边框 1 - 内边距 10
+  assert_true(area.x <= 289.0 && area.x > 200.0)
+  press_keys(window, "home")
+  redraw_form(window)
+  assert_eq(window.ime_cursor_bounds().unwrap().x, 11.0)
+  ignore(input.read(app))
+}

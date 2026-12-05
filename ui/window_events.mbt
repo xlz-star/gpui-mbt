@@ -44,6 +44,7 @@ fn Window::begin_interaction_frame(self : Window) -> Unit {
   self.tab_stops.clear()
   self.element_ids.clear()
   self.next_rendered_views.clear()
+  self.next_input_handler = None
 }
 
 ///|
@@ -51,6 +52,7 @@ fn Window::end_interaction_frame(self : Window) -> Unit {
   let rendered = self.rendered_views
   self.rendered_views = self.next_rendered_views
   self.next_rendered_views = rendered
+  self.input_handler = self.next_input_handler
 }
 
 // ---- 重绘调度 ----
@@ -429,6 +431,16 @@ pub fn Window::dispatch_key_down(self : Window, event : KeyDownEvent) -> Bool {
       !m.alt &&
       !m.platform {
       self.focus_next(reverse=m.shift)
+      return true
+    }
+    // 没被绑定和监听者处理的可打印字符交给获得焦点的输入框
+    if self.propagate &&
+      !m.control &&
+      !m.platform &&
+      event.keystroke.key_char is Some(text) &&
+      is_printable(text) &&
+      self.active_input_handler() is Some(handler) {
+      (handler.replace_text)(None, text)
       return true
     }
     !self.propagate

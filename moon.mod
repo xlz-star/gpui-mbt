@@ -20,4 +20,6 @@ import {
   "Milky2018/moon_swash@0.1.16",
   "Milky2018/chicle@0.6.5",
   "moonbitlang/x@0.5.9",
+  "moonbit-community/clipboard@0.1.14",
+  "moonbit-community/unicode-segmentation@0.8.1",
 }

@@ -40,11 +40,14 @@ struct App {
   mut flushing : Bool
   windows : Array[Window]
   bindings : Array[KeyBinding]
+  /// 剪贴板读写；默认只在进程内保存，平台层换成系统剪贴板
+  mut clipboard : (() -> String?, (String) -> Unit)
 }
 
 ///|
 pub fn App::new() -> App {
-  {
+  let memory : Ref[String?] = { val: None, }
+  let app = {
     text_system: @text.TextSystem::new(),
     next_id: 0,
     observers: @hashmap.HashMap([]),
@@ -56,7 +59,31 @@ pub fn App::new() -> App {
     flushing: false,
     windows: [],
     bindings: [],
+    clipboard: (() => memory.val, text => memory.val = Some(text)),
   }
+  app.bind_keys(text_input_bindings())
+  app
+}
+
+///|
+/// 换掉剪贴板的读写函数（平台层接入系统剪贴板时调用）。
+pub fn App::set_clipboard(
+  self : App,
+  read : () -> String?,
+  write : (String) -> Unit,
+) -> Unit {
+  self.clipboard = (read, write)
+}
+
+///|
+/// 读剪贴板里的文字；没有文字时返回 `None`。
+pub fn App::read_clipboard(self : App) -> String? {
+  (self.clipboard.0)()
+}
+
+///|
+pub fn App::write_clipboard(self : App, text : String) -> Unit {
+  (self.clipboard.1)(text)
 }
 
 ///|

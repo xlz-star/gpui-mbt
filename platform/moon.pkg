@@ -5,6 +5,7 @@ import {
   "Milky2018/window/core",
   "Milky2018/window/dpi",
   "Milky2018/window/macos",
+  "moonbit-community/clipboard",
 }
 
 supported_targets = "native"

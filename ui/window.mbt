@@ -61,6 +61,9 @@ struct Window {
   /// 本帧渲染过的视图实体；它们 `notify` 时窗口需要重绘
   mut rendered_views : @hashset.HashSet[Int32]
   mut next_rendered_views : @hashset.HashSet[Int32]
+  /// 获得焦点的文字输入元素登记的输入处理器（焦点编号, 处理器）
+  mut input_handler : (Int32, InputHandler)?
+  mut next_input_handler : (Int32, InputHandler)?
   // ---- 跨帧保留的交互状态 ----
   mut mouse_position : Point?
   /// 鼠标下的命中区域，最上层在前
@@ -106,6 +109,8 @@ pub fn Window::new(app : App) -> Window {
     element_ids: [],
     rendered_views: @hashset.HashSet([]),
     next_rendered_views: @hashset.HashSet([]),
+    input_handler: None,
+    next_input_handler: None,
     mouse_position: None,
     hovered: [],
     modifiers: Modifiers::none(),
