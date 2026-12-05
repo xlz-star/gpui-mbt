@@ -15,11 +15,12 @@ let shaders_wgsl : String =
   #|@group(0) @binding(0) var<uniform> globals: Globals;
   #|
   #|// bounds / content_mask: (x, y, width, height)
-  #|// corner_radii: (top_left, top_right, bottom_right, bottom_left)
+  #|// corner_radii / mask_radii: (top_left, top_right, bottom_right, bottom_left)
   #|// border_widths: (top, right, bottom, left)
   #|struct Quad {
   #|  bounds: vec4<f32>,
   #|  content_mask: vec4<f32>,
+  #|  mask_radii: vec4<f32>,
   #|  background: vec4<f32>,
   #|  border_color: vec4<f32>,
   #|  corner_radii: vec4<f32>,
@@ -30,6 +31,7 @@ let shaders_wgsl : String =
   #|  bounds: vec4<f32>,
   #|  corner_radii: vec4<f32>,
   #|  content_mask: vec4<f32>,
+  #|  mask_radii: vec4<f32>,
   #|  color: vec4<f32>,
   #|  // x: blur_radius（sigma）
   #|  params: vec4<f32>,
@@ -39,6 +41,7 @@ let shaders_wgsl : String =
   #|struct Sprite {
   #|  bounds: vec4<f32>,
   #|  content_mask: vec4<f32>,
+  #|  mask_radii: vec4<f32>,
   #|  color: vec4<f32>,
   #|  tile: vec4<f32>,
   #|}
@@ -62,14 +65,6 @@ let shaders_wgsl : String =
   #|  return vec4<f32>(ndc, 0.0, 1.0);
   #|}
   #|
-  #|// 返回到裁剪矩形四边的距离 (左, 右, 上, 下)，任一分量为负即在矩形外。
-  #|fn clip_distances(unit: vec2<f32>, bounds: vec4<f32>, mask: vec4<f32>) -> vec4<f32> {
-  #|  let position = bounds.xy + unit * bounds.zw;
-  #|  let tl = position - mask.xy;
-  #|  let br = mask.xy + mask.zw - position;
-  #|  return vec4<f32>(tl.x, br.x, tl.y, br.y);
-  #|}
-  #|
   #|fn pick_corner_radius(center_to_point: vec2<f32>, radii: vec4<f32>) -> f32 {
   #|  if (center_to_point.x < 0.0) {
   #|    return select(radii.x, radii.w, center_to_point.y >= 0.0);
@@ -88,6 +83,12 @@ let shaders_wgsl : String =
   #|    - corner_radius;
   #|}
   #|
+  #|// 像素落在内容遮罩里的比例：遮罩是圆角矩形，边缘按半像素抗锯齿。
+  #|// 遮罩边界对齐整像素、没有圆角时与按像素中心裁剪的结果相同。
+  #|fn mask_coverage(point: vec2<f32>, mask: vec4<f32>, radii: vec4<f32>) -> f32 {
+  #|  return saturate(0.5 - rounded_rect_sdf(point, mask, radii));
+  #|}
+  #|
   #|// 非预乘颜色的 over 混合。
   #|fn over(below: vec4<f32>, above: vec4<f32>) -> vec4<f32> {
   #|  let alpha = above.a + below.a * (1.0 - above.a);
@@ -103,7 +104,6 @@ let shaders_wgsl : String =
   #|struct QuadVarying {
   #|  @builtin(position) position: vec4<f32>,
   #|  @location(0) @interpolate(flat) quad_id: u32,
-  #|  @location(1) clip: vec4<f32>,
   #|}
   #|
   #|@vertex
@@ -113,22 +113,22 @@ let shaders_wgsl : String =
   #|  var out: QuadVarying;
   #|  out.position = to_device_position(unit, quad.bounds);
   #|  out.quad_id = instance_id;
-  #|  out.clip = clip_distances(unit, quad.bounds, quad.content_mask);
   #|  return out;
   #|}
   #|
   #|@fragment
   #|fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
-  #|  if (any(input.clip < vec4<f32>(0.0))) {
+  #|  let quad = b_quads[input.quad_id];
+  #|  let point = input.position.xy;
+  #|  let mask = mask_coverage(point, quad.content_mask, quad.mask_radii);
+  #|  if (mask <= 0.0) {
   #|    return vec4<f32>(0.0);
   #|  }
-  #|  let quad = b_quads[input.quad_id];
   #|  // 无圆角无边框时直接输出背景色。
   #|  if (all(quad.corner_radii == vec4<f32>(0.0)) && all(quad.border_widths == vec4<f32>(0.0))) {
-  #|    return quad.background;
+  #|    return quad.background * vec4<f32>(1.0, 1.0, 1.0, mask);
   #|  }
   #|
-  #|  let point = input.position.xy;
   #|  let distance = rounded_rect_sdf(point, quad.bounds, quad.corner_radii);
   #|
   #|  var color = quad.background;
@@ -153,7 +153,7 @@ let shaders_wgsl : String =
   #|    // 边框叠在背景上，在内边界处按半像素抗锯齿过渡回背景。
   #|    color = mix(quad.background, over(quad.background, quad.border_color), border_coverage);
   #|  }
-  #|  return color * vec4<f32>(1.0, 1.0, 1.0, saturate(0.5 - distance));
+  #|  return color * vec4<f32>(1.0, 1.0, 1.0, saturate(0.5 - distance) * mask);
   #|}
   #|
   #|// ---- Shadow ----
@@ -161,7 +161,6 @@ let shaders_wgsl : String =
   #|struct ShadowVarying {
   #|  @builtin(position) position: vec4<f32>,
   #|  @location(0) @interpolate(flat) shadow_id: u32,
-  #|  @location(1) clip: vec4<f32>,
   #|}
   #|
   #|fn gaussian(x: f32, sigma: f32) -> f32 {
@@ -195,16 +194,16 @@ let shaders_wgsl : String =
   #|  var out: ShadowVarying;
   #|  out.position = to_device_position(unit, bounds);
   #|  out.shadow_id = instance_id;
-  #|  out.clip = clip_distances(unit, bounds, shadow.content_mask);
   #|  return out;
   #|}
   #|
   #|@fragment
   #|fn fs_shadow(input: ShadowVarying) -> @location(0) vec4<f32> {
-  #|  if (any(input.clip < vec4<f32>(0.0))) {
+  #|  let shadow = b_shadows[input.shadow_id];
+  #|  let mask = mask_coverage(input.position.xy, shadow.content_mask, shadow.mask_radii);
+  #|  if (mask <= 0.0) {
   #|    return vec4<f32>(0.0);
   #|  }
-  #|  let shadow = b_shadows[input.shadow_id];
   #|  let sigma = shadow.params.x;
   #|  let half_size = shadow.bounds.zw * 0.5;
   #|  let center = shadow.bounds.xy + half_size;
@@ -214,7 +213,7 @@ let shaders_wgsl : String =
   #|  // 不模糊时退化为实心圆角矩形。
   #|  if (sigma <= 0.0) {
   #|    let distance = rounded_rect_sdf(input.position.xy, shadow.bounds, shadow.corner_radii);
-  #|    return shadow.color * vec4<f32>(1.0, 1.0, 1.0, saturate(0.5 - distance));
+  #|    return shadow.color * vec4<f32>(1.0, 1.0, 1.0, saturate(0.5 - distance) * mask);
   #|  }
   #|
   #|  // 只在信号非零的范围内沿 y 取 4 个样本做数值积分。
@@ -230,17 +229,16 @@ let shaders_wgsl : String =
   #|    alpha += blur * gaussian(y, sigma) * step;
   #|    y += step;
   #|  }
-  #|  return shadow.color * vec4<f32>(1.0, 1.0, 1.0, alpha);
+  #|  return shadow.color * vec4<f32>(1.0, 1.0, 1.0, alpha * mask);
   #|}
   #|
   #|// ---- Monochrome sprite ----
   #|
   #|struct SpriteVarying {
   #|  @builtin(position) position: vec4<f32>,
-  #|  @location(0) @interpolate(flat) color: vec4<f32>,
+  #|  @location(0) @interpolate(flat) sprite_id: u32,
   #|  // 当前像素在图集中的纹素坐标
   #|  @location(1) texel: vec2<f32>,
-  #|  @location(2) clip: vec4<f32>,
   #|}
   #|
   #|@vertex
@@ -249,17 +247,18 @@ let shaders_wgsl : String =
   #|  let sprite = b_sprites[instance_id];
   #|  var out: SpriteVarying;
   #|  out.position = to_device_position(unit, sprite.bounds);
-  #|  out.color = sprite.color;
+  #|  out.sprite_id = instance_id;
   #|  out.texel = sprite.tile.xy + unit * sprite.tile.zw;
-  #|  out.clip = clip_distances(unit, sprite.bounds, sprite.content_mask);
   #|  return out;
   #|}
   #|
   #|@fragment
   #|fn fs_sprite(input: SpriteVarying) -> @location(0) vec4<f32> {
-  #|  if (any(input.clip < vec4<f32>(0.0))) {
+  #|  let sprite = b_sprites[input.sprite_id];
+  #|  let mask = mask_coverage(input.position.xy, sprite.content_mask, sprite.mask_radii);
+  #|  if (mask <= 0.0) {
   #|    return vec4<f32>(0.0);
   #|  }
   #|  let coverage = textureLoad(t_atlas, vec2<i32>(floor(input.texel)), 0).r;
-  #|  return vec4<f32>(input.color.rgb, input.color.a * coverage);
+  #|  return vec4<f32>(sprite.color.rgb, sprite.color.a * coverage * mask);
   #|}

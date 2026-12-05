@@ -35,7 +35,7 @@ pub fn TextSystem::layout(Self, String, TextStyle, wrap_width? : Float) -> TextL
 pub fn TextSystem::load_font(Self, Bytes) -> Unit
 pub fn TextSystem::load_system_fonts(Self) -> Int32
 pub fn TextSystem::new() -> Self
-pub fn TextSystem::paint(Self, TextLayout, @scene.Scene, @scene.Atlas, Float, Float, Float, @scene.Rgba, content_mask? : @scene.Bounds) -> Unit
+pub fn TextSystem::paint(Self, TextLayout, @scene.Scene, @scene.Atlas, Float, Float, Float, @scene.Rgba, content_mask? : @scene.ContentMask) -> Unit
 
 // Type aliases
 

@@ -46,7 +46,7 @@ test "不同图集页的精灵不合批" {
   let scene = @scene.Scene::new()
   let sprite = (page : Int32) => @scene.MonochromeSprite::{
     bounds: @scene.Bounds::new(0.0, 0.0, 4.0, 4.0),
-    content_mask: @scene.unbounded,
+    content_mask: @scene.unmasked,
     color: @scene.rgb(0),
     tile: { page, x: 0, y: 0, width: 4, height: 4, },
   }

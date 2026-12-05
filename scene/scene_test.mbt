@@ -36,7 +36,9 @@ test "空场景没有批次，clear 后重新从下标 0 开始" {
 ///|
 test "被内容遮罩完全裁掉或尺寸为 0 的图元不进入场景" {
   let scene = @scene.Scene::new()
-  let mask = @scene.Bounds::new(100.0, 100.0, 50.0, 50.0)
+  let mask = @scene.ContentMask::new(
+    @scene.Bounds::new(100.0, 100.0, 50.0, 50.0),
+  )
   scene.insert_quad(@scene.Quad::new(card(0.0), content_mask=mask))
   scene.insert_quad(@scene.Quad::new(@scene.Bounds::new(0.0, 0.0, 0.0, 10.0)))
   // 阴影本体在遮罩外，但模糊范围（3 sigma = 120，右下角到 130）伸进了遮罩，需要保留
@@ -76,4 +78,28 @@ test "矩形相交：部分重叠和不相交" {
     height: 5.0,
   })
   assert_true(a.intersect(@scene.Bounds::new(20.0, 0.0, 5.0, 5.0)).is_empty())
+}
+
+///|
+test "内容遮罩相交：只有和交集的角重合的圆角才保留" {
+  let card = @scene.ContentMask::new(
+    @scene.Bounds::new(0.0, 0.0, 100.0, 100.0),
+    corner_radii=@scene.Corners::all(12.0),
+  )
+  // 卡片里靠左上的直角区域：左上角与卡片重合，沿用卡片圆角；其余三个角在卡片内部
+  let inner = @scene.ContentMask::new(@scene.Bounds::new(0.0, 0.0, 60.0, 40.0))
+  assert_eq(card.intersect(inner).corner_radii, {
+    top_left: 12.0,
+    top_right: 0.0,
+    bottom_right: 0.0,
+    bottom_left: 0.0,
+  })
+  // 交换顺序结果相同；两个都重合时取较大的半径
+  assert_eq(inner.intersect(card), card.intersect(inner))
+  let smaller = @scene.ContentMask::new(
+    @scene.Bounds::new(0.0, 0.0, 100.0, 100.0),
+    corner_radii=@scene.Corners::all(4.0),
+  )
+  assert_eq(card.intersect(smaller).corner_radii, @scene.Corners::all(12.0))
+  assert_eq(@scene.unmasked.intersect(card), card)
 }

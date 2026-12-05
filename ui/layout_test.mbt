@@ -197,7 +197,7 @@ test "overflow_hidden：子元素的裁剪区域是父元素边框以内" {
     .overflow_hidden()
     .child(@ui.div().w(300.0).h(10.0).bg(color(1))),
   )
-  assert_eq(quad_of(window, color(1)).content_mask, {
+  assert_eq(quad_of(window, color(1)).content_mask.bounds, {
     x: 2.0,
     y: 2.0,
     width: 96.0,
@@ -226,15 +226,21 @@ test "纵向滚动：内容不撑大容器，偏移超出范围时收回到最�
   // 第 i 项在 30i - 200：第 6 项一半露在顶部，裁剪区域是容器
   let partial = quad_of(window, color(6))
   assert_eq(partial.bounds.y, -20.0)
-  assert_eq(partial.content_mask, {
+  assert_eq(partial.content_mask.bounds, {
     x: 0.0,
     y: 0.0,
     width: 80.0,
     height: 100.0,
   })
   assert_eq(bounds_of(window, color(8)).y, 40.0)
-  // 完全滚出可视区域的第 0~5 项不进场景：容器 + 第 6~9 项
-  assert_eq(window.scene().quads().length(), 5)
+  // 完全滚出可视区域的第 0~5 项不进场景：容器 + 第 6~9 项 + 滚动条滑块
+  assert_eq(window.scene().quads().length(), 6)
+  // 滑块在右侧，长度为可视比例 100 / 300，滚到底时贴着轨道下端
+  let quads = window.scene().quads()
+  let thumb = quads[quads.length() - 1].bounds
+  assert_eq(thumb.x, 71.0)
+  assert_true((thumb.height - 94.0 / 3.0).abs() < 0.01)
+  assert_true((thumb.y + thumb.height - 97.0).abs() < 0.01)
 }
 
 ///|
@@ -363,4 +369,60 @@ test "视图：每次绘制都调用 render，位置与普通元素一致" {
     width: 40.0,
     height: 5.0,
   })
+}
+
+///|
+test "圆角容器 overflow_hidden：子元素的遮罩带圆角，半径按边框宽度收缩" {
+  let window = draw(
+    @ui.div()
+    .w(100.0)
+    .h(50.0)
+    .rounded(10.0)
+    .border(2.0)
+    .overflow_hidden()
+    .child(@ui.div().w(300.0).h(10.0).bg(color(1))),
+  )
+  assert_eq(quad_of(window, color(1)).content_mask, {
+    bounds: { x: 2.0, y: 2.0, width: 96.0, height: 46.0, },
+    corner_radii: @scene.Corners::all(8.0),
+  })
+}
+
+///|
+test "滚动条：拖动滑块按比例滚动，拖出容器也跟随，不触发下面内容的点击" {
+  let scroll = @ui.ScrollHandle::new()
+  let clicks = Ref(0)
+  let root = () => {
+    let list = @ui.div().h(100.0).flex_col().overflow_y_scroll(scroll)
+    for i in 0..<10 {
+      list.child(
+        @ui.div()
+        .id("row-\{i}")
+        .h(30.0)
+        .flex_none()
+        .on_click((_, _, _) => clicks.val += 1),
+      )
+      |> ignore
+    }
+    @ui.div().w(80.0).child(list).into_any()
+  }
+  let window = @ui.Window::new(@ui.App::new())
+  window.draw(root(), 400.0, 300.0, 1.0)
+  // 滑块在 x = 71..77，y = 3 起，长 94 / 3；可移动距离 94 - 94 / 3
+  press_at(window, 74.0, 10.0)
+  assert_true(scroll.is_dragging())
+  let travel : Float = 94.0 - 94.0 / 3.0
+  move_to(window, 74.0, 10.0 + travel / 2.0)
+  assert_true((scroll.offset() - 100.0).abs() < 0.01)
+  // 拖出容器下方：停在最底
+  move_to(window, 300.0, 280.0)
+  assert_eq(scroll.offset(), 200.0)
+  release_at(window, 300.0, 280.0)
+  assert_true(!scroll.is_dragging())
+  assert_eq(clicks.val, 0)
+  // 不在滑块上按下照常点到列表项
+  window.draw(root(), 400.0, 300.0, 1.0)
+  press_at(window, 20.0, 50.0)
+  release_at(window, 20.0, 50.0)
+  assert_eq(clicks.val, 1)
 }

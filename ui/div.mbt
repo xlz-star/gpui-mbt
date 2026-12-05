@@ -5,11 +5,19 @@ struct ScrollHandle {
   mut offset : Float
   /// 上一帧布局得到的最大滚动距离：内容高度减去可视高度。
   mut max_offset : Float
+  /// 拖动滚动条时，按下点在滑块里的纵向位置；没在拖动时为 `None`。
+  mut drag : Float?
 }
 
 ///|
 pub fn ScrollHandle::new() -> ScrollHandle {
-  { offset: 0.0, max_offset: 0.0, }
+  { offset: 0.0, max_offset: 0.0, drag: None, }
+}
+
+///|
+/// 正在拖动滚动条。
+pub fn ScrollHandle::is_dragging(self : ScrollHandle) -> Bool {
+  self.drag is Some(_)
 }
 
 ///|
@@ -193,19 +201,29 @@ fn Div::needs_dispatch_node(self : Div) -> Bool {
 }
 
 ///|
-/// 裁剪子元素的区域：边框以内。不裁剪时为 `None`。
-fn Div::clip_bounds(self : Div, bounds : @scene.Bounds) -> @scene.Bounds? {
+/// 裁剪子元素的区域：边框以内，圆角按边框宽度收缩（与边框内沿一致）。
+/// 不裁剪时为 `None`。
+fn Div::clip_mask(self : Div, bounds : @scene.Bounds) -> @scene.ContentMask? {
   let style = self.style
   if style.overflow_x is Visible && style.overflow_y is Visible {
     return None
   }
   let b = style.border_widths
+  let r = style.corner_radii
   Some(
-    @scene.Bounds::new(
-      bounds.x + b.left,
-      bounds.y + b.top,
-      bounds.width - b.left - b.right,
-      bounds.height - b.top - b.bottom,
+    @scene.ContentMask::new(
+      @scene.Bounds::new(
+        bounds.x + b.left,
+        bounds.y + b.top,
+        bounds.width - b.left - b.right,
+        bounds.height - b.top - b.bottom,
+      ),
+      corner_radii={
+        top_left: (r.top_left - b.top.max(b.left)).max(0.0),
+        top_right: (r.top_right - b.top.max(b.right)).max(0.0),
+        bottom_right: (r.bottom_right - b.bottom.max(b.right)).max(0.0),
+        bottom_left: (r.bottom_left - b.bottom.max(b.left)).max(0.0),
+      },
     ),
   )
 }
@@ -213,11 +231,12 @@ fn Div::clip_bounds(self : Div, bounds : @scene.Bounds) -> @scene.Bounds? {
 ///|
 fn with_optional_mask(
   window : Window,
-  mask : @scene.Bounds?,
+  mask : @scene.ContentMask?,
   f : () -> Unit,
 ) -> Unit {
   match mask {
-    Some(mask) => window.with_content_mask(mask, f)
+    Some(mask) =>
+      window.with_content_mask(mask.bounds, f, corner_radii=mask.corner_radii)
     None => f()
   }
 }
@@ -272,7 +291,7 @@ pub impl Element for Div with fn prepaint(self, bounds, window) {
       None
     }
     let offset = self.update_scroll(bounds, window)
-    with_optional_mask(window, self.clip_bounds(bounds), () => {
+    with_optional_mask(window, self.clip_mask(bounds), () => {
       for child in self.children {
         child.prepaint_at(bounds.x, bounds.y - offset, window)
       }
@@ -366,11 +385,30 @@ pub impl Element for Div with fn paint(self, bounds, window) {
   if ia.focus is Some(handle) && handle.tab_stop {
     window.register_tab_stop(handle.id)
   }
-  with_optional_mask(window, self.clip_bounds(bounds), () => {
+  let clip = self.clip_mask(bounds)
+  with_optional_mask(window, clip, () => {
     for child in self.children {
       child.paint(window)
     }
   })
+  if self.scroll is Some(scroll) &&
+    clip is Some(clip) &&
+    ia.hitbox is Some(hitbox) &&
+    scrollbar_track(clip.bounds) is Some(track) &&
+    scrollbar_thumb(track, bounds.height, scroll) is Some(thumb) {
+    window.paint_quad(
+      thumb,
+      background=@scene.rgba(
+        if scroll.is_dragging() {
+          0x0000007AU
+        } else {
+          0x00000047U
+        },
+      ),
+      corner_radii=@scene.Corners::all(scrollbar_width / 2.0),
+    )
+    register_scrollbar_drag(scroll, track, thumb, hitbox, window)
+  }
   if has_node {
     window.pop_dispatch_node()
   }
@@ -475,4 +513,90 @@ fn Div::register_mouse_listeners(
       }
     })
   }
+}
+
+///|
+/// 滚动条滑块的宽度和到容器边缘的距离（逻辑像素）。滚动条叠在内容上方，
+/// 不占布局空间（与 macOS 的覆盖式滚动条一致）。
+let scrollbar_width : Float = 6.0
+
+///|
+let scrollbar_inset : Float = 3.0
+
+///|
+let scrollbar_min_thumb : Float = 24.0
+
+///|
+/// 滑块可以移动的竖条：裁剪区域右侧，上下各留出 `scrollbar_inset`。
+fn scrollbar_track(clip : @scene.Bounds) -> @scene.Bounds? {
+  let track = @scene.Bounds::new(
+    clip.right() - scrollbar_inset - scrollbar_width,
+    clip.y + scrollbar_inset,
+    scrollbar_width,
+    clip.height - scrollbar_inset * 2.0,
+  )
+  if track.height < scrollbar_min_thumb {
+    None
+  } else {
+    Some(track)
+  }
+}
+
+///|
+/// 滑块位置：长度按可视高度占内容高度的比例，位置按滚动偏移；内容没有超出
+/// 可视区域时为 `None`。
+fn scrollbar_thumb(
+  track : @scene.Bounds,
+  visible_height : Float,
+  scroll : ScrollHandle,
+) -> @scene.Bounds? {
+  guard scroll.max_offset > 0.0 else { return None }
+  let ratio = visible_height / (visible_height + scroll.max_offset)
+  let height = (track.height * ratio).max(scrollbar_min_thumb).min(track.height)
+  let travel = track.height - height
+  let y = track.y + travel * scroll.offset / scroll.max_offset
+  Some(@scene.Bounds::new(track.x, y, track.width, height))
+}
+
+///|
+/// 在滑块上按下开始拖动，移动时按滑块位移换算滚动偏移（鼠标移出容器也跟随），
+/// 松开结束。按下滑块的事件在捕获阶段被消费，不会传给下面的内容。
+fn register_scrollbar_drag(
+  scroll : ScrollHandle,
+  track : @scene.Bounds,
+  thumb : @scene.Bounds,
+  hitbox : HitboxId,
+  window : Window,
+) -> Unit {
+  window.on_mouse_event((event, phase, window, _) => {
+    guard phase is Capture else { return }
+    match event {
+      Down(e) if e.button is Left &&
+        window.is_hovered(hitbox) &&
+        thumb.contains(e.position.x, e.position.y) => {
+        scroll.drag = Some(e.position.y - thumb.y)
+        window.refresh()
+        window.stop_propagation()
+      }
+      Move(e) =>
+        if scroll.drag is Some(grab) {
+          let travel = track.height - thumb.height
+          if travel > 0.0 {
+            let top = (e.position.y - grab - track.y).max(0.0).min(travel)
+            let offset = top / travel * scroll.max_offset
+            if offset != scroll.offset {
+              scroll.offset = offset
+              window.refresh()
+            }
+          }
+          window.stop_propagation()
+        }
+      Up(e) if e.button is Left && scroll.drag is Some(_) => {
+        scroll.drag = None
+        window.refresh()
+        window.stop_propagation()
+      }
+      _ => ()
+    }
+  })
 }

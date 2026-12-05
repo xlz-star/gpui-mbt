@@ -386,7 +386,7 @@ pub fn TextSystem::paint(
   y : Float,
   scale : Float,
   color : @scene.Rgba,
-  content_mask~ : @scene.Bounds = @scene.unbounded,
+  content_mask~ : @scene.ContentMask = @scene.unmasked,
 ) -> Unit {
   for line in layout.lines {
     let origin = (x - line.x * scale, y + line.baseline * scale)

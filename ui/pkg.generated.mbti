@@ -380,6 +380,7 @@ pub(all) struct ResolvedText {
 }
 
 type ScrollHandle
+pub fn ScrollHandle::is_dragging(Self) -> Bool
 pub fn ScrollHandle::max_offset(Self) -> Float
 pub fn ScrollHandle::new() -> Self
 pub fn ScrollHandle::offset(Self) -> Float
@@ -483,7 +484,7 @@ pub fn Window::accepts_text_input(Self) -> Bool
 pub fn Window::app(Self) -> App
 pub fn Window::atlas(Self) -> @scene.Atlas
 pub fn Window::blur(Self) -> Unit
-pub fn Window::content_mask(Self) -> @scene.Bounds
+pub fn Window::content_mask(Self) -> @scene.ContentMask
 pub fn Window::cursor_style(Self) -> CursorStyle
 pub fn Window::dispatch_action(Self, Action) -> Bool
 pub fn Window::dispatch_ime_commit(Self, String) -> Unit
@@ -520,7 +521,7 @@ pub fn[V : Render] Window::set_root(Self, Entity[V]) -> Unit
 pub fn Window::stop_propagation(Self) -> Unit
 pub fn Window::text_style(Self) -> ResolvedText
 pub fn Window::text_system(Self) -> @text.TextSystem
-pub fn Window::with_content_mask(Self, @scene.Bounds, () -> Unit) -> Unit
+pub fn Window::with_content_mask(Self, @scene.Bounds, () -> Unit, corner_radii? : @scene.Corners) -> Unit
 pub fn Window::with_element_id(Self, String?, () -> Unit) -> Unit
 pub fn Window::with_text_style(Self, TextRefinement, () -> Unit) -> Unit
 

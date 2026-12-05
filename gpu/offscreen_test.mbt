@@ -27,7 +27,9 @@ test "离屏渲染：颜色按 sRGB 原值输出，内容遮罩外不绘制，�
     @scene.Quad::new(
       @scene.Bounds::new(2.0, 2.0, 12.0, 12.0),
       background=@scene.rgb(0xFF8000U),
-      content_mask=@scene.Bounds::new(0.0, 0.0, 8.0, 32.0),
+      content_mask=@scene.ContentMask::new(
+        @scene.Bounds::new(0.0, 0.0, 8.0, 32.0),
+      ),
     ),
   )
   // 50% 白色叠在黑色上
@@ -98,7 +100,9 @@ test "离屏渲染文字：字形从图集取样绘制，内容遮罩外的字�
     4.0,
     2.0,
     @scene.rgb(0x000000U),
-    content_mask=@scene.Bounds::new(0.0, 0.0, 128.0, 64.0),
+    content_mask=@scene.ContentMask::new(
+      @scene.Bounds::new(0.0, 0.0, 128.0, 64.0),
+    ),
   )
   assert_true(atlas.page_count() == 1)
   let rgba = @gpu.render_offscreen(
@@ -111,4 +115,38 @@ test "离屏渲染文字：字形从图集取样绘制，内容遮罩外的字�
   let white = (255, 255, 255)
   assert_true(ink(rgba, 256, 0, 128, 0, 64, white) > 100)
   assert_eq(ink(rgba, 256, 128, 256, 0, 64, white), 0)
+}
+
+///|
+test "离屏渲染：圆角内容遮罩裁掉角上的像素，圆弧处按覆盖率抗锯齿" {
+  let scene = @scene.Scene::new()
+  let mask = @scene.ContentMask::new(
+    @scene.Bounds::new(0.0, 0.0, 32.0, 32.0),
+    corner_radii=@scene.Corners::all(12.0),
+  )
+  scene.insert_quad(
+    @scene.Quad::new(
+      @scene.Bounds::new(0.0, 0.0, 32.0, 32.0),
+      background=@scene.rgb(0xFF0000U),
+      content_mask=mask,
+    ),
+  )
+  let rgba = @gpu.render_offscreen(
+    scene,
+    @scene.Atlas::new(),
+    @scene.rgb(0x000000U),
+    32U,
+    32U,
+  )
+  // 四个角在圆角外，保持背景色
+  for corner in [(0, 0), (31, 0), (0, 31), (31, 31)] {
+    assert_true(near(pixel(rgba, 32, corner.0, corner.1), (0, 0, 0)))
+  }
+  // 圆角内和边的中点被绘制
+  assert_true(near(pixel(rgba, 32, 16, 16), (0xFF, 0, 0)))
+  assert_true(near(pixel(rgba, 32, 0, 16), (0xFF, 0, 0)))
+  assert_true(near(pixel(rgba, 32, 16, 0), (0xFF, 0, 0)))
+  // 圆弧上的像素按覆盖率混合
+  let (r, _, _) = pixel(rgba, 32, 3, 3)
+  assert_true(r > 0 && r < 0xFF)
 }

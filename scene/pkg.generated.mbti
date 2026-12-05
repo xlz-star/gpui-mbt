@@ -14,6 +14,8 @@ pub let transparent : Rgba
 
 pub let unbounded : Bounds
 
+pub let unmasked : ContentMask
+
 // Errors
 
 // Types and methods
@@ -50,6 +52,15 @@ pub fn Bounds::new(Float, Float, Float, Float) -> Self
 pub fn Bounds::right(Self) -> Float
 
 #derive(Eq, @debug.Debug)
+pub(all) struct ContentMask {
+  bounds : Bounds
+  corner_radii : Corners
+}
+pub fn ContentMask::intersect(Self, Self) -> Self
+pub fn ContentMask::new(Bounds, corner_radii? : Corners) -> Self
+pub fn ContentMask::scale(Self, Float) -> Self
+
+#derive(Eq, @debug.Debug)
 pub(all) struct Corners {
   top_left : Float
   top_right : Float
@@ -70,7 +81,7 @@ pub fn Edges::all(Float) -> Self
 #derive(Eq, @debug.Debug)
 pub(all) struct MonochromeSprite {
   bounds : Bounds
-  content_mask : Bounds
+  content_mask : ContentMask
   color : Rgba
   tile : AtlasTile
 }
@@ -92,13 +103,13 @@ pub(all) enum PrimitiveKind {
 #derive(Eq, @debug.Debug)
 pub(all) struct Quad {
   bounds : Bounds
-  content_mask : Bounds
+  content_mask : ContentMask
   background : Rgba
   border_color : Rgba
   corner_radii : Corners
   border_widths : Edges
 }
-pub fn Quad::new(Bounds, background? : Rgba, border_color? : Rgba, corner_radii? : Corners, border_widths? : Edges, content_mask? : Bounds) -> Self
+pub fn Quad::new(Bounds, background? : Rgba, border_color? : Rgba, corner_radii? : Corners, border_widths? : Edges, content_mask? : ContentMask) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct Rgba {
@@ -124,11 +135,11 @@ pub fn Scene::sprites(Self) -> ArrayView[MonochromeSprite]
 pub(all) struct Shadow {
   bounds : Bounds
   corner_radii : Corners
-  content_mask : Bounds
+  content_mask : ContentMask
   color : Rgba
   blur_radius : Float
 }
-pub fn Shadow::new(Bounds, Rgba, blur_radius? : Float, corner_radii? : Corners, content_mask? : Bounds) -> Self
+pub fn Shadow::new(Bounds, Rgba, blur_radius? : Float, corner_radii? : Corners, content_mask? : ContentMask) -> Self
 pub fn Shadow::visible_bounds(Self) -> Bounds
 
 // Type aliases

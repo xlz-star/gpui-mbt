@@ -139,7 +139,7 @@ pub fn Window::insert_hitbox(
   cursor? : CursorStyle,
 ) -> HitboxId {
   self.hitboxes.push({
-    bounds: bounds.intersect(self.content_mask()),
+    bounds: bounds.intersect(self.content_mask().bounds),
     occlude,
     cursor,
   })

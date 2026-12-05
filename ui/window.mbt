@@ -55,7 +55,7 @@ struct Window {
   mut removed_layout_nodes : Int32
   /// 本帧测量叶子的测量函数，按 chicle 节点编号
   measures : @hashmap.HashMap[Int32, MeasureFn]
-  content_masks : Array[@scene.Bounds]
+  content_masks : Array[@scene.ContentMask]
   text_styles : Array[ResolvedText]
   // ---- 每帧重建的交互数据，事件分发时使用上一帧的结果 ----
   hitboxes : Array[Hitbox]
@@ -197,7 +197,9 @@ fn Window::draw_frame(
   self.scale = scale
   self.begin_layout_frame()
   self.content_masks.clear()
-  self.content_masks.push(@scene.Bounds::new(0.0, 0.0, width, height))
+  self.content_masks.push(
+    @scene.ContentMask::new(@scene.Bounds::new(0.0, 0.0, width, height)),
+  )
   self.text_styles.clear()
   self.text_styles.push(default_text)
   self.begin_interaction_frame()
@@ -313,20 +315,29 @@ pub fn Window::with_text_style(
 
 ///|
 /// 当前的裁剪区域（逻辑像素）。
-pub fn Window::content_mask(self : Window) -> @scene.Bounds {
+pub fn Window::content_mask(self : Window) -> @scene.ContentMask {
   self.content_masks[self.content_masks.length() - 1]
 }
 
 ///|
-/// 把裁剪区域缩小到与 `mask` 的交集后执行 `f`。
+/// 把裁剪区域缩小到与 `mask`（四角半径为 `corner_radii` 的圆角矩形）的交集后
+/// 执行 `f`。
 pub fn Window::with_content_mask(
   self : Window,
   mask : @scene.Bounds,
   f : () -> Unit,
+  corner_radii~ : @scene.Corners = @scene.Corners::all(0.0),
 ) -> Unit {
-  self.content_masks.push(self.content_mask().intersect(mask))
+  self.content_masks.push(
+    self.content_mask().intersect(@scene.ContentMask::new(mask, corner_radii~)),
+  )
   f()
   self.content_masks.pop() |> ignore
+}
+
+///|
+fn Window::device_mask(self : Window) -> @scene.ContentMask {
+  self.content_mask().scale(self.scale)
 }
 
 ///|
@@ -359,7 +370,7 @@ pub fn Window::paint_quad(
   let s = self.scale
   self.scene.insert_quad({
     bounds: self.device(bounds),
-    content_mask: self.device(self.content_mask()),
+    content_mask: self.device_mask(),
     background,
     border_color,
     corner_radii: self.device_corners(corner_radii),
@@ -389,7 +400,7 @@ pub fn Window::paint_shadow(
   self.scene.insert_shadow({
     bounds: self.device(shadow_bounds),
     corner_radii: self.device_corners(corner_radii),
-    content_mask: self.device(self.content_mask()),
+    content_mask: self.device_mask(),
     color: shadow.color,
     blur_radius: shadow.blur * self.scale,
   })
@@ -412,6 +423,6 @@ pub fn Window::paint_text(
     y * self.scale,
     self.scale,
     color,
-    content_mask=self.device(self.content_mask()),
+    content_mask=self.device_mask(),
   )
 }

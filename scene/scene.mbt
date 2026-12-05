@@ -3,8 +3,8 @@
 #derive(Eq, Debug)
 pub(all) struct Quad {
   bounds : Bounds
-  /// 只有落在该矩形内的像素会被绘制。
-  content_mask : Bounds
+  /// 只有落在遮罩内的像素会被绘制。
+  content_mask : ContentMask
   background : Rgba
   border_color : Rgba
   corner_radii : Corners
@@ -18,7 +18,7 @@ pub fn Quad::new(
   border_color~ : Rgba = transparent,
   corner_radii~ : Corners = Corners::all(0.0),
   border_widths~ : Edges = Edges::all(0.0),
-  content_mask~ : Bounds = unbounded,
+  content_mask~ : ContentMask = unmasked,
 ) -> Quad {
   {
     bounds,
@@ -36,7 +36,7 @@ pub fn Quad::new(
 pub(all) struct Shadow {
   bounds : Bounds
   corner_radii : Corners
-  content_mask : Bounds
+  content_mask : ContentMask
   color : Rgba
   blur_radius : Float
 }
@@ -47,7 +47,7 @@ pub fn Shadow::new(
   color : Rgba,
   blur_radius~ : Float = 0.0,
   corner_radii~ : Corners = Corners::all(0.0),
-  content_mask~ : Bounds = unbounded,
+  content_mask~ : ContentMask = unmasked,
 ) -> Shadow {
   { bounds, corner_radii, content_mask, color, blur_radius, }
 }
@@ -64,7 +64,7 @@ pub fn Shadow::visible_bounds(self : Shadow) -> Bounds {
 #derive(Eq, Debug)
 pub(all) struct MonochromeSprite {
   bounds : Bounds
-  content_mask : Bounds
+  content_mask : ContentMask
   color : Rgba
   tile : AtlasTile
 }
@@ -126,7 +126,7 @@ fn Scene::push_batch(self : Scene, kind : PrimitiveKind, index : Int32) -> Unit 
 ///|
 /// 追加一个矩形；完全被遮罩裁掉的直接丢弃。
 pub fn Scene::insert_quad(self : Scene, quad : Quad) -> Unit {
-  if quad.bounds.intersect(quad.content_mask).is_empty() {
+  if quad.bounds.intersect(quad.content_mask.bounds).is_empty() {
     return
   }
   self.push_batch(Quad, self.quads.length())
@@ -136,7 +136,7 @@ pub fn Scene::insert_quad(self : Scene, quad : Quad) -> Unit {
 ///|
 /// 追加一个阴影；完全被遮罩裁掉的直接丢弃。
 pub fn Scene::insert_shadow(self : Scene, shadow : Shadow) -> Unit {
-  if shadow.visible_bounds().intersect(shadow.content_mask).is_empty() {
+  if shadow.visible_bounds().intersect(shadow.content_mask.bounds).is_empty() {
     return
   }
   self.push_batch(Shadow, self.shadows.length())
@@ -146,7 +146,7 @@ pub fn Scene::insert_shadow(self : Scene, shadow : Shadow) -> Unit {
 ///|
 /// 追加一个单色精灵；完全被遮罩裁掉的直接丢弃。
 pub fn Scene::insert_sprite(self : Scene, sprite : MonochromeSprite) -> Unit {
-  if sprite.bounds.intersect(sprite.content_mask).is_empty() {
+  if sprite.bounds.intersect(sprite.content_mask.bounds).is_empty() {
     return
   }
   self.push_batch(MonochromeSprite(sprite.tile.page), self.sprites.length())
