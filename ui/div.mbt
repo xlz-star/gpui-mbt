@@ -7,11 +7,14 @@ struct ScrollHandle {
   mut max_offset : Float
   /// 拖动滚动条时，按下点在滑块里的纵向位置；没在拖动时为 `None`。
   mut drag : Float?
+  /// 虚拟列表用（见 `uniform_list`）：上一帧可视区域顶边在行内容里的位置减去
+  /// 滚动偏移。还没画过时为 `None`，按负的上边框加上内边距算
+  mut rows_view_top : Float?
 }
 
 ///|
 pub fn ScrollHandle::new() -> ScrollHandle {
-  { offset: 0.0, max_offset: 0.0, drag: None, }
+  { offset: 0.0, max_offset: 0.0, drag: None, rows_view_top: None, }
 }
 
 ///|

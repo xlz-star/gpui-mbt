@@ -342,57 +342,88 @@ fn sparkline(values : Array[Float], color : @scene.Rgba) -> @ui.Canvas {
 }
 
 ///|
+/// 活动列表的条数：虚拟列表只构建滚到可见范围里的几行。
+let activity_count : Int32 = 10000
+
+///|
+/// 活动列表的作者：头像底色、头像上的字和名字，按行号轮流用。
+let activity_authors : Array[(UInt32, String, String)] = [
+  (0x2563EBU, "林", "林晓"),
+  (0x16A34AU, "陈", "陈一"),
+  (0xF59E0BU, "王", "王悦"),
+  (0xDB2777U, "张", "张弛"),
+  (0x7C3AEDU, "李", "李想"),
+]
+
+///|
 fn activity_card(scroll : @ui.ScrollHandle) -> @ui.Div {
-  let avatars = [0x2563EBU, 0x16A34AU, 0xF59E0BU, 0xDB2777U, 0x7C3AEDU]
-  let list = @ui.div().flex_1().flex_col().overflow_y_scroll(scroll)
-  for i in 0..<20 {
-    list.child(
-      @ui.div()
-      .flex_none()
-      .flex_row()
-      .items_center()
-      .gap(12.0)
-      .py(10.0)
-      .border_b(1.0)
-      .border_color(@scene.rgb(0xF1F5F9U))
-      .child(
-        @ui.div()
-        .size(32.0)
-        .flex_none()
-        .rounded(16.0)
-        .bg(@scene.rgb(avatars[i % avatars.length()]))
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .text_color(@scene.rgb(0xFFFFFFU))
-        .font_weight(700)
-        .child("\{i + 1}"),
-      )
-      .child(
-        @ui.div()
-        .flex_1()
-        .flex_col()
-        .child(
-          @ui.div().font_weight(600).child("提交了第 \{i + 1} 个变更"),
-        )
-        .child(
-          @ui.div()
-          .text_size(12.0)
-          .text_color(@scene.rgb(0x94A3B8U))
-          .child("feat: 元素树、flex 布局与滚动 · \{i + 2} 分钟前"),
-        ),
-      ),
-    )
-    |> ignore
-  }
   card()
   .flex_1()
   .min_h(0.0)
   .flex_col()
   .child(
-    @ui.div().text_size(16.0).font_weight(700).mb(4.0).child("最近活动"),
+    @ui.div()
+    .flex_row()
+    .items_center()
+    .justify_between()
+    .mb(4.0)
+    .child(@ui.div().text_size(16.0).font_weight(700).child("最近活动"))
+    .child(
+      @ui.div()
+      .text_size(12.0)
+      .text_color(@scene.rgb(0x94A3B8U))
+      .child("共 10,000 条"),
+    ),
   )
-  .child(list)
+  .child(
+    @ui.div().flex_1()
+    |> @ui.uniform_list(scroll, activity_count, 58.0, (start, end) => {
+      Array::makei(end - start, i => activity_row(start + i))
+    }),
+  )
+}
+
+///|
+/// 活动列表的第 `i` 行。
+fn activity_row(i : Int32) -> @ui.Div {
+  let (avatar, initial, name) = activity_authors[i % activity_authors.length()]
+  @ui.div()
+  .h_full()
+  .flex_row()
+  .items_center()
+  .gap(12.0)
+  .border_b(1.0)
+  .border_color(@scene.rgb(0xF1F5F9U))
+  .child(
+    @ui.div()
+    .size(32.0)
+    .flex_none()
+    .rounded(16.0)
+    .bg(@scene.rgb(avatar))
+    .flex_row()
+    .items_center()
+    .justify_center()
+    .text_color(@scene.rgb(0xFFFFFFU))
+    .text_size(13.0)
+    .font_weight(700)
+    .child(initial),
+  )
+  .child(
+    @ui.div()
+    .flex_1()
+    .flex_col()
+    .child(
+      @ui.div()
+      .font_weight(600)
+      .child("\{name} 提交了第 \{i + 1} 个变更"),
+    )
+    .child(
+      @ui.div()
+      .text_size(12.0)
+      .text_color(@scene.rgb(0x94A3B8U))
+      .child("feat: 元素树、flex 布局与滚动 · \{i + 2} 分钟前"),
+    ),
+  )
 }
 
 ///|

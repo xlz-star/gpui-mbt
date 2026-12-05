@@ -84,6 +84,8 @@ pub fn svg(String) -> Svg
 
 pub fn text(String) -> Text
 
+pub fn[E : IntoElement] uniform_list(Div, ScrollHandle, Int32, Float, (Int32, Int32) -> Array[E]) -> AnyElement
+
 pub fn[V : Render] view(Entity[V]) -> AnyElement
 
 pub fn[E : IntoElement] with_animation(E, String, Animation, (E, Float) -> E) -> AnyElement
