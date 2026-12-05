@@ -19,6 +19,7 @@ pub(all) enum IconName {
   Brain
   Check
   ChevronDown
+  ChevronLeft
   ChevronRight
   ChevronUp
   Circle
@@ -34,6 +35,7 @@ pub(all) enum IconName {
   FileText
   Folder
   FolderOpen
+  FolderPlus
   GitBranch
   GitCommitHorizontal
   ListTodo
@@ -44,6 +46,7 @@ pub(all) enum IconName {
   Paperclip
   Pencil
   Plus
+  RefreshCw
   Search
   Settings
   Shield
