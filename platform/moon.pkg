@@ -7,6 +7,7 @@ import {
   "Milky2018/window/macos",
   "moonbit-community/clipboard",
   "Milky2018/windowing",
+  "moonbitlang/core/env",
 }
 
 supported_targets = "native"

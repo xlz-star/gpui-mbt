@@ -32,7 +32,23 @@ priv struct Host {
   mut ime_enabled : Bool
   /// 上次上报给输入法的光标矩形（逻辑像素）
   mut ime_area : @scene.Bounds?
+  /// 设置了环境变量 `GPUI_MBT_TRACE_LATENCY` 时统计输入到呈现的延迟
+  trace : LatencyTrace?
 }
+
+///|
+/// 输入延迟统计：从输入事件让窗口变脏，到这一帧画完、交给系统合成器（`present`
+/// 返回）。之后还要等合成器在下一次垂直同步时上屏，不在统计范围内。
+priv struct LatencyTrace {
+  /// 还没画出来的最早一次输入的时间
+  mut pending : Double?
+  /// (输入到画完元素树, 输入到 present 返回)，毫秒
+  samples : Array[(Double, Double)]
+}
+
+///|
+/// 每攒够这么多次就打印一次统计。
+let latency_report_every : Int32 = 30
 
 ///|
 /// 打开一个窗口并运行事件循环，直到窗口关闭。`init` 在窗口创建后调用，
@@ -58,6 +74,11 @@ pub fn run(
     cursor: Arrow,
     ime_enabled: false,
     ime_area: None,
+    trace: if @env.get_env_var("GPUI_MBT_TRACE_LATENCY") is Some(_) {
+      Some({ pending: None, samples: [], })
+    } else {
+      None
+    },
   })
 }
 
@@ -144,6 +165,13 @@ impl @macos.ApplicationHandler for Host with fn window_event(
     y: Float::from_double(p.y) / scale,
   }
   let modifiers = window.modifiers()
+  let was_dirty = window.is_dirty()
+  let is_input = event
+    is (KeyboardInput(_, _, _)
+    | Ime(_)
+    | PointerButton(_, _, _, _, _)
+    | PointerMoved(_, _, _, _)
+    | MouseWheel(_, _, _))
   match event {
     CloseRequested => self.shutdown(event_loop)
     SurfaceResized(_) | ScaleFactorChanged(_, _) => {
@@ -218,6 +246,19 @@ impl @macos.ApplicationHandler for Host with fn window_event(
   }
   self.sync_cursor(native, window)
   self.sync_ime(native, window)
+  if self.trace is Some(trace) &&
+    is_input &&
+    !was_dirty &&
+    window.is_dirty() &&
+    trace.pending is None {
+    trace.pending = Some(macos_now_ms())
+  }
+  // 输入法事件在 keyDown 的 interpretKeyEvents 里同步送来，之后 AppKit 不一定
+  // 及时回到绘制阶段（日志里的 IMKCFRunLoopWakeUpReliable 错误），按 setNeedsDisplay
+  // 等重绘平均要多等半帧。这里直接画出来。
+  if event is Ime(_) && window.is_dirty() {
+    self.redraw(event_loop, native, window, renderer)
+  }
 }
 
 ///|
@@ -237,11 +278,33 @@ fn Host::redraw(
     scale,
   )
   |> ignore
+  let rendered = macos_now_ms()
   native.pre_present_notify()
   renderer.draw(window.scene(), window.atlas(), self.options.background) catch {
     err => self.fail(event_loop, err)
   }
+  if self.trace is Some(trace) && trace.pending is Some(input) {
+    trace.pending = None
+    trace.samples.push((rendered - input, macos_now_ms() - input))
+    if trace.samples.length() % latency_report_every == 0 {
+      trace.report()
+    }
+  }
   self.schedule(event_loop, window)
+}
+
+///|
+fn LatencyTrace::report(self : LatencyTrace) -> Unit {
+  let stat = (values : Array[Double]) => {
+    let sorted = values.copy()
+    sorted.sort()
+    let n = sorted.length()
+    let f = (ms : Double) => ((ms * 10.0).round() / 10.0).to_string()
+    "p50 \{f(sorted[n / 2])} ms, p95 \{f(sorted[n * 95 / 100])} ms, max \{f(sorted[n - 1])} ms"
+  }
+  println(
+    "gpui-mbt 输入延迟（\{self.samples.length()} 次）：到画完 \{stat(self.samples.map(s => s.0))}；到 present 返回 \{stat(self.samples.map(s => s.1))}",
+  )
 }
 
 ///|

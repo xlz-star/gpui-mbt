@@ -88,3 +88,6 @@ library through the `wgpu_mbt` prebuild hook (needs Node.js).
 The module is built as a workspace (`moon.work`) so that `vendor/chicle` and
 `vendor/window` replace the registry versions; built executables land under
 `_build/native/<mode>/build/local/gpui-mbt/examples/`.
+
+Set `GPUI_MBT_TRACE_LATENCY=1` to print input-to-present latency statistics
+every 30 input frames.
