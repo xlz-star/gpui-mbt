@@ -75,17 +75,18 @@ fn App::deliver_background(
 }
 
 ///|
-/// 把已经完成的后台任务交给回调，返回交付了几个。不等待；平台层在事件循环
-/// 空闲前调用。
+/// 把已经完成的后台任务交给回调，把消息流里已有的消息交给 `listen` 登记的
+/// 回调，返回交付了几项。不等待；平台层在事件循环空闲前调用。
 pub fn App::poll_background(self : App) -> Int32 {
-  guard self.background is Some(executor) else { return 0 }
   let mut delivered = 0
-  while executor.try_next() is Some((id, job)) {
-    if self.deliver_background(id, job) {
-      delivered += 1
+  if self.background is Some(executor) {
+    while executor.try_next() is Some((id, job)) {
+      if self.deliver_background(id, job) {
+        delivered += 1
+      }
     }
   }
-  delivered
+  delivered + self.poll_streams()
 }
 
 ///|
@@ -96,4 +97,77 @@ pub fn App::wait_background(self : App) -> Unit {
   while executor.wait_next() is Some((id, job)) {
     self.deliver_background(id, job) |> ignore
   }
+}
+
+///|
+/// `App::listen` 登记的一个消息流。
+priv struct StreamListener {
+  stream : @background.Stream
+  on_message : (Bytes, App) -> Unit
+  on_finished : (Int32, App) -> Unit
+}
+
+///|
+/// 收听消息流：每条消息在主线程的一次更新中交给 `on_message`，流结束时调用
+/// `on_finished`（参数是结束码），之后不再收听。窗口程序里由平台层在事件循环
+/// 空闲前交付（`poll_background`）；`wait_background` 不等消息流。
+pub fn App::listen(
+  self : App,
+  stream : @background.Stream,
+  on_message : (Bytes, App) -> Unit,
+  on_finished~ : (Int32, App) -> Unit = (_, _) => (),
+) -> Unit {
+  self.streams.push({ stream, on_message, on_finished, })
+}
+
+///|
+/// 同 `App::listen`，回调在本实体的更新中调用；实体已经释放时丢弃消息。
+pub fn[T] Context::listen(
+  self : Context[T],
+  stream : @background.Stream,
+  on_message : (T, Bytes, Context[T]) -> Unit,
+  on_finished~ : (T, Int32, Context[T]) -> Unit = (_, _, _) => (),
+) -> Unit {
+  let this = self.weak_entity()
+  self.app.listen(
+    stream,
+    (bytes, app) => {
+      if this.upgrade() is Some(this) {
+        this.update(app, (state, cx) => on_message(state, bytes, cx))
+      }
+    },
+    on_finished=(code, app) => {
+      if this.upgrade() is Some(this) {
+        this.update(app, (state, cx) => on_finished(state, code, cx))
+      }
+    },
+  )
+}
+
+///|
+/// 交付消息流里已有的消息，结束的流不再收听。返回交付了几项。
+fn App::poll_streams(self : App) -> Int32 {
+  guard !self.streams.is_empty() else { return 0 }
+  let mut delivered = 0
+  let finished = []
+  // 回调里可能登记新的流，按这一刻的列表交付
+  for listener in self.streams.copy() {
+    while listener.stream.try_recv() is Some(event) {
+      delivered += 1
+      match event {
+        Message(bytes) => self.update(() => (listener.on_message)(bytes, self))
+        Finished(code) => {
+          finished.push(listener)
+          self.update(() => (listener.on_finished)(code, self))
+          break
+        }
+      }
+    }
+  }
+  if !finished.is_empty() {
+    self.streams.retain(listener => {
+      !finished.iter().any(done => physical_equal(done, listener))
+    })
+  }
+  delivered
 }

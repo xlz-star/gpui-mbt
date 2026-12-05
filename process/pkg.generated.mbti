@@ -1,0 +1,30 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "local/gpui-mbt/process"
+
+import {
+  "local/gpui-mbt/background",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn spawn(String, Array[String], cwd? : String) -> Child raise ProcessError
+
+// Errors
+#derive(@debug.Debug)
+pub(all) suberror ProcessError {
+  ProcessError(String)
+}
+
+// Types and methods
+type Child
+pub fn Child::close_stdin(Self) -> Unit
+pub fn Child::kill(Self) -> Unit
+pub fn Child::pid(Self) -> Int32
+pub fn Child::stderr(Self) -> @background.Stream
+pub fn Child::stdout(Self) -> @background.Stream
+pub fn Child::write(Self, Bytes) -> Unit raise ProcessError
+pub fn Child::write_line(Self, String) -> Unit raise ProcessError
+
+// Type aliases
+
+// Traits

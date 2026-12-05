@@ -319,6 +319,11 @@ pub fn Div::border(self : Div, width : Float) -> Div {
 }
 
 ///|
+pub fn Div::border_t(self : Div, width : Float) -> Div {
+  self.update(s => s.border_widths = { ..s.border_widths, top: width, })
+}
+
+///|
 pub fn Div::border_b(self : Div, width : Float) -> Div {
   self.update(s => s.border_widths = { ..s.border_widths, bottom: width, })
 }

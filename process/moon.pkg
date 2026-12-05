@@ -1,0 +1,14 @@
+import {
+  "local/gpui-mbt/background",
+  "moonbitlang/core/encoding/utf8",
+}
+
+import {
+  "local/gpui-mbt/process",
+} for "test"
+
+supported_targets = "native"
+
+options(
+  "native-stub": [ "process.c" ],
+)

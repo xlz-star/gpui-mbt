@@ -127,6 +127,7 @@ type App
 pub fn App::bind_keys(Self, Array[KeyBinding]) -> Unit
 pub fn[E] App::emit(Self, EventEmitter[E], E) -> Unit
 pub fn App::focus_handle(Self) -> FocusHandle
+pub fn App::listen(Self, @background.Stream, (Bytes, Self) -> Unit, on_finished? : (Int32, Self) -> Unit) -> Unit
 pub fn App::new() -> Self
 pub fn[T] App::new_entity(Self, (Context[T]) -> T) -> Entity[T]
 pub fn App::now(Self) -> Double
@@ -185,6 +186,7 @@ pub fn[T, E] Context::emit(Self[T], EventEmitter[E], E) -> Unit
 pub fn[T] Context::entity(Self[T]) -> Entity[T]
 pub fn[T] Context::focus_handle(Self[T]) -> FocusHandle
 pub fn[T] Context::handler(Self[T], (T, Window, Self[T]) -> Unit) -> (Window, App) -> Unit
+pub fn[T] Context::listen(Self[T], @background.Stream, (T, Bytes, Self[T]) -> Unit, on_finished? : (T, Int32, Self[T]) -> Unit) -> Unit
 pub fn[T, E] Context::listener(Self[T], (T, E, Window, Self[T]) -> Unit) -> (E, Window, App) -> Unit
 pub fn[T, U] Context::new_entity(Self[T], (Self[U]) -> U) -> Entity[U]
 pub fn[T] Context::notify(Self[T]) -> Unit
@@ -221,6 +223,7 @@ pub fn Div::border(Self, Float) -> Self
 pub fn Div::border_b(Self, Float) -> Self
 pub fn Div::border_color(Self, @scene.Rgba) -> Self
 pub fn Div::border_r(Self, Float) -> Self
+pub fn Div::border_t(Self, Float) -> Self
 pub fn Div::bottom(Self, Float) -> Self
 pub fn[E : IntoElement] Div::child(Self, E) -> Self
 pub fn[E : IntoElement] Div::children(Self, Array[E]) -> Self

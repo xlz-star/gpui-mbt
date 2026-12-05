@@ -21,6 +21,17 @@ pub fn Executor::wait_next(Self) -> (TaskId, Job)?
 type Job
 pub fn Job::run_now(Self) -> Unit
 
+type Stream
+pub fn Stream::try_recv(Self) -> StreamEvent?
+pub fn Stream::wait_ready(Self) -> Unit
+pub fn Stream::wait_recv(Self) -> StreamEvent
+
+#derive(Eq, @debug.Debug)
+pub(all) enum StreamEvent {
+  Message(Bytes)
+  Finished(Int32)
+}
+
 #derive(Eq, Hash, @debug.Debug)
 pub struct TaskId(Int64)
 

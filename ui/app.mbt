@@ -52,6 +52,8 @@ struct App {
     @background.TaskId,
     (@background.Job, App) -> Unit,
   ]
+  /// 正在收听的消息流，按登记顺序，见 `App::listen`
+  streams : Array[StreamListener]
 }
 
 ///|
@@ -74,6 +76,7 @@ pub fn App::new() -> App {
     clock: () => @bench.monotonic_clock_end(start) / 1000.0,
     background: None,
     background_callbacks: @hashmap.HashMap([]),
+    streams: [],
   }
   app.bind_keys(text_input_bindings())
   app
