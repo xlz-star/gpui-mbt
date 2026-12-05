@@ -42,6 +42,84 @@ fn fonts() -> @ui.App {
 }
 
 ///|
+test "flex 行里带 max_w 的气泡：文字按最大宽度折行，高度算上折出来的行" {
+  let app = fonts()
+  let long = "用 Markdown 简单介绍 MoonBit：一个二级标题，三条带粗体和行内代码的列表，一个三行的表格，一个 moonbit 代码块。不要调用任何工具。"
+  let window = draw(
+    @ui.div()
+    .w(900.0)
+    .flex_col()
+    .child(
+      @ui.div()
+      .flex_row()
+      .justify_end()
+      .child(
+        @ui.div()
+        .max_w(600.0)
+        .px(14.0)
+        .py(10.0)
+        .line_height(22.0)
+        .bg(color(1))
+        .child(long),
+      ),
+    ),
+    width=1000.0,
+    height=600.0,
+    app~,
+  )
+  let style = { ..@ui.default_text.style, line_height: 22.0, }
+  let wrapped = app.text_system().layout(long, style, wrap_width=572.0)
+  assert_true(wrapped.line_count() > 1)
+  let bubble = bounds_of(window, color(1))
+  assert_true(bubble.width <= 600.0)
+  assert_eq(bubble.height, wrapped.height() + 20.0)
+  // 靠右
+  assert_eq(bubble.x + bubble.width, 900.0)
+}
+
+///|
+test "w_full + max_w 的纵向容器：子项按夹住后的宽度量高度，折行的行撑高整行" {
+  let app = fonts()
+  let long = "I need to write this in Chinese, include the required line, and lay out a table with three data rows, followed by a moonbit code block."
+  let window = draw(
+    @ui.div()
+    .size_full()
+    .flex_col()
+    .child(
+      @ui.div()
+      .w_full()
+      .max_w(800.0)
+      .self_center()
+      .flex_col()
+      .gap(16.0)
+      .px(24.0)
+      .child(
+        @ui.div()
+        .flex_row()
+        .items_start()
+        .gap(8.0)
+        .line_height(18.0)
+        .bg(color(1))
+        .child(@ui.div().flex_none().size(14.0))
+        .child(@ui.div().flex_1().bg(color(2)).child(long)),
+      )
+      .child(@ui.div().h(10.0).bg(color(3))),
+    ),
+    width=1000.0,
+    height=600.0,
+    app~,
+  )
+  let row = bounds_of(window, color(1))
+  let text = bounds_of(window, color(2))
+  // 内容宽 800 - 48，文字宽 752 - 14 - 8
+  assert_eq(row.width, 752.0)
+  assert_eq(text.width, 730.0)
+  assert_true(text.height > 18.0)
+  assert_eq(row.height, text.height)
+  assert_eq(bounds_of(window, color(3)).y, row.y + row.height + 16.0)
+}
+
+///|
 test "横向 flex：固定宽度侧栏 + flex_1 内容区，内边距和间距生效" {
   let window = draw(
     @ui.div()

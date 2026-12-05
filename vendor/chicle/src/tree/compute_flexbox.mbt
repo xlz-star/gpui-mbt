@@ -54,14 +54,31 @@ fn[C] compute_flexbox_layout(
   let horiz_inset = horiz_non_scroll_inset + scrollbar_y
   let vert_inset = vert_non_scroll_inset + scrollbar_x
   let is_col = is_column(node.style.flex_direction)
+  // gpui-mbt 补丁：样式尺寸先按最小 / 最大尺寸夹住再当容器尺寸用（和 taffy、
+  // 浏览器一致）。否则 `w_full().max_w(800)` 的容器量子项时按 100% 的宽度排，
+  // 子项按更宽的宽度量出的高度偏小，最终按 800 排时折出的行画到下面的元素上。
   let style_width = @util.resolve_optional_dimension(
     node.style.size.width,
     available_space.width,
-  )
+  ).map(w => {
+    @util.clamp_dimension(
+      w,
+      node.style.min_size.width,
+      node.style.max_size.width,
+      available_space.width,
+    )
+  })
   let style_height = @util.resolve_optional_dimension(
     node.style.size.height,
     available_space.height,
-  )
+  ).map(h => {
+    @util.clamp_dimension(
+      h,
+      node.style.min_size.height,
+      node.style.max_size.height,
+      available_space.height,
+    )
+  })
   let specified_width = match known_dimensions.width {
     Some(w) => Some(w)
     None => style_width
@@ -90,16 +107,35 @@ fn[C] compute_flexbox_layout(
     tentative_border_box_height - vert_inset,
     0.0,
   )
+  // gpui-mbt 补丁：尺寸不确定时，子项的可用空间不超过本容器的最大尺寸（减去
+  // 内边距和边框），和浏览器一致。否则子项按更宽的空间量尺寸：带 `max_w` 的
+  // 纵向容器里，文字按最大内容宽度排成一行，容器宽度随后被夹到最大宽度，高度
+  // 却还是一行的，多出来的行画到容器外面。
+  let cap = (
+    available : @geometry.AvailableSpace,
+    max : @style.Dimension,
+    inset : Double,
+  ) => {
+    match (available, @util.resolve_optional_dimension(max, available)) {
+      (AvailMinContent, _) | (_, None) => available
+      (AvailDefinite(v), Some(m)) =>
+        @geometry.AvailDefinite(
+          @util.min_double(v, @util.max_double(m - inset, 0.0)),
+        )
+      (AvailMaxContent, Some(m)) =>
+        AvailDefinite(@util.max_double(m - inset, 0.0))
+    }
+  }
   let parent_available_for_children = Size(
     width=if width_def_for_percent {
       @geometry.AvailDefinite(tentative_content_width)
     } else {
-      available_space.width
+      cap(available_space.width, node.style.max_size.width, horiz_inset)
     },
     height=if height_def_for_percent {
       AvailDefinite(tentative_content_height)
     } else {
-      available_space.height
+      cap(available_space.height, node.style.max_size.height, vert_inset)
     },
   )
   let flow_children : Array[NodeId] = []
