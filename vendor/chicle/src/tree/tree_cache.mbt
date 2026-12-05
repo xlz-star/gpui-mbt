@@ -13,27 +13,21 @@
 // limitations under the License.
 
 ///|
-fn cache_slot(
-  known_dimensions : Size[Double?],
-  available_space : Size[AvailableSpace],
-) -> Int32 {
-  let has_known_width = known_dimensions.width is Some(_)
-  let has_known_height = known_dimensions.height is Some(_)
-  if has_known_width && has_known_height {
-    return 0
+/// Size-only entries kept per node. Flex and block layout probe a child under
+/// many constraint combinations in one pass (min/max-content, then each
+/// candidate width the parent tries); one entry per constraint category made
+/// those probes evict each other, and every miss re-laid out the subtree.
+let size_cache_capacity : Int32 = 32
+
+///|
+/// Appends `entry`, replacing the oldest one once the cache is full.
+fn[T] push_bounded(entries : Array[T], next : Int32, entry : T) -> Int32 {
+  if entries.length() < size_cache_capacity {
+    entries.push(entry)
+    return next
   }
-  if has_known_width && !has_known_height {
-    return 1 + (if available_space.height is AvailMinContent { 1 } else { 0 })
-  }
-  if has_known_height && !has_known_width {
-    return 3 + (if available_space.width is AvailMinContent { 1 } else { 0 })
-  }
-  match (available_space.width, available_space.height) {
-    (AvailMinContent, AvailMinContent) => 8
-    (AvailMinContent, _) => 7
-    (_, AvailMinContent) => 6
-    _ => 5
-  }
+  entries[next] = entry
+  (next + 1) % size_cache_capacity
 }
 
 ///|
@@ -46,19 +40,15 @@ fn find_leaf_measure_cache(
   if !(run_mode is ComputeSize) {
     return None
   }
-  for entry_option in cache.measure_entries {
-    match entry_option {
-      Some(entry) =>
-        if cache_entry_matches(
-            entry.known_dimensions,
-            entry.available_space,
-            LayoutOutput::from_outer_size(entry.content).outer_size(),
-            known_dimensions,
-            available_space,
-          ) {
-          return Some(LayoutOutput::from_outer_size(entry.content))
-        }
-      None => ()
+  for entry in cache.measure_entries {
+    if cache_entry_matches(
+        entry.known_dimensions,
+        entry.available_space,
+        entry.content,
+        known_dimensions,
+        available_space,
+      ) {
+      return Some(LayoutOutput::from_outer_size(entry.content))
     }
   }
   None
@@ -75,8 +65,7 @@ fn store_leaf_measure_cache(
   if !(run_mode is ComputeSize) {
     return
   }
-  let slot = cache_slot(known_dimensions, available_space)
-  cache.measure_entries[slot] = Some({
+  cache.measure_next = push_bounded(cache.measure_entries, cache.measure_next, {
     known_dimensions,
     available_space,
     content: measured,
@@ -166,12 +155,10 @@ fn store_node_layout_cache(
 ///|
 fn Cache::clear(self : Cache) -> Unit {
   self.final_layout_entry = None
-  for i in 0..<self.measure_entries.length() {
-    self.measure_entries[i] = None
-  }
-  for i in 0..<self.container_measure_entries.length() {
-    self.container_measure_entries[i] = None
-  }
+  self.measure_entries.clear()
+  self.measure_next = 0
+  self.container_measure_entries.clear()
+  self.container_measure_next = 0
 }
 
 ///|
@@ -180,9 +167,8 @@ fn find_container_measure_cache(
   known_dimensions : Size[Double?],
   available_space : Size[AvailableSpace],
 ) -> ContainerMeasureCacheEntry? {
-  for entry_option in cache.container_measure_entries {
-    if entry_option is Some(cached) &&
-      cache_entry_matches(
+  for cached in cache.container_measure_entries {
+    if cache_entry_matches(
         cached.entry.known_dimensions,
         cached.entry.available_space,
         cached.entry.content.outer_size(),
@@ -201,8 +187,11 @@ fn store_container_measure_cache(
   entry : NodeLayoutCacheEntry,
   origin : Point[Double],
 ) -> Unit {
-  let slot = cache_slot(entry.known_dimensions, entry.available_space)
-  cache.container_measure_entries[slot] = Some({ entry, origin, })
+  cache.container_measure_next = push_bounded(
+    cache.container_measure_entries,
+    cache.container_measure_next,
+    { entry, origin, },
+  )
 }
 
 ///|

@@ -242,9 +242,12 @@ pub fn LayoutOutput::outer_size(self : LayoutOutput) -> Size[Double] {
 ///|
 priv struct Cache {
   mut final_layout_entry : NodeLayoutCacheEntry?
-  measure_entries : Array[LeafMeasureCacheEntry?]
-  /// Size-only results of nodes with children, slotted like `measure_entries`.
-  container_measure_entries : Array[ContainerMeasureCacheEntry?]
+  /// Size-only results of leaves, at most `size_cache_capacity` entries.
+  measure_entries : Array[LeafMeasureCacheEntry]
+  mut measure_next : Int32
+  /// Size-only results of nodes with children, bounded like `measure_entries`.
+  container_measure_entries : Array[ContainerMeasureCacheEntry]
+  mut container_measure_next : Int32
 }
 
 ///|
@@ -260,18 +263,10 @@ priv struct ContainerMeasureCacheEntry {
 fn Cache::Cache() -> Cache {
   {
     final_layout_entry: None,
-    measure_entries: [None, None, None, None, None, None, None, None, None],
-    container_measure_entries: [
-      None,
-      None,
-      None,
-      None,
-      None,
-      None,
-      None,
-      None,
-      None,
-    ],
+    measure_entries: [],
+    measure_next: 0,
+    container_measure_entries: [],
+    container_measure_next: 0,
   }
 }
 
