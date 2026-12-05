@@ -409,3 +409,56 @@ test "输入框：粘贴单独算一步撤销，不和前后的连续输入合�
   press_keys(window, "cmd-z")
   assert_eq(input.read(app).text(), "ab")
 }
+
+///|
+test "输入框：输入法按 UTF-8 字节删除光标前后的文字，落在字符中间时删整个字符" {
+  let (app, window, input) = input_window()
+  window.dispatch_ime_commit("ab你好cd")
+  press_keys(window, "left")
+  press_keys(window, "left")
+  press_keys(window, "left")
+  // 光标在“你”和“好”之间：前 3 字节是“你”，后 1 字节落在“好”中间
+  window.dispatch_ime_delete_surrounding(3, 1)
+  assert_eq(input.read(app).text(), "abcd")
+  assert_eq(input.read(app).selected_range(), (2, 2))
+  // emoji 占 4 个字节、2 个 UTF-16 单元
+  window.dispatch_ime_commit("👍")
+  window.dispatch_ime_delete_surrounding(4, 0)
+  assert_eq(input.read(app).text(), "abcd")
+  // 有选区时选区保留，只删两边
+  press_keys(window, "home")
+  press_keys(window, "right")
+  press_keys(window, "shift-right")
+  window.dispatch_ime_delete_surrounding(1, 1)
+  assert_eq(input.read(app).text(), "bd")
+  assert_eq(input.read(app).selected_range(), (0, 1))
+}
+
+///|
+test "输入框：组字时点击或失去焦点按原样接受预编辑文字；没有预编辑时的空预编辑不删选区" {
+  let (app, window, input) = input_window()
+  window.dispatch_ime_commit("ab")
+  press_keys(window, "cmd-a")
+  // 输入法重置发来的空预编辑：选区保留
+  window.dispatch_ime_preedit("", None)
+  assert_eq(input.read(app).text(), "ab")
+  assert_eq(input.read(app).selected_range(), (0, 2))
+  press_keys(window, "end")
+  window.dispatch_ime_preedit("ni hao", Some((6, 6)))
+  redraw_form(window)
+  mouse(window, left_down(12.0))
+  assert_eq(input.read(app).text(), "abni hao")
+  assert_eq(input.read(app).marked_range(), None)
+  assert_true(window.take_ime_reset())
+  assert_true(!window.take_ime_reset())
+  // 失去焦点：预编辑区在下一帧被接受，不会被下一次组字替换掉
+  window.dispatch_ime_preedit("shi", Some((3, 3)))
+  window.blur()
+  redraw_form(window)
+  assert_eq(input.read(app).marked_range(), None)
+  input.read(app).focus_handle().focus(window)
+  redraw_form(window)
+  window.dispatch_ime_commit("世")
+  // 点击把光标移到了开头，“shi”被接受后“世”接在它后面
+  assert_eq(input.read(app).text(), "shi世abni hao")
+}

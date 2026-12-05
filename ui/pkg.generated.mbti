@@ -283,6 +283,8 @@ pub(all) struct InputHandler {
   replace_text : ((Int32, Int32)?, String) -> Unit
   replace_and_mark_text : ((Int32, Int32)?, String, (Int32, Int32)?) -> Unit
   cursor_bounds : () -> @scene.Bounds?
+  text : () -> String
+  selected_range : () -> (Int32, Int32)
 }
 
 #derive(Eq, @debug.Debug)
@@ -512,6 +514,7 @@ pub fn Window::content_mask(Self) -> @scene.ContentMask
 pub fn Window::cursor_style(Self) -> CursorStyle
 pub fn Window::dispatch_action(Self, Action) -> Bool
 pub fn Window::dispatch_ime_commit(Self, String) -> Unit
+pub fn Window::dispatch_ime_delete_surrounding(Self, Int32, Int32) -> Unit
 pub fn Window::dispatch_ime_preedit(Self, String, (Int32, Int32)?) -> Unit
 pub fn Window::dispatch_key_down(Self, KeyDownEvent) -> Bool
 pub fn Window::dispatch_mouse_event(Self, MouseEvent) -> Unit
@@ -540,11 +543,13 @@ pub fn Window::render_root(Self, Float, Float, Float) -> Bool
 pub fn Window::request_frame_at(Self, Double) -> Unit
 pub fn Window::request_layout(Self, Style, Array[LayoutId]) -> LayoutId
 pub fn Window::request_measured_layout(Self, Style, (Float?, Float?, AvailableSpace, AvailableSpace) -> (Float, Float), key? : String) -> LayoutId
+pub fn Window::reset_ime(Self) -> Unit
 pub fn Window::scale(Self) -> Float
 pub fn Window::scene(Self) -> @scene.Scene
 pub fn Window::set_modifiers(Self, Modifiers) -> Unit
 pub fn[V : Render] Window::set_root(Self, Entity[V]) -> Unit
 pub fn Window::stop_propagation(Self) -> Unit
+pub fn Window::take_ime_reset(Self) -> Bool
 pub fn Window::text_style(Self) -> ResolvedText
 pub fn Window::text_system(Self) -> @text.TextSystem
 pub fn Window::with_content_mask(Self, @scene.Bounds, () -> Unit, corner_radii? : @scene.Corners) -> Unit

@@ -59,6 +59,8 @@ See [docs/TODO.md](docs/TODO.md) for the roadmap.
   and redraws when the window is dirty.
 - `vendor/chicle`: patched copy of `Milky2018/chicle` (workspace member, see
   docs/TODO.md).
+- `vendor/window`: patched copy of `Milky2018/window` (`unmarkText` commits
+  the marked text instead of dropping it).
 - `examples/showcase`: the demo views (component showcase, counter, todo)
   shared by the examples.
 - `examples/hello_window`: shows the showcase in a window.
@@ -83,6 +85,6 @@ moon test --target native
 Requires macOS. The first build downloads the pinned `wgpu-native` static
 library through the `wgpu_mbt` prebuild hook (needs Node.js).
 
-The module is built as a workspace (`moon.work`) so that `vendor/chicle`
-replaces the registry version; built executables land under
+The module is built as a workspace (`moon.work`) so that `vendor/chicle` and
+`vendor/window` replace the registry versions; built executables land under
 `_build/native/<mode>/build/local/gpui-mbt/examples/`.

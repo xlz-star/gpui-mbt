@@ -1,4 +1,5 @@
 members = [
   ".",
   "vendor/chicle",
+  "vendor/window",
 ]

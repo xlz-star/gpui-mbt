@@ -84,6 +84,8 @@ struct Window {
   mut last_down : (Double, Point, MouseButton)?
   /// 当前这次按下是连续第几次点击（双击为 2）
   mut click_count : Int32
+  /// 元素请求结束输入法当前的组字，平台层处理后清除
+  mut ime_reset : Bool
   // ---- 重绘调度 ----
   mut dirty : Bool
   mut on_invalidate : (() -> Unit)?
@@ -134,6 +136,7 @@ pub fn Window::new(app : App) -> Window {
     focus_taken: false,
     last_down: None,
     click_count: 0,
+    ime_reset: false,
     dirty: true,
     on_invalidate: None,
     root: None,

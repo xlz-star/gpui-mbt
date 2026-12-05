@@ -24,7 +24,7 @@ Windows / Linux / Web 留好接口，后续再接。
 
 | 层 | 包 | 说明 |
 |---|---|---|
-| 窗口 / 事件 / IME | `Milky2018/window` 0.6.2 | macOS 已实现 NSTextInputClient：`setMarkedText` → `Ime::Preedit`，`insertText` → `Ime::Commit` |
+| 窗口 / 事件 / IME | `Milky2018/window` 0.6.2 | macOS 已实现 NSTextInputClient：`setMarkedText` → `Ime::Preedit`，`insertText` → `Ime::Commit`。打过补丁的副本放在 `vendor/window`（`unmarkText` 按原样提交预编辑文字，见 M5） |
 | GPU | `Milky2018/wgpu_mbt` 0.16.2 | macOS 正式，Linux / Windows 实验性 |
 | 布局 | `Milky2018/chicle` 0.6.5 | 同一作者在 moon_taffy 之后的版本，API 相同。moon_taffy 0.5.3 在当前工具链上编译不过（`impl` 方法不能再直接当方法调用）。打过补丁的副本放在 `vendor/chicle`，通过 `moon.work` 取代注册表版本（见 M4） |
 | 文本 | `Milky2018/moon_cosmic` 0.3.10 | cosmic-text 移植：塑形、换行、BiDi、光栅缓存、编辑器原语 |
@@ -156,7 +156,9 @@ Windows / Linux / Web 留好接口，后续再接。
 - [x] 撤销 / 重做（Cmd-Z / Cmd-Shift-Z）：连续输入、连续删除各合并成一步（间隔 1 秒内且位置相接），一次输入法组字一步，粘贴单独一步
 - [x] 修按键匹配：按输入字符匹配原先忽略 Shift，平台层的 Cmd-Z（带 `key_char = "z"`）会被 `cmd-shift-z` 截走；现在只有 Shift 打出的符号（`=` 打出 `+`）才忽略 Shift
 - [ ] 中文按词移动：UAX #29 把每个汉字切成一段，没有词典分词
-- [ ] 输入法的 `DeleteSurrounding` 未处理；macOS 的 `unmarkText` 被窗口库转成空预编辑，会丢掉未提交的预编辑文字
+- [x] 输入法 `DeleteSurrounding`：按 UTF-8 字节换算 UTF-16 范围删掉光标前后的文字，选区保留（`InputHandler` 新增 `text` / `selected_range`）；编辑范围在选区外时选区平移或不动，不再被折叠
+- [x] `unmarkText`：窗口库原先转成空预编辑，和取消组字分不清，只能删掉文字；`vendor/window` 的补丁让它带上预编辑文字，按“清空预编辑 + 提交”发出
+- [x] 组字时点击输入框或失去焦点：按原样接受预编辑文字，并让平台层关一下输入法结束这次组字（`Window::reset_ime`）；没有预编辑区时的空预编辑不再删除选区
 - [ ] 输入框外观写死在 `TextInput::render` 里，后续需要可定制的样式
 
 ## MVP 之后

@@ -11,6 +11,10 @@ pub(all) struct InputHandler {
   replace_and_mark_text : ((Int32, Int32)?, String, (Int32, Int32)?) -> Unit
   /// 光标（有预编辑时为预编辑区起点）在窗口中的矩形，逻辑像素；输入法据此摆放候选框。
   cursor_bounds : () -> @scene.Bounds?
+  /// 元素的全部文本。
+  text : () -> String
+  /// 当前选区；为空时就是光标位置。
+  selected_range : () -> (Int32, Int32)
 }
 
 ///|
@@ -58,6 +62,90 @@ pub fn Window::dispatch_ime_preedit(
 pub fn Window::dispatch_ime_commit(self : Window, text : String) -> Unit {
   if self.active_input_handler() is Some(handler) {
     self.app.update(() => (handler.replace_text)(None, text))
+  }
+}
+
+///|
+/// 请求平台层结束输入法当前的组字（元素已经按原样接受了预编辑文字）。
+pub fn Window::reset_ime(self : Window) -> Unit {
+  self.ime_reset = true
+}
+
+///|
+/// 取走结束组字的请求；平台层在处理完事件后调用。
+pub fn Window::take_ime_reset(self : Window) -> Bool {
+  let requested = self.ime_reset
+  self.ime_reset = false
+  requested
+}
+
+///|
+/// 输入法要求删掉光标（或选区）前 `before`、后 `after` 个 UTF-8 字节的文字，
+/// 选区本身保留。字节数落在字符中间时按整个字符删除。
+pub fn Window::dispatch_ime_delete_surrounding(
+  self : Window,
+  before : Int32,
+  after : Int32,
+) -> Unit {
+  guard self.active_input_handler() is Some(handler) else { return }
+  let text = (handler.text)()
+  let (start, end) = (handler.selected_range)()
+  // 光标后面：从 end 向后数够 after 个字节
+  let mut stop = end
+  let mut bytes = 0
+  while bytes < after && stop < text.length() {
+    let (next, size) = utf8_step_forward(text, stop)
+    stop = next
+    bytes += size
+  }
+  // 光标前面：从 start 向前数够 before 个字节
+  let mut from = start
+  bytes = 0
+  while bytes < before && from > 0 {
+    let (previous, size) = utf8_step_backward(text, from)
+    from = previous
+    bytes += size
+  }
+  self.app.update(() => {
+    if stop > end {
+      (handler.replace_text)(Some((end, stop)), "")
+    }
+    if from < start {
+      (handler.replace_text)(Some((from, start)), "")
+    }
+  })
+}
+
+///|
+/// UTF-16 偏移 `offset` 处的字符：返回下一个字符的偏移和它的 UTF-8 字节数。
+fn utf8_step_forward(text : String, offset : Int32) -> (Int32, Int32) {
+  let unit = text.code_unit_at(offset).to_int()
+  if unit >= 0xD800 && unit <= 0xDBFF && offset + 1 < text.length() {
+    (offset + 2, 4)
+  } else {
+    (offset + 1, utf8_size(unit))
+  }
+}
+
+///|
+/// `offset` 之前的字符：返回它的起点和 UTF-8 字节数。
+fn utf8_step_backward(text : String, offset : Int32) -> (Int32, Int32) {
+  let unit = text.code_unit_at(offset - 1).to_int()
+  if unit >= 0xDC00 && unit <= 0xDFFF && offset >= 2 {
+    (offset - 2, 4)
+  } else {
+    (offset - 1, utf8_size(unit))
+  }
+}
+
+///|
+fn utf8_size(code : Int32) -> Int32 {
+  if code < 0x80 {
+    1
+  } else if code < 0x800 {
+    2
+  } else {
+    3
   }
 }
 

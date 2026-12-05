@@ -212,6 +212,8 @@ impl @macos.ApplicationHandler for Host with fn window_event(
         }),
       )
     Ime(Commit(text)) => window.dispatch_ime_commit(text)
+    Ime(DeleteSurrounding(before, after)) =>
+      window.dispatch_ime_delete_surrounding(before, after)
     _ => ()
   }
   self.sync_cursor(native, window)
@@ -306,6 +308,12 @@ fn Host::sync_ime(
     self.ime_enabled = wanted
     self.ime_area = None
     native.set_ime_allowed(wanted)
+  }
+  // 元素已接受预编辑文字：关一下输入法让它丢掉这次组字，再重新开启
+  if window.take_ime_reset() && wanted {
+    native.set_ime_allowed(false)
+    native.set_ime_allowed(true)
+    self.ime_area = None
   }
   guard wanted && window.ime_cursor_bounds() is Some(area) else { return }
   if self.ime_area != Some(area) {

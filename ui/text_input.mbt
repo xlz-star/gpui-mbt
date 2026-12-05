@@ -389,8 +389,17 @@ pub fn TextInput::replace_text_in_range(
   }
   self.content = splice(self.content, start, end, text)
   let cursor = start + text.length()
-  self.selected = (cursor, cursor)
-  self.reversed = false
+  let (sel_start, sel_end) = self.selected
+  if end <= sel_start {
+    // 编辑在选区前面（退格、输入法删除光标前的文字）：选区整体平移
+    let delta = text.length() - (end - start)
+    self.selected = (sel_start + delta, sel_end + delta)
+  } else if start < sel_end {
+    // 编辑和选区重叠：光标放到插入文字之后
+    self.selected = (cursor, cursor)
+    self.reversed = false
+  }
+  // 编辑在选区后面：选区不动
   self.marked = None
   self.last_edit = kind.map(k => (k, cursor, now))
   self.changed(cx)
@@ -406,6 +415,10 @@ pub fn TextInput::replace_and_mark_text_in_range(
   cx : Context[TextInput],
 ) -> Unit {
   let text = single_line(text)
+  // 没有预编辑区时的空预编辑（输入法取消、平台重置）什么都不做，不能删选区
+  if text.is_empty() && self.marked is None {
+    return
+  }
   let (start, end) = self.target_range(range)
   if self.marked is None {
     // 组字开始：整段组字结果作为一步撤销
@@ -801,6 +814,10 @@ impl Element for TextInputElement with fn paint(self, bounds, window) {
       )
     }
   })
+  // 组字时失去焦点：按原样接受预编辑文字，平台层关输入法时会丢掉组字
+  if !focused && state.marked is Some(_) {
+    state.marked = None
+  }
   state.was_focused = focused
   window.handle_input(state.focus, {
     replace_text: (range, text) => {
@@ -814,6 +831,8 @@ impl Element for TextInputElement with fn paint(self, bounds, window) {
       })
     },
     cursor_bounds: () => Some(input.read(app).cursor_bounds()),
+    text: () => input.read(app).content,
+    selected_range: () => input.read(app).selected,
   })
   guard self.hitbox is Some(hitbox) else { return }
   // 按下定位光标（按住 Shift 时扩选），拖动时扩选；松开结束拖动，不论鼠标在哪
@@ -822,6 +841,12 @@ impl Element for TextInputElement with fn paint(self, bounds, window) {
     match event {
       Down(e) if e.button is Left && window.is_hovered(hitbox) =>
         input.update(app, (this, cx) => {
+          // 组字时点击输入框：按原样接受预编辑文字，并让输入法结束这次组字
+          if this.marked is Some(_) {
+            this.marked = None
+            this.last_edit = None
+            window.reset_ime()
+          }
           let index = this.index_for_mouse(e.position)
           match window.click_count() {
             // 双击选词，三击全选
