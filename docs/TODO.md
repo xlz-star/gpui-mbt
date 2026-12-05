@@ -280,24 +280,50 @@ Windows / Linux / Web 留好接口，后续再接。
 
 agent 作为子进程运行，通过 ACP（Agent Client Protocol：标准输入输出上的 JSON-RPC 2.0，一行一条消息）对话。先接 omp（`omp --mode acp`）；opencode 也原生支持 ACP，Claude Code、Codex 要走适配器。
 
-- [x] 第 1 步：跑通 ACP
+界面和功能对标 [T3 Code](https://github.com/pingdotgg/t3code) 和 [Orca](https://github.com/stablyai/orca)，只取“够用”的部分。走 T3 Code 的路线：以线程为中心，新建线程时可选放进独立 worktree（Orca 以 worktree 为中心，概念更多）。两家共同的界面：
+
+- 深色三栏：左侧栏是线程列表（项目标签、标题、分支、状态：运行中 / 要审批 / 完成 / 多久前），中间是对话，右侧是可开关的面板（Diff、文件等）
+- 对话：用户消息是右对齐的气泡；每轮先是一行可折叠的“Worked for 2m 14s ›”，收着思考和工具调用（展开看命令和输出），下面是 Markdown 渲染的最终回答；一轮结束有改动汇总卡（“3 changed files +71 −2 · Open diff”）；审批卡带 Allow once / Allow session / Decline
+- 输入框：圆角卡片，多行；底行是附件、权限胶囊、模型胶囊、圆形发送 / 停止按钮；回复中再发的消息排队
+
+P0（这一轮的范围）：
+
+框架：
+- [ ] 弹出层：置顶绘制（GPUI 的 `deferred`），点外面关闭；用于模型 / 权限下拉和菜单
+- [ ] 可拖动的分隔条：侧栏、右面板改宽度
+- [ ] 图标集（Lucide，ISC 许可）
+- [ ] 行高不一的虚拟列表（GPUI 的 `list`），内容流式变长时贴着底部
+- [ ] 富文本：一段里混排粗体、斜体、行内代码、链接
+- [ ] Markdown 渲染：段落、标题、列表、代码块（等宽、复制按钮）、引用、表格
+- [ ] 多行输入框：随内容增高，Enter 发送、Shift+Enter 换行
+
+应用：
+- [x] 跑通 ACP（见下）
+- [ ] 深色色板和三栏骨架
+- [ ] 新的对话区：气泡、可折叠的工作过程、Markdown 回答、改动汇总卡、审批卡、复制
+- [ ] 新的输入框：模型和权限下拉胶囊、发送 / 停止、排队
+- [ ] 多线程：每个线程一个 omp 会话，侧栏显示状态
+- [ ] 每个线程可选独立 worktree；右侧 Diff 面板（文件列表 + 统一 diff）
+- [ ] 重启后恢复线程（omp 声明了 `loadSession`）
+
+P1：Commit / Push / PR 按钮（git + gh）、@ 引用文件、/ 命令菜单（omp 会发来 `available_commands_update`）、只读文件查看、Cmd+K 搜索线程、用量显示、编辑旧消息并回退或分叉、接 Claude Code 和 Codex。
+
+不做：手机端和远程访问、机器人、内嵌浏览器、模拟器、语音、自动化、插件、任意分栏（右侧一个面板够用）；终端暂不做（要自己写终端模拟器，量大）。
+
+已完成：
+
+- [x] 跑通 ACP
   - initialize → session/new → session/prompt；`session/update`（回复、思考、工具调用、计划、用量）合并成聊天记录；权限请求显示选项按钮；“停止”发 session/cancel
   - 不声明读写文件和终端的能力，agent 用自己的工具；agent 发来的其它请求回“不支持”
   - ACP 自己写，只用到协议的一小部分，JSON 用 `moonbitlang/core/json`：mooncakes 上的 ACP 包（`moonbitstack/moonacp`、`colmugx/acp`）都依赖 `moonbitlang/async`
   - 验收：聊天记录合并的单测；真实窗口里不碰鼠标键盘，界面随 omp 的输出逐步重绘到“就绪”；离屏渲染一轮真实对话；关掉窗口后 omp 随之退出
-  - 已知问题：一条回复是一个文字元素，每来一段都把整条重新塑形，回复很长时会变慢；第 3、4 步按段落拆开后只重排最后一段
-- [ ] 第 2 步：行高不一的虚拟列表（GPUI 的 `list`），回复流式变长时贴着底部滚动
-- [ ] 第 3 步：富文本（一段里混排粗体、斜体、行内代码、链接）
-- [ ] 第 4 步：Markdown 渲染（`moonbitstack/moonmd` 或 `moonbit-community/cmark`）
-- [ ] 第 5 步：多行输入框（随内容增高，Enter 发送、Shift+Enter 换行）
-- [ ] 第 6 步：工具调用详情、文件改动的 diff
-- [ ] 第 7 步：侧栏会话列表、深色配色
+  - 已知问题：一条回复是一个文字元素，每来一段都把整条重新塑形，回复很长时会变慢；Markdown 渲染按段落拆开后只重排最后一段
 
 ## 其余待做
 
 按 agent 聊天客户端的需要排：
 
-- Agent 聊天的第 2 到 7 步（见上）
+- Agent 聊天的 P0、P1（见上）
 - 悬停、按下、滚动目前整窗刷新，缓存视图全部重画；可以改成只让受影响的视图失效
 
 暂不做（agent 聊天用不到）：多窗口、菜单、托盘；无障碍（AccessKit 平台适配）；Windows / Linux / Web 后端；完整的代码编辑器
