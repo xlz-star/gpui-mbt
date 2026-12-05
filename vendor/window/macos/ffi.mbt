@@ -124,6 +124,12 @@ extern "C" fn appkit_main_run_loop_remove_observer(
 ) -> Unit = "mbw_main_run_loop_remove_observer"
 
 ///|
+extern "C" fn native_event_loop_waker_set_fire_date(fire_date : Double) -> Unit = "mbw_event_loop_waker_set_fire_date"
+
+///|
+extern "C" fn native_event_loop_waker_disarm() -> Unit = "mbw_event_loop_waker_disarm"
+
+///|
 #borrow(call_closure)
 #owned(callback)
 extern "C" fn native_install_input_event_callback(

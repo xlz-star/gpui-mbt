@@ -1,4 +1,5 @@
 #import "native_appkit_bridge.h"
+#include <float.h>
 
 typedef struct {
   CFRunLoopObserverRef observer;
@@ -283,4 +284,33 @@ void mbw_main_run_loop_remove_observer(MBWMainRunLoopObserverHandle *observer_ha
   MBWMainRunLoopObserver *box = observer_handle->box;
   observer_handle->box = NULL;
   mbw_main_run_loop_observer_destroy_box(box);
+}
+
+// Port target: observer.rs::EventLoopWaker timer. The callback does nothing:
+// the timer firing is what wakes the main run loop, and the after-waiting
+// observer turns that into `NewEvents`. Like winit, it repeats every 0.1 µs once
+// its date is reached (1 ns does not work), so it keeps waking the loop until
+// the waker re-arms or disarms it.
+static void mbw_event_loop_waker_fire(CFRunLoopTimerRef timer, void *info) {
+  (void)timer;
+  (void)info;
+}
+
+static CFRunLoopTimerRef mbw_event_loop_waker_timer = NULL;
+
+MOONBIT_FFI_EXPORT
+void mbw_event_loop_waker_set_fire_date(double fire_date) {
+  if (mbw_event_loop_waker_timer == NULL) {
+    mbw_event_loop_waker_timer = CFRunLoopTimerCreate(
+        kCFAllocatorDefault, DBL_MAX, 0.0000001, 0, 0, mbw_event_loop_waker_fire, NULL);
+    CFRunLoopAddTimer(CFRunLoopGetMain(), mbw_event_loop_waker_timer, kCFRunLoopCommonModes);
+  }
+  CFRunLoopTimerSetNextFireDate(mbw_event_loop_waker_timer, fire_date);
+}
+
+MOONBIT_FFI_EXPORT
+void mbw_event_loop_waker_disarm(void) {
+  if (mbw_event_loop_waker_timer != NULL) {
+    CFRunLoopTimerSetNextFireDate(mbw_event_loop_waker_timer, DBL_MAX);
+  }
 }

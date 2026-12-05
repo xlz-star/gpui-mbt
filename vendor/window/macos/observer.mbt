@@ -81,22 +81,25 @@ fn EventLoopWaker::EventLoopWaker() -> EventLoopWaker {
 }
 
 ///|
+// Port target: observer.rs::EventLoopWaker::{stop, start_at}. A date arms the
+// CFRunLoopTimer (native_appkit_observers.m), which wakes the main run loop
+// once it is reached; `None` disarms it.
 fn EventLoopWaker::update_next_fire_date(
   self : EventLoopWaker,
   next_fire_date_ms : Int64?,
-  wake_on_change : Bool,
 ) -> Unit {
   if self.next_fire_date_ms != next_fire_date_ms {
     self.next_fire_date_ms = next_fire_date_ms
-    if wake_on_change || next_fire_date_ms is Some(_) {
-      wakeup_main_loop()
+    match next_fire_date_ms {
+      Some(ms) => native_event_loop_waker_set_fire_date(ms.to_double() / 1000.0)
+      None => native_event_loop_waker_disarm()
     }
   }
 }
 
 ///|
 fn EventLoopWaker::stop(self : EventLoopWaker) -> Unit {
-  self.update_next_fire_date(None, false)
+  self.update_next_fire_date(None)
 }
 
 ///|
@@ -119,7 +122,7 @@ fn EventLoopWaker::start_at(self : EventLoopWaker, instant_ms : Int64?) -> Unit 
   let now = runtime_now_ms()
   match instant_ms {
     Some(instant_ms) if now >= instant_ms => self.start()
-    Some(instant_ms) => self.update_next_fire_date(Some(instant_ms), false)
+    Some(instant_ms) => self.update_next_fire_date(Some(instant_ms))
     None => self.stop()
   }
 }
