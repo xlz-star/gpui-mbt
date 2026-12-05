@@ -1,0 +1,62 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "local/gpui-mbt/vector"
+
+import {
+  "local/gpui-mbt/scene",
+  "moonbitlang/core/debug",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum FillRule {
+  NonZero
+  EvenOdd
+}
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum LineCap {
+  Butt
+  Round
+  Square
+}
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum LineJoin {
+  Miter
+  Round
+  Bevel
+}
+
+type Path
+pub fn Path::arc_to(Self, Float, Float, Float, Bool, Bool, Float, Float) -> Self
+pub fn Path::circle(Self, Float, Float, Float) -> Self
+pub fn Path::close(Self) -> Self
+pub fn Path::cubic_to(Self, Float, Float, Float, Float, Float, Float) -> Self
+pub fn Path::from_svg(String) -> Self
+pub fn Path::is_empty(Self) -> Bool
+pub fn Path::line_to(Self, Float, Float) -> Self
+pub fn Path::move_to(Self, Float, Float) -> Self
+pub fn Path::new() -> Self
+pub fn Path::quad_to(Self, Float, Float, Float, Float) -> Self
+pub fn Path::to_svg(Self) -> String
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum PathStyle {
+  Fill(FillRule)
+  Stroke(width~ : Float, cap~ : LineCap, join~ : LineJoin)
+}
+pub fn PathStyle::fill() -> Self
+pub fn PathStyle::stroke(Float, cap? : LineCap, join? : LineJoin) -> Self
+
+type VectorCache
+pub fn VectorCache::new() -> Self
+pub fn VectorCache::paint_path(Self, Path, PathStyle, @scene.Scene, @scene.Atlas, Float, Float, Float, @scene.Rgba, content_mask? : @scene.ContentMask) -> Unit
+pub fn VectorCache::paint_svg(Self, String, @scene.Scene, @scene.Atlas, @scene.Bounds, @scene.Rgba, content_mask? : @scene.ContentMask) -> Unit
+
+// Type aliases
+
+// Traits

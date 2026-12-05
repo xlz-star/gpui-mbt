@@ -285,17 +285,31 @@ fn[C] compute_flexbox_layout(
     } else {
       intrinsic_available_for_children
     }
-    // Stretching a measured leaf to the cross size only makes sense once that
-    // size is definite. While the container itself is being sized, its cross
-    // size comes from the items, so they must report their own extent.
+    // Stretching an item to the cross size only makes sense once that size is
+    // definite. While the container itself is being sized, its cross size
+    // comes from the items, so they must report their own extent.
+    //
+    // gpui-mbt 补丁：原先只对测量叶子（文字）这样做。容器子项也要按拉伸后的
+    // 交叉尺寸去量主轴尺寸，否则纵向容器里的一行（图标 + 文字）按最大内容宽度
+    // 排，文字不会被压窄折行，测出的高度偏小。
     let cross_is_definite = if is_col {
       width_def_for_percent
     } else {
       height_def_for_percent
     }
+    let child_cross_is_auto = if is_col {
+      child.style.size.width is DimAuto
+    } else {
+      child.style.size.height is DimAuto
+    }
     let intrinsic_known_dimensions = if cross_is_definite &&
-      tree.node_context_data[child_id] is Some(_) &&
-      tree.children[child_id].length() == 0 &&
+      child_cross_is_auto &&
+      !cross_margin_start_auto &&
+      !cross_margin_end_auto &&
+      (
+        tree.node_context_data[child_id] is Some(_) ||
+        tree.children[child_id].length() > 0
+      ) &&
       align is ItemsStretch {
       let intrinsic_cross_available = if is_col {
         child_intrinsic_available.width
@@ -1342,6 +1356,101 @@ fn[C] compute_flexbox_layout(
           }
         }
       }
+    }
+
+    // gpui-mbt 补丁：伸缩改变了主轴尺寸的子项，按最终主轴尺寸重新求交叉轴尺寸
+    // （CSS Flexbox §9.4 的 hypothetical cross size）。否则文字被压窄后折成
+    // 两行，高度仍是一行的，第二行画到容器外面。容器交叉轴是 auto 时随之撑大。
+    //
+    // 只在容器主轴尺寸确定时做：祖先求最小内容尺寸时，容器主轴只有几个像素，
+    // flex_1 的文字被伸到这么窄再重测，会一字一行、高度暴涨，并经由尺寸请求
+    // 一路传到最终布局。
+    let mut max_cross_after_flex = 0.0
+    let mut cross_grew = false
+    for i in 0..<flow_count {
+      let child_id = flow_children[i]
+      let base_main = base_main_sizes[i]
+      if main_is_definite &&
+        cross_is_auto[i] &&
+        !@util.double_approx_equal(final_main_sizes[i], base_main) {
+        let known = if is_col {
+          Size(width=None, height=Some(final_main_sizes[i]))
+        } else {
+          Size(width=Some(final_main_sizes[i]), height=None)
+        }
+        let available = if is_col {
+          Size(
+            width=intrinsic_available_for_children.width,
+            height=@geometry.AvailDefinite(final_main_sizes[i]),
+          )
+        } else {
+          Size(
+            width=@geometry.AvailDefinite(final_main_sizes[i]),
+            height=intrinsic_available_for_children.height,
+          )
+        }
+        ignore(
+          view.compute_child_layout(
+            child_id,
+            layout_input_for_compute_size(
+              known,
+              known,
+              available,
+              ContentSize,
+              RequestedBoth,
+              Line(start=false, end=false),
+            ),
+            Point::zero(),
+            false,
+          ),
+        )
+        let size = tree.unrounded_layout(child_id).size
+        let cross = if is_col { size.width } else { size.height }
+        if cross > get_cross(base_sizes[i], is_col) {
+          base_sizes[i] = make_size_from_main_cross(
+            get_main(base_sizes[i], is_col),
+            cross,
+            is_col,
+          )
+          cross_grew = true
+        }
+      }
+      max_cross_after_flex = @util.max_double(
+        max_cross_after_flex,
+        get_cross(base_sizes[i], is_col) +
+        margin_cross_start[i] +
+        margin_cross_end[i],
+      )
+    }
+    if cross_grew && cross_is_auto_container {
+      if is_col {
+        border_box_width = @util.clamp_dimension(
+          @util.max_double(
+            max_cross_after_flex + total_gap_cross_pre + horiz_inset,
+            border_box_width,
+          ),
+          node.style.min_size.width,
+          node.style.max_size.width,
+          available_space.width,
+        )
+        content_width = @util.max_double(border_box_width - horiz_inset, 0.0)
+      } else {
+        border_box_height = @util.clamp_dimension(
+          @util.max_double(
+            max_cross_after_flex + total_gap_cross_pre + vert_inset,
+            border_box_height,
+          ),
+          node.style.min_size.height,
+          node.style.max_size.height,
+          available_space.height,
+        )
+        content_height = @util.max_double(border_box_height - vert_inset, 0.0)
+      }
+      tree.set_unrounded_layout(node_id, {
+        ..Layout::zero(),
+        location: absolute_origin,
+        size: Size(width=border_box_width, height=border_box_height),
+      })
     }
 
     // Justify content (single-line)

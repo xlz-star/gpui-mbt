@@ -18,6 +18,8 @@ import {
   "Milky2018/wgpu_mbt@0.16.2",
   "Milky2018/moon_cosmic@0.3.10",
   "Milky2018/moon_swash@0.1.16",
+  "Milky2018/moon_zeno@0.1.6",
+  "Milky2018/svg@0.6.0",
   "Milky2018/chicle@0.6.5",
   "moonbitlang/x@0.5.9",
   "moonbit-community/clipboard@0.1.14",

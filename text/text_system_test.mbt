@@ -231,3 +231,44 @@ test "从右到左：阿拉伯文折行后每行不超宽，各行贴容器右�
     }
   }
 }
+
+///|
+test "下划线在基线下方、删除线在基线上方，宽度覆盖整段文字，没有装饰时不画" {
+  let text = system_text()
+  let paint = (style : @text.TextStyle) => {
+    let layout = text.layout("Underline 下划线", style)
+    let scene = @scene.Scene::new()
+    text.paint(
+      layout,
+      scene,
+      @scene.Atlas::new(),
+      0.0,
+      0.0,
+      2.0,
+      @scene.rgb(0x123456U),
+    )
+    (layout, scene)
+  }
+  let (_, plain) = paint(@text.TextStyle::new(font_size=20.0, line_height=24.0))
+  assert_eq(plain.quads().length(), 0)
+  let (layout, underlined) = paint(
+    @text.TextStyle::new(font_size=20.0, line_height=24.0, underline=true),
+  )
+  let (_, struck) = paint(
+    @text.TextStyle::new(font_size=20.0, line_height=24.0, strikethrough=true),
+  )
+  let under = underlined.quads()[0]
+  let strike = struck.quads()[0]
+  assert_eq(underlined.quads().length(), 1)
+  assert_eq(under.background, @scene.rgb(0x123456U))
+  // 设备像素：宽度等于文字宽度，粗细至少 1 像素且竖直方向对齐像素
+  assert_true((under.bounds.width - layout.width() * 2.0).abs() < 1.0)
+  assert_true(under.bounds.height >= 1.0 && under.bounds.height <= 6.0)
+  assert_eq(under.bounds.y, under.bounds.y.round())
+  // 行高 24、字号 20：基线大约在 2 * 19 设备像素处；下划线在其下，删除线在其上，
+  // 都在行框以内
+  let glyph_bottom = underlined.sprites()[0].bounds.bottom()
+  assert_true(under.bounds.y >= glyph_bottom - 2.0)
+  assert_true(under.bounds.bottom() <= 48.0)
+  assert_true(strike.bounds.y < glyph_bottom - 6.0 && strike.bounds.y > 0.0)
+}

@@ -48,6 +48,7 @@ pub impl @ui.Render for Showcase with fn render(self, _window, _cx) {
           value: "12,480",
           delta: "+8.2%",
           up: true,
+          trend: [9.8, 10.4, 10.1, 11.2, 11.0, 11.9, 12.5],
         }),
       )
       .child(
@@ -56,6 +57,7 @@ pub impl @ui.Render for Showcase with fn render(self, _window, _cx) {
           value: "120",
           delta: "持平",
           up: true,
+          trend: [118.0, 120.0, 119.0, 120.0, 120.0, 117.0, 120.0],
         }),
       )
       .child(
@@ -64,6 +66,7 @@ pub impl @ui.Render for Showcase with fn render(self, _window, _cx) {
           value: "0.03%",
           delta: "-0.01%",
           up: false,
+          trend: [0.06, 0.05, 0.05, 0.04, 0.045, 0.035, 0.03],
         }),
       ),
     )
@@ -84,12 +87,24 @@ pub impl @ui.Render for Showcase with fn render(self, _window, _cx) {
 ///|
 fn sidebar() -> @ui.Div {
   let items = [
-    "概览 Overview", "组件 Components", "布局 Layout", "文字 Typography",
-    "设置 Settings",
+    ("概览 Overview", icon_overview),
+    ("组件 Components", icon_components),
+    ("布局 Layout", icon_layout),
+    ("文字 Typography", icon_typography),
+    ("设置 Settings", icon_settings),
   ]
   let nav = @ui.div().flex_col().gap(2.0).mt(16.0)
   for i, item in items {
-    let row = @ui.div().px(12.0).py(8.0).rounded(8.0).child(item)
+    let (label, icon) = item
+    let row = @ui.div()
+      .flex_row()
+      .items_center()
+      .gap(10.0)
+      .px(12.0)
+      .py(8.0)
+      .rounded(8.0)
+      .child(@ui.svg(icon).size(16.0).flex_none())
+      .child(label)
     nav.child(
       if i == 1 {
         row
@@ -184,16 +199,22 @@ fn card() -> @ui.Div {
 }
 
 ///|
-/// 统计卡片组件。
+/// 统计卡片组件。`trend` 是最近几天的数值，画成数值右边的折线。
 priv struct StatCard {
   label : String
   value : String
   delta : String
   up : Bool
+  trend : Array[Float]
 }
 
 ///|
 impl @ui.RenderOnce for StatCard with fn render(self, _window, _app) {
+  let accent = if self.up {
+    @scene.rgb(0x16A34AU)
+  } else {
+    @scene.rgb(0xDC2626U)
+  }
   card()
   .flex_1()
   .flex_col()
@@ -204,20 +225,60 @@ impl @ui.RenderOnce for StatCard with fn render(self, _window, _app) {
     .text_color(@scene.rgb(0x64748BU))
     .child(self.label),
   )
-  .child(@ui.div().text_size(26.0).font_weight(700).child(self.value))
+  .child(
+    @ui.div()
+    .flex_row()
+    .items_center()
+    .justify_between()
+    .child(@ui.div().text_size(26.0).font_weight(700).child(self.value))
+    .child(sparkline(self.trend, accent)),
+  )
   .child(
     @ui.div()
     .text_size(12.0)
-    .text_color(
-      if self.up {
-        @scene.rgb(0x16A34AU)
-      } else {
-        @scene.rgb(0xDC2626U)
-      },
-    )
+    .text_color(accent)
     .child(self.delta + " 较上周"),
   )
   .into_any()
+}
+
+///|
+/// 折线：把 `values` 按最小值到最大值铺满 72x28 的画布，2 px 描边。
+fn sparkline(values : Array[Float], color : @scene.Rgba) -> @ui.Canvas {
+  @ui.canvas((bounds, window) => {
+    guard values.length() >= 2 else { return }
+    let mut low = values[0]
+    let mut high = values[0]
+    for v in values {
+      low = low.min(v)
+      high = high.max(v)
+    }
+    let range = if high > low { high - low } else { 1.0 }
+    // 留出描边宽度的一半，线不会被画布边缘切掉
+    let inset : Float = 2.0
+    let step = (bounds.width - 2.0 * inset) /
+      Float::from_int(values.length() - 1)
+    let height = bounds.height - 2.0 * inset
+    let path = @vector.Path::new()
+    for i, v in values {
+      let x = inset + step * Float::from_int(i)
+      let y = inset + height * (1.0 - (v - low) / range)
+      if i == 0 {
+        path.move_to(x, y) |> ignore
+      } else {
+        path.line_to(x, y) |> ignore
+      }
+    }
+    window.paint_path(
+      path,
+      bounds.x,
+      bounds.y,
+      color,
+      style=@vector.PathStyle::stroke(2.0),
+    )
+  })
+  .w(72.0)
+  .h(28.0)
 }
 
 ///|
@@ -316,6 +377,34 @@ fn notes_card() -> @ui.Div {
     )
     .child(
       "مرحبا بالعالم، هذا نص عربي يُكتب من اليمين إلى اليسار ويلتف حسب العرض.",
+    ),
+  )
+  .child(
+    @ui.div()
+    .flex_row()
+    .flex_wrap()
+    .items_start()
+    .gap(12.0)
+    .text_size(13.0)
+    .text_color(@scene.rgb(0x334155U))
+    .child(@ui.div().underline().child("下划线 underline"))
+    .child(@ui.div().line_through().child("删除线 strike"))
+    .child(
+      // 波浪线画在文字下方，宽度随文字（纵向容器把画布拉到文字宽度）
+      @ui.div()
+      .flex_col()
+      .child("拼写检查 speling")
+      .child(
+        @ui.canvas((bounds, window) => {
+          window.paint_underline(
+            bounds.x,
+            bounds.y,
+            bounds.width,
+            @scene.rgb(0xDC2626U),
+            wavy=true,
+          )
+        }).h(4.0),
+      ),
     ),
   )
 }

@@ -8,6 +8,10 @@ pub(all) struct TextStyle {
   family : String
   /// 字重，400 为常规，700 为粗体。
   weight : Int32
+  /// 下划线，位置和粗细取自字体（`post` 表）。
+  underline : Bool
+  /// 删除线，位置和粗细取自字体（`OS/2` 表）。
+  strikethrough : Bool
 }
 
 ///|
@@ -17,12 +21,16 @@ pub fn TextStyle::new(
   line_height? : Float,
   family~ : String = "",
   weight~ : Int32 = 400,
+  underline~ : Bool = false,
+  strikethrough~ : Bool = false,
 ) -> TextStyle {
   {
     font_size,
     line_height: line_height.unwrap_or(font_size * 1.4),
     family,
     weight,
+    underline,
+    strikethrough,
   }
 }
 
@@ -61,6 +69,8 @@ priv struct LaidLine {
   /// 按显示顺序（从左到右）排列的字形；`start` / `end` 相对段落。从右到左的
   /// 字形（bidi level 为奇数）逻辑起点在右边。
   glyphs : ArrayView[@cosmic.LayoutGlyph]
+  /// 下划线、删除线覆盖的字形区段（下标指向 `glyphs`）。
+  decorations : Array[@cosmic.DecorationSpan]
 }
 
 ///|
@@ -253,6 +263,8 @@ fn TextSystem::attrs(self : TextSystem, style : TextStyle) -> @cosmic.Attrs {
     .family(family)
     .weight(@cosmic.Weight::new(style.weight))
     .optical_size(style.font_size)
+  let attrs = if style.underline { attrs.underline(Single) } else { attrs }
+  let attrs = if style.strikethrough { attrs.strikethrough() } else { attrs }
   match self.tracking {
     Some(tracking) if style.family.is_empty() =>
       attrs.letter_spacing(
@@ -425,6 +437,7 @@ fn TextSystem::lay_out(
       offset,
       start,
       glyphs: run.glyphs[:],
+      decorations: run.decorations,
     })
   }
   {
@@ -480,7 +493,8 @@ fn TextSystem::glyph_tile(
 
 ///|
 /// 把 `layout` 画进 `scene`：左上角位于设备像素 (`x`, `y`)，`scale` 为缩放系数。
-/// 字形按设备像素光栅化（带 1/4 像素的水平子像素定位），保证高分屏下清晰。
+/// 字形按设备像素光栅化（带 1/4 像素的水平子像素定位），保证高分屏下清晰；
+/// 下划线和删除线画成矩形，竖直方向对齐到设备像素，粗细至少 1 个设备像素。
 pub fn TextSystem::paint(
   self : TextSystem,
   layout : TextLayout,
@@ -511,5 +525,82 @@ pub fn TextSystem::paint(
         scene.insert_sprite({ bounds, content_mask, color, tile: g.tile, })
       }
     }
+    // 回退字体（英文用 SF、汉字用苹方）会把一段装饰拆成几个区段，各带各的字体
+    // 度量；相邻且装饰相同的区段合成一条线，度量取第一段的，和浏览器一样
+    let spans = line.decorations
+    let mut i = 0
+    while i < spans.length() {
+      let first = spans[i]
+      let mut end = first.glyph_end
+      i += 1
+      while i < spans.length() &&
+            spans[i].glyph_start == end &&
+            spans[i].data.text_decoration == first.data.text_decoration {
+        end = spans[i].glyph_end
+        i += 1
+      }
+      paint_decoration(
+        scene,
+        line,
+        first,
+        first.glyph_start,
+        end,
+        x,
+        y,
+        scale,
+        color,
+        content_mask,
+      )
+    }
+  }
+}
+
+///|
+/// 画 `glyphs[glyph_start:glyph_end]` 下面的装饰线，度量取自 `span`。
+fn paint_decoration(
+  scene : @scene.Scene,
+  line : LaidLine,
+  span : @cosmic.DecorationSpan,
+  glyph_start : Int32,
+  glyph_end : Int32,
+  x : Float,
+  y : Float,
+  scale : Float,
+  color : @scene.Rgba,
+  content_mask : @scene.ContentMask,
+) -> Unit {
+  let start = glyph_start.clamp(min=0, max=line.glyphs.length())
+  let end = glyph_end.clamp(min=start, max=line.glyphs.length())
+  guard end > start else { return }
+  let mut left = line.glyphs[start].x
+  let mut right = left
+  for g in line.glyphs[start:end] {
+    left = left.min(g.x)
+    right = right.max(g.x + g.w)
+  }
+  let data = span.data
+  let size = span.font_size
+  // 偏移是线顶相对基线的距离（向上为正，单位 em），与 moon_cosmic 的渲染一致
+  let rect = (metrics : @cosmic.DecorationMetrics) => {
+    let top = (y + (line.baseline - metrics.offset * size) * scale).round()
+    let thickness = (metrics.thickness * size * scale).round().max(1.0)
+    scene.insert_quad(
+      @scene.Quad::new(
+        @scene.Bounds::new(
+          x + (left - line.x) * scale,
+          top,
+          (right - left) * scale,
+          thickness,
+        ),
+        background=color,
+        content_mask~,
+      ),
+    )
+  }
+  if !(data.text_decoration.underline is None) {
+    rect(data.underline_metrics)
+  }
+  if data.text_decoration.strikethrough {
+    rect(data.strikethrough_metrics)
   }
 }

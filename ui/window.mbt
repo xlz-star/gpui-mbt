@@ -43,6 +43,8 @@ priv struct NodeLayout {
 struct Window {
   app : App
   atlas : @scene.Atlas
+  /// 矢量图形（路径、SVG 图标）的光栅化缓存，图块放在 `atlas` 里
+  vectors : @vector.VectorCache
   scene : @scene.Scene
   mut scale : Float
   /// 跨帧保留的布局树，见 `layout_nodes.mbt`
@@ -108,6 +110,7 @@ pub fn Window::new(app : App) -> Window {
   let window = {
     app,
     atlas: @scene.Atlas::new(),
+    vectors: @vector.VectorCache::new(),
     scene: @scene.Scene::new(),
     scale: 1.0,
     layout_tree: @layout_tree.ChicleTree::ChicleTree(),
@@ -362,6 +365,10 @@ pub fn Window::with_text_style(
       line_height,
       family: refinement.family.unwrap_or(base.style.family),
       weight: refinement.weight.unwrap_or(base.style.weight),
+      underline: refinement.underline.unwrap_or(base.style.underline),
+      strikethrough: refinement.strikethrough.unwrap_or(
+        base.style.strikethrough,
+      ),
     },
     color: refinement.color.unwrap_or(base.color),
   })
@@ -411,6 +418,86 @@ fn Window::device_corners(self : Window, c : @scene.Corners) -> @scene.Corners {
     bottom_right: c.bottom_right * s,
     bottom_left: c.bottom_left * s,
   }
+}
+
+///|
+/// 按 `style` 画路径 `path`，路径原点位于 (`x`, `y`)（逻辑像素），受当前裁剪
+/// 区域限制。路径按设备像素光栅化并缓存，内容相同的路径只光栅化一次。
+pub fn Window::paint_path(
+  self : Window,
+  path : @vector.Path,
+  x : Float,
+  y : Float,
+  color : @scene.Rgba,
+  style~ : @vector.PathStyle = @vector.PathStyle::fill(),
+) -> Unit {
+  self.vectors.paint_path(
+    path,
+    style,
+    self.scene,
+    self.atlas,
+    x * self.scale,
+    y * self.scale,
+    self.scale,
+    color,
+    content_mask=self.device_mask(),
+  )
+}
+
+///|
+/// 把 SVG 文档 `source` 缩放到 `bounds`（逻辑像素）画出来，按 alpha 通道用
+/// `color` 着色，受当前裁剪区域限制。
+pub fn Window::paint_svg(
+  self : Window,
+  source : String,
+  bounds : @scene.Bounds,
+  color : @scene.Rgba,
+) -> Unit {
+  self.vectors.paint_svg(
+    source,
+    self.scene,
+    self.atlas,
+    self.device(bounds),
+    color,
+    content_mask=self.device_mask(),
+  )
+}
+
+///|
+/// 画一条从 (`x`, `y`) 开始、宽 `width` 的下划线（逻辑像素），`y` 是线的顶边。
+/// 波浪线（拼写检查、诊断等）占 `thickness` 的 4 倍高，振幅为粗细的 1.5 倍。
+pub fn Window::paint_underline(
+  self : Window,
+  x : Float,
+  y : Float,
+  width : Float,
+  color : @scene.Rgba,
+  thickness~ : Float = 1.0,
+  wavy~ : Bool = false,
+) -> Unit {
+  guard width > 0.0 else { return }
+  if !wavy {
+    self.paint_quad(
+      @scene.Bounds::new(x, y, width, thickness),
+      background=color,
+    )
+    return
+  }
+  let amplitude = thickness * 1.5
+  let half_wave = (thickness * 3.0).max(2.0)
+  let mid = amplitude + thickness / 2.0
+  let path = @vector.Path::new().move_to(0.0, mid)
+  let mut at : Float = 0.0
+  let mut up = true
+  while at < width {
+    let next = (at + half_wave).min(width)
+    // 二次曲线的顶点在控制点偏移量的一半处
+    let control = if up { mid - 2.0 * amplitude } else { mid + 2.0 * amplitude }
+    path.quad_to((at + next) / 2.0, control, next, mid) |> ignore
+    at = next
+    up = !up
+  }
+  self.paint_path(path, x, y, color, style=@vector.PathStyle::stroke(thickness))
 }
 
 ///|

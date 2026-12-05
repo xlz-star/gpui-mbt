@@ -4,11 +4,14 @@ package "local/gpui-mbt/ui"
 import {
   "local/gpui-mbt/scene",
   "local/gpui-mbt/text",
+  "local/gpui-mbt/vector",
   "moonbitlang/core/debug",
 }
 
 // Values
 pub fn action(String) -> Action
+
+pub fn canvas((@scene.Bounds, Window) -> Unit) -> Canvas
 
 pub fn[C : RenderOnce] component(C) -> AnyElement
 
@@ -61,6 +64,8 @@ pub let input_undo : Action
 pub let input_word_left : Action
 
 pub let input_word_right : Action
+
+pub fn svg(String) -> Svg
 
 pub fn text(String) -> Text
 
@@ -121,6 +126,15 @@ pub(all) struct BoxShadow {
   blur : Float
   spread : Float
 }
+
+type Canvas
+pub fn Canvas::flex_1(Self) -> Self
+pub fn Canvas::h(Self, Float) -> Self
+pub fn Canvas::into_any(Self) -> AnyElement
+pub fn Canvas::size(Self, Float) -> Self
+pub fn Canvas::w(Self, Float) -> Self
+pub impl Element for Canvas
+pub impl IntoElement for Canvas
 
 #derive(Eq, @debug.Debug)
 pub(all) struct ClickEvent {
@@ -206,6 +220,7 @@ pub fn Div::justify_start(Self) -> Self
 pub fn Div::key_context(Self, String) -> Self
 pub fn Div::left(Self, Float) -> Self
 pub fn Div::line_height(Self, Float) -> Self
+pub fn Div::line_through(Self) -> Self
 pub fn Div::m(Self, Float) -> Self
 pub fn Div::max_h(Self, Float) -> Self
 pub fn Div::max_w(Self, Float) -> Self
@@ -247,6 +262,7 @@ pub fn Div::text_color(Self, @scene.Rgba) -> Self
 pub fn Div::text_size(Self, Float) -> Self
 pub fn Div::top(Self, Float) -> Self
 pub fn Div::track_focus(Self, FocusHandle) -> Self
+pub fn Div::underline(Self) -> Self
 pub fn Div::w(Self, Float) -> Self
 pub fn Div::w_full(Self) -> Self
 pub impl Element for Div
@@ -472,6 +488,16 @@ pub fn StyleRefinement::new() -> Self
 type Subscription
 pub fn Subscription::unsubscribe(Self) -> Unit
 
+type Svg
+pub fn Svg::flex_none(Self) -> Self
+pub fn Svg::h(Self, Float) -> Self
+pub fn Svg::into_any(Self) -> AnyElement
+pub fn Svg::size(Self, Float) -> Self
+pub fn Svg::text_color(Self, @scene.Rgba) -> Self
+pub fn Svg::w(Self, Float) -> Self
+pub impl Element for Svg
+pub impl IntoElement for Svg
+
 type Text
 pub fn Text::into_any(Self) -> AnyElement
 pub impl Element for Text
@@ -515,6 +541,8 @@ pub(all) struct TextRefinement {
   mut line_height : Float?
   mut weight : Int32?
   mut family : String?
+  mut underline : Bool?
+  mut strikethrough : Bool?
 }
 pub fn TextRefinement::new() -> Self
 
@@ -553,9 +581,12 @@ pub fn Window::new(App) -> Self
 pub fn Window::next_frame_at(Self) -> Double?
 pub fn Window::on_invalidate(Self, () -> Unit) -> Unit
 pub fn Window::on_mouse_event(Self, (MouseEvent, DispatchPhase, Self, App) -> Unit) -> Unit
+pub fn Window::paint_path(Self, @vector.Path, Float, Float, @scene.Rgba, style? : @vector.PathStyle) -> Unit
 pub fn Window::paint_quad(Self, @scene.Bounds, background? : @scene.Rgba, border_color? : @scene.Rgba, border_widths? : @scene.Edges, corner_radii? : @scene.Corners) -> Unit
 pub fn Window::paint_shadow(Self, @scene.Bounds, @scene.Corners, BoxShadow) -> Unit
+pub fn Window::paint_svg(Self, String, @scene.Bounds, @scene.Rgba) -> Unit
 pub fn Window::paint_text(Self, @text.TextLayout, Float, Float, @scene.Rgba) -> Unit
+pub fn Window::paint_underline(Self, Float, Float, Float, @scene.Rgba, thickness? : Float, wavy? : Bool) -> Unit
 pub fn Window::refresh(Self) -> Unit
 pub fn Window::render_root(Self, Float, Float, Float) -> Bool
 pub fn Window::request_frame_at(Self, Double) -> Unit

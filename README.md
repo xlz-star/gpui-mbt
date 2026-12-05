@@ -47,11 +47,15 @@ See [docs/TODO.md](docs/TODO.md) for the roadmap.
 - `scene`: geometry, colors, primitives (quad, shadow, monochrome sprite),
   draw-order batching and the glyph atlas (pure MoonBit).
 - `ui`: `App`, entities, contexts and the effect queue; elements (`div`,
-  `text`, `view`, `component`), styles, input events, focus, actions and
-  keymaps; `TextInput`, `InputHandler` and the app clipboard; `Window`, which
-  lays out and paints an element tree into a `Scene` and dispatches events.
+  `text`, `svg`, `canvas`, `view`, `component`), styles, input events, focus,
+  actions and keymaps; `TextInput`, `InputHandler` and the app clipboard;
+  `Window`, which lays out and paints an element tree into a `Scene` and
+  dispatches events.
 - `text`: font loading, shaping, line wrapping, layout caches, caret ↔ offset
-  mapping, glyph rasterization into the atlas.
+  mapping, underline / strikethrough, glyph rasterization into the atlas.
+- `vector`: `Path` builder and a raster cache that turns paths (via
+  `moon_zeno`) and SVG icons (via `Milky2018/svg`) into atlas masks drawn as
+  tinted sprites.
 - `gpu`: wgpu pipelines; `Renderer` draws a `Scene` to a window,
   `render_offscreen` draws it to RGBA bytes.
 - `platform`: macOS event loop: runs an `App` in a window, forwards input and

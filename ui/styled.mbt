@@ -414,3 +414,15 @@ pub fn Div::font_weight(self : Div, weight : Int32) -> Div {
 pub fn Div::font_family(self : Div, family : String) -> Div {
   self.update(s => s.text.family = Some(family))
 }
+
+///|
+/// 下划线（由子孙元素继承）。
+pub fn Div::underline(self : Div) -> Div {
+  self.update(s => s.text.underline = Some(true))
+}
+
+///|
+/// 删除线（由子孙元素继承）。
+pub fn Div::line_through(self : Div) -> Div {
+  self.update(s => s.text.strikethrough = Some(true))
+}

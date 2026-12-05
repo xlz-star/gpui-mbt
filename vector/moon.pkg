@@ -1,0 +1,10 @@
+import {
+  "local/gpui-mbt/scene",
+  "Milky2018/moon_zeno" @zeno,
+  "Milky2018/svg",
+  "moonbitlang/core/hashmap",
+}
+
+import {
+  "local/gpui-mbt/vector",
+} for "test"

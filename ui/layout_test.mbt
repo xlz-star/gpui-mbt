@@ -426,3 +426,181 @@ test "滚动条：拖动滑块按比例滚动，拖出容器也跟随，不触�
   release_at(window, 20.0, 50.0)
   assert_eq(clicks.val, 1)
 }
+
+///|
+test "SVG 图标：按元素尺寸放大到设备像素，颜色继承文字颜色，也可单独指定" {
+  let icon =
+    #|<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+    #|<circle cx="12" cy="12" r="10" fill="black"/></svg>
+  let window = draw(
+    @ui.div()
+    .p(10.0)
+    .flex_row()
+    .gap(4.0)
+    .text_color(color(1))
+    .child(@ui.svg(icon).size(16.0))
+    .child(@ui.svg(icon).size(16.0).text_color(color(2))),
+    scale=2.0,
+  )
+  let sprites = window.scene().sprites()
+  assert_eq(sprites.length(), 2)
+  assert_eq(sprites[0].bounds, @scene.Bounds::new(20.0, 20.0, 32.0, 32.0))
+  assert_eq(sprites[0].color, color(1))
+  assert_eq(sprites[1].bounds.x, 60.0)
+  assert_eq(sprites[1].color, color(2))
+  // 同一图标、同一尺寸只光栅化一次
+  assert_eq(sprites[1].tile, sprites[0].tile)
+}
+
+///|
+test "canvas：绘制回调拿到布局后的位置，路径画在该位置" {
+  let seen : Ref[@scene.Bounds?] = { val: None, }
+  let window = draw(
+    @ui.div()
+    .p(8.0)
+    .flex_row()
+    .child(
+      @ui.canvas((bounds, window) => {
+        seen.val = Some(bounds)
+        window.paint_path(
+          @vector.Path::new()
+          .move_to(0.0, 0.0)
+          .line_to(20.0, 0.0)
+          .line_to(20.0, 10.0)
+          .close(),
+          bounds.x,
+          bounds.y,
+          color(3),
+        )
+      })
+      .w(40.0)
+      .h(20.0),
+    ),
+  )
+  assert_eq(seen.val, Some(@scene.Bounds::new(8.0, 8.0, 40.0, 20.0)))
+  let sprite = window.scene().sprites()[0]
+  assert_eq(sprite.bounds, @scene.Bounds::new(8.0, 8.0, 20.0, 10.0))
+  assert_eq(sprite.color, color(3))
+}
+
+///|
+test "underline 由子孙文字继承，按文字颜色画在文字下方；波浪下划线画成路径" {
+  let window = draw(
+    @ui.div()
+    .text_color(color(4))
+    .underline()
+    .child(@ui.div().child("链接 link"))
+    .child(
+      @ui.canvas((bounds, window) => {
+        window.paint_underline(
+          bounds.x,
+          bounds.y,
+          bounds.width,
+          color(5),
+          wavy=true,
+        )
+      })
+      .w(60.0)
+      .h(4.0),
+    ),
+    app=fonts(),
+  )
+  let line = quad_of(window, color(4))
+  assert_true(line.bounds.width > 20.0)
+  let glyph = window.scene().sprites()[0].bounds
+  assert_true(line.bounds.y >= glyph.y + glyph.height / 2.0)
+  // 波浪线：一个精灵，宽度覆盖整段，高度是粗细的 4 倍
+  let wave = window
+    .scene()
+    .sprites()
+    .iter()
+    .find_first(s => s.color == color(5))
+    .unwrap()
+  assert_true((wave.bounds.width - 60.0).abs() <= 2.0)
+  // 抗锯齿边缘向外取整，上下各可能多出 1 像素
+  assert_true(wave.bounds.height >= 4.0 && wave.bounds.height <= 6.0)
+}
+
+///|
+test "纵向容器里的一行（图标 + 文字）：文字被压窄后折行，行高随之增长" {
+  let window = draw(
+    @ui.div()
+    .w(120.0)
+    .flex_col()
+    .child(
+      @ui.div()
+      .flex_row()
+      .items_center()
+      .gap(10.0)
+      .px(12.0)
+      .py(8.0)
+      .bg(color(1))
+      .child(@ui.div().size(16.0).flex_none().bg(color(2)))
+      .child("组件 Components 布局"),
+    ),
+    app=fonts(),
+  )
+  let row = bounds_of(window, color(1))
+  let sprites = window.scene().sprites()
+  let mut bottom : Float = 0.0
+  for s in sprites {
+    bottom = bottom.max(s.bounds.bottom())
+  }
+  // 文字放不下一行：行高超过一行文字加内边距，最后一行字形仍在背景以内
+  assert_true(row.height > 14.0 * 1.4 + 16.0 + 1.0)
+  assert_true(
+    bottom <= row.bottom(),
+    msg="字形底边 \{bottom} 超出行底边 \{row.bottom()}",
+  )
+}
+
+///|
+test "滚动列表里的行（头像 + flex_1 文字列）：行高按实际宽度算，不被最小内容测量撑高" {
+  let list = @ui.div()
+    .flex_1()
+    .flex_col()
+    .overflow_y_scroll(@ui.ScrollHandle::new())
+  for i in 0..<10 {
+    list.child(
+      @ui.div()
+      .flex_none()
+      .flex_row()
+      .items_center()
+      .gap(12.0)
+      .py(10.0)
+      .child(
+        @ui.div().size(32.0).flex_none().bg(color(i.reinterpret_as_uint())),
+      )
+      .child(
+        @ui.div()
+        .flex_1()
+        .flex_col()
+        .child("提交了第 \{i + 1} 个变更")
+        .child("feat: 元素树、flex 布局与滚动"),
+      ),
+    )
+    |> ignore
+  }
+  let window = draw(
+    @ui.div()
+    .size_full()
+    .flex_col()
+    .child(
+      @ui.div()
+      .flex_1()
+      .min_h(0.0)
+      .flex_row()
+      .gap(16.0)
+      .child(@ui.div().flex_1().min_h(0.0).flex_col().p(16.0).child(list))
+      .child(@ui.div().w(100.0).flex_none()),
+    ),
+    width=600.0,
+    height=400.0,
+    app=fonts(),
+  )
+  // 两行文字约 40 高，加内边距 20：每行约 60，头像依次往下排
+  let first = bounds_of(window, color(0))
+  let second = bounds_of(window, color(1))
+  assert_true(first.y < 40.0, msg="第一个头像在 \{first.y}")
+  assert_true(second.y - first.y < 80.0, msg="行高 \{second.y - first.y}")
+}

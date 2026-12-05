@@ -95,6 +95,8 @@ pub(all) struct TextRefinement {
   mut line_height : Float?
   mut weight : Int32?
   mut family : String?
+  mut underline : Bool?
+  mut strikethrough : Bool?
 }
 
 ///|
@@ -105,6 +107,8 @@ pub fn TextRefinement::new() -> TextRefinement {
     line_height: None,
     weight: None,
     family: None,
+    underline: None,
+    strikethrough: None,
   }
 }
 

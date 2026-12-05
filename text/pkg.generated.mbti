@@ -25,8 +25,10 @@ pub(all) struct TextStyle {
   line_height : Float
   family : String
   weight : Int32
+  underline : Bool
+  strikethrough : Bool
 }
-pub fn TextStyle::new(font_size? : Float, line_height? : Float, family? : String, weight? : Int32) -> Self
+pub fn TextStyle::new(font_size? : Float, line_height? : Float, family? : String, weight? : Int32, underline? : Bool, strikethrough? : Bool) -> Self
 
 type TextSystem
 pub fn TextSystem::finish_frame(Self) -> Unit
