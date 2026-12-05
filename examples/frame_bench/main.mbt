@@ -1,7 +1,8 @@
 ///|
 /// 每帧重建元素树的开销：反复绘制演示视图（1 万行的虚拟列表只构建可见的几行），
-/// 分别测完整一帧（构建元素树 + 布局 + 预绘制 + 绘制）、每帧改窗口宽度（整树
-/// 重新布局）和没有变化时跳过的情况。
+/// 分别测全部重画（整窗刷新，构建元素树 + 布局 + 预绘制 + 绘制）、只重画根视图
+/// （侧栏、卡片等缓存视图沿用上一帧）、每帧改窗口宽度（整树重新布局）和没有
+/// 变化时跳过的情况。
 ///
 /// 连续重画时缓存一直是热的，CPU 也跑在高频；真实窗口每画一帧要等到下一次
 /// 刷新，醒来时缓存和频率都是冷的，同样的一帧要慢好几倍。所以另测一项每帧前
@@ -12,7 +13,7 @@ fn main {
   let app = @ui.App::new()
   app.text_system().load_system_fonts() |> ignore
   let window = @ui.Window::new(app)
-  let showcase = app.new_entity(_ => @showcase.Showcase::new())
+  let showcase = app.new_entity(_ => @showcase.Showcase::new(app))
   window.set_root(showcase)
   let width = @showcase.width
   let height = @showcase.height
@@ -29,28 +30,36 @@ fn main {
     "  场景：\{scene.quads().length()} 个矩形，\{scene.shadows().length()} 个阴影，\{scene.sprites().length()} 个字形",
   )
   let frames = 200
-  let t = @bench.monotonic_clock_start()
-  for _ in 0..<frames {
-    showcase.notify(app)
-    window.render_root(width, height, scale) |> ignore
-  }
-  report(
-    "重建一帧（文字命中缓存）",
-    @bench.monotonic_clock_end(t) / frames.to_double(),
-  )
-  let mut paced = 0.0
-  for _ in 0..<frames {
-    // 睡眠要让出 CPU，忙等会让缓存和频率一直保持热
-    sleep_us(8000)
-    showcase.notify(app)
+  let render = () => window.render_root(width, height, scale) |> ignore
+  let cases : Array[(String, () -> Unit)] = [
+    ("全部重画（refresh）", () => window.refresh()),
+    ("只重画根视图（缓存视图沿用）", () => showcase.notify(app)),
+  ]
+  for case in cases {
+    let (label, invalidate) = case
     let t = @bench.monotonic_clock_start()
-    window.render_root(width, height, scale) |> ignore
-    paced += @bench.monotonic_clock_end(t)
+    for _ in 0..<frames {
+      invalidate()
+      render()
+    }
+    report(
+      "\{label}，连续重画",
+      @bench.monotonic_clock_end(t) / frames.to_double(),
+    )
+    let mut paced = 0.0
+    for _ in 0..<frames {
+      // 睡眠要让出 CPU，忙等会让缓存和频率一直保持热
+      sleep_us(8000)
+      invalidate()
+      let t = @bench.monotonic_clock_start()
+      render()
+      paced += @bench.monotonic_clock_end(t)
+    }
+    report(
+      "\{label}，按 120 帧/秒的节奏（每帧前睡 8 ms）",
+      paced / frames.to_double(),
+    )
   }
-  report(
-    "按 120 帧/秒的节奏重建一帧（每帧前睡 8 ms）",
-    paced / frames.to_double(),
-  )
   let t = @bench.monotonic_clock_start()
   for i in 0..<frames {
     // 每帧宽度都不同，尺寸缓存无法命中

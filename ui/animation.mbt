@@ -97,6 +97,7 @@ fn Window::animation_state(
         None => { start: now, index: 0, }
       }
       self.next_animations.set(global_id, state)
+      self.caches.animations.push(global_id)
       state
     }
   }

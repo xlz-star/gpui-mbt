@@ -103,3 +103,59 @@ test "内容遮罩相交：只有和交集的角重合的圆角才保留" {
   assert_eq(card.intersect(smaller).corner_radii, @scene.Corners::all(12.0))
   assert_eq(@scene.unmasked.intersect(card), card)
 }
+
+///|
+fn red_quad(x : Float) -> @scene.Quad {
+  @scene.Quad::new(
+    @scene.Bounds::new(x, 0.0, 4.0, 4.0),
+    background=@scene.rgb(0xFF0000U),
+  )
+}
+
+///|
+test "录制和重放：按原顺序插回，并进同类批次，不再乘当前的不透明度" {
+  let scene = @scene.Scene::new()
+  scene.insert_quad(red_quad(0.0))
+  let mark = scene.mark()
+  // 第一个录下的矩形并进了录制前的那一批
+  scene.set_opacity(0.5)
+  scene.insert_quad(red_quad(10.0))
+  scene.insert_shadow(
+    @scene.Shadow::new(@scene.Bounds::new(0.0, 0.0, 4.0, 4.0), @scene.rgb(0)),
+  )
+  scene.insert_quad(red_quad(20.0))
+  let recording = scene.record_since(mark)
+  let replayed = @scene.Scene::new()
+  replayed.set_opacity(0.5)
+  replayed.insert_quad(red_quad(30.0))
+  replayed.replay(recording)
+  assert_eq(replayed.quads().length(), 3)
+  assert_eq(replayed.quads()[1], scene.quads()[1])
+  assert_eq(replayed.quads()[2], scene.quads()[2])
+  assert_eq(replayed.quads()[1].background.a, 0.5)
+  assert_eq(replayed.shadows()[0], scene.shadows()[0])
+  let kinds = replayed
+    .batches()
+    .iter()
+    .map(b => (b.kind, b.start, b.len))
+    .to_array()
+  assert_eq(kinds, [
+    (@scene.PrimitiveKind::Quad, 0, 2),
+    (@scene.PrimitiveKind::Shadow, 0, 1),
+    (@scene.PrimitiveKind::Quad, 2, 1),
+  ])
+}
+
+///|
+test "录制和重放：录制前没有图元、录制期间什么也没插入" {
+  let scene = @scene.Scene::new()
+  let empty = scene.record_since(scene.mark())
+  scene.insert_quad(red_quad(0.0))
+  let recording = scene.record_since(@scene.Scene::new().mark())
+  let replayed = @scene.Scene::new()
+  replayed.replay(empty)
+  assert_eq(replayed.batches().length(), 0)
+  replayed.replay(recording)
+  assert_eq(replayed.quads().length(), 1)
+  assert_eq(replayed.batches()[0].len, 1)
+}

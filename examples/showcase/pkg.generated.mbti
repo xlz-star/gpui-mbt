@@ -50,7 +50,7 @@ pub fn Counter::new(@ui.Context[Self]) -> Self
 pub impl @ui.Render for Counter
 
 type Showcase
-pub fn Showcase::new() -> Self
+pub fn Showcase::new(@ui.App) -> Self
 pub impl @ui.Render for Showcase
 
 type Todo

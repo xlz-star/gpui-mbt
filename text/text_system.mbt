@@ -216,6 +216,8 @@ struct TextSystem {
   glyphs : @hashmap.HashMap[@cosmic.CacheKey, GlyphTile?]
   shapes : FrameCache[ShapeKey, @cosmic.Buffer]
   layouts : FrameCache[LayoutKey, TextLayout]
+  /// 本帧 `layout` 用到的排版键，按调用顺序（有重复）；`finish_frame` 时清空
+  usage : Array[LayoutKey]
   /// 还没加载的回退字体，文本里第一次出现它覆盖的字符时才加载（见
   /// `load_system_fonts`）
   pending_fonts : Array[PendingFont]
@@ -232,6 +234,7 @@ pub fn TextSystem::new() -> TextSystem {
     glyphs: @hashmap.HashMap([]),
     shapes: FrameCache::new(),
     layouts: FrameCache::new(),
+    usage: [],
     pending_fonts: [],
     tracking: None,
   }
@@ -286,15 +289,14 @@ pub fn TextSystem::layout(
   style : TextStyle,
   wrap_width? : Float,
 ) -> TextLayout {
-  self.layouts.get_or_insert(
-    { text, style, wrap_width: wrap_width.unwrap_or(-1.0), },
-    () => {
-      let shaped = self.shapes.get_or_insert({ text, style, }, () => {
-        self.shape(text, style)
-      })
-      self.lay_out(shaped, text, style.line_height, wrap_width)
-    },
-  )
+  let key = { text, style, wrap_width: wrap_width.unwrap_or(-1.0), }
+  self.usage.push(key)
+  self.layouts.get_or_insert(key, () => {
+    let shaped = self.shapes.get_or_insert({ text, style, }, () => {
+      self.shape(text, style)
+    })
+    self.lay_out(shaped, text, style.line_height, wrap_width)
+  })
 }
 
 ///|
@@ -453,6 +455,37 @@ fn TextSystem::lay_out(
 pub fn TextSystem::finish_frame(self : TextSystem) -> Unit {
   self.shapes.finish_frame()
   self.layouts.finish_frame()
+  self.usage.clear()
+}
+
+///|
+/// 本帧到目前为止用到的排版，见 `TextSystem::usage_since`。
+struct TextUsage {
+  keys : Array[LayoutKey]
+}
+
+///|
+/// 本帧使用记录的当前位置。
+pub fn TextSystem::usage_mark(self : TextSystem) -> Int32 {
+  self.usage.length()
+}
+
+///|
+/// 从 `mark` 到现在 `layout` 用到的排版。界面沿用上一帧的绘制结果、没有重新
+/// 排版时，用 `retain_usage` 让这些排版留在缓存里。
+pub fn TextSystem::usage_since(self : TextSystem, mark : Int32) -> TextUsage {
+  { keys: self.usage[mark:].to_owned(), }
+}
+
+///|
+/// 把 `usage` 里的排版和它们的塑形结果标成本帧用过，并记进本帧的使用记录。
+/// 已经不在缓存里的不会重新生成。
+pub fn TextSystem::retain_usage(self : TextSystem, usage : TextUsage) -> Unit {
+  for key in usage.keys {
+    self.layouts.retain(key)
+    self.shapes.retain({ text: key.text, style: key.style, })
+    self.usage.push(key)
+  }
 }
 
 ///|

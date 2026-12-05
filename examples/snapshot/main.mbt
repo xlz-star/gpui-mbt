@@ -38,7 +38,7 @@ fn main {
       (@showcase.todo_width, @showcase.todo_height)
     }
     _ => {
-      window.set_root(app.new_entity(_ => @showcase.Showcase::new()))
+      window.set_root(app.new_entity(_ => @showcase.Showcase::new(app)))
       (@showcase.width, @showcase.height)
     }
   }

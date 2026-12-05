@@ -1,0 +1,410 @@
+// 视图缓存（与 GPUI 的 `AnyView::cached` 相同）：没有变化的视图沿用上一帧的
+// 绘制结果，不再调用 `render`，也不再布局、预绘制和绘制。
+//
+// 缓存视图在外层布局里是一个按给定样式定尺寸的叶子节点，内容在预绘制阶段
+// 按这个尺寸单独布局（每个缓存视图一棵布局树，跨帧保留）。重画时录下它在
+// 预绘制和绘制阶段的全部输出；下一帧满足 `ViewCaches::reusable` 的条件时，
+// 原样重放这些输出。缓存视图可以嵌套：里面的视图重放时同样记进外层的录制。
+
+///|
+/// 缓存视图能否沿用上一帧的结果，取决于这些外部条件是否和上一帧相同。
+#derive(Eq)
+priv struct ViewCacheKey {
+  bounds : @scene.Bounds
+  mask : @scene.ContentMask
+  /// 继承到的文字样式
+  text : ResolvedText
+  opacity : Float
+  scale : Float
+  /// 元素编号路径：按下状态和动画状态都按它记
+  element_path : String
+}
+
+///|
+/// 一个阶段（预绘制或绘制）开始时各处记录的位置，见 `Window::record_phase`。
+priv struct PhaseMark {
+  views : Int32
+  animations : Int32
+  frame_requests : Int32
+  text : Int32
+  hitboxes : Int32
+}
+
+///|
+/// 一个阶段里录下的输出。
+priv struct PhaseRecord {
+  /// 渲染过的视图，包括里面的缓存视图沿用时记下的
+  views : Array[Int32]
+  /// 用到的动画状态的键
+  animations : Array[String]
+  /// 请求的最早的定时重绘时间
+  frame_at : Double?
+  text : @text.TextUsage
+  hitboxes : Array[Hitbox]
+}
+
+///|
+/// 缓存视图上一次重画时录下的全部输出。
+priv struct ViewCacheEntry {
+  key : ViewCacheKey
+  /// 内容的布局树，重画时接着用
+  layout : LayoutState
+  prepaint : PhaseRecord
+  paint : PhaseRecord
+  scene : @scene.SceneRecording
+  listeners : Array[MouseListener]
+  /// 键盘分发节点；父节点为 -1 表示开始绘制时的当前节点，否则是在这些节点
+  /// 里的下标
+  dispatch : Array[DispatchNode]
+  tab_stops : Array[Int32]
+  input_handler : (Int32, InputHandler)?
+  /// 里面的缓存视图：本视图沿用时，它们的录制也要留到下一帧
+  nested : Array[Int32]
+}
+
+///|
+/// 窗口里和视图缓存有关的状态。
+priv struct ViewCaches {
+  /// 下一帧不沿用任何缓存，全部重画（`Window::refresh`）
+  mut refresh_all : Bool
+  /// 下一帧之前 `notify` 过的视图
+  mut notified : @hashset.HashSet[Int32]
+  // ---- 本帧 ----
+  mut frame_full : Bool
+  mut frame_notified : @hashset.HashSet[Int32]
+  mut frame_time : Double
+  /// 上一帧画到的缓存视图，按视图实体编号
+  mut entries : @hashmap.HashMap[Int32, ViewCacheEntry]
+  /// 本帧画到的缓存视图；帧末替换 `entries`，某一帧没画到的就此丢弃
+  mut next_entries : @hashmap.HashMap[Int32, ViewCacheEntry]
+  /// 本帧重放的命中区域，见 `ViewCaches::stale_hover`
+  replayed_hitboxes : Array[Int32]
+  // ---- 本帧的记录，录制时按位置截取 ----
+  views : Array[Int32]
+  animations : Array[String]
+  frame_requests : Array[Double]
+  /// 存进 `next_entries` 的缓存视图，按存入顺序
+  stored : Array[Int32]
+}
+
+///|
+fn ViewCaches::new() -> ViewCaches {
+  {
+    refresh_all: true,
+    notified: @hashset.HashSet([]),
+    frame_full: true,
+    frame_notified: @hashset.HashSet([]),
+    frame_time: 0.0,
+    entries: @hashmap.HashMap([]),
+    next_entries: @hashmap.HashMap([]),
+    replayed_hitboxes: [],
+    views: [],
+    animations: [],
+    frame_requests: [],
+    stored: [],
+  }
+}
+
+///|
+/// 开始一帧：`full` 为真时（窗口尺寸或缩放变了）不沿用缓存。
+fn ViewCaches::begin_frame(
+  self : ViewCaches,
+  now : Double,
+  full : Bool,
+) -> Unit {
+  self.frame_full = self.refresh_all || full
+  self.refresh_all = false
+  // 绘制过程中的通知留给下一帧
+  let notified = self.frame_notified
+  notified.clear()
+  self.frame_notified = self.notified
+  self.notified = notified
+  self.frame_time = now
+  self.next_entries.clear()
+  self.replayed_hitboxes.clear()
+  self.views.clear()
+  self.animations.clear()
+  self.frame_requests.clear()
+  self.stored.clear()
+}
+
+///|
+fn ViewCaches::end_frame(self : ViewCaches) -> Unit {
+  let entries = self.entries
+  self.entries = self.next_entries
+  self.next_entries = entries
+}
+
+///|
+/// 把缓存视图本帧的录制留到下一帧。
+fn ViewCaches::store(
+  self : ViewCaches,
+  id : Int32,
+  entry : ViewCacheEntry,
+) -> Unit {
+  self.next_entries.set(id, entry)
+  self.stored.push(id)
+}
+
+///|
+/// 录下的缓存视图本帧能否沿用：没有整窗刷新，外部条件相同，里面的视图都没
+/// 有 `notify`，请求的定时重绘也还没到时间。
+fn ViewCaches::reusable(
+  self : ViewCaches,
+  entry : ViewCacheEntry,
+  key : ViewCacheKey,
+) -> Bool {
+  !self.frame_full &&
+  entry.key == key &&
+  self.still_valid(entry.prepaint) &&
+  self.still_valid(entry.paint)
+}
+
+///|
+fn ViewCaches::still_valid(self : ViewCaches, record : PhaseRecord) -> Bool {
+  if record.frame_at is Some(at) && at <= self.frame_time {
+    return false
+  }
+  for id in record.views {
+    if self.frame_notified.contains(id) {
+      return false
+    }
+  }
+  true
+}
+
+///|
+/// 重放的命中区域本帧的悬停状态和上一帧不同（布局变了，上层的东西挪开或盖
+/// 上来）时，重放的悬停样式已经过时。
+fn ViewCaches::stale_hover(
+  self : ViewCaches,
+  before : Array[Int32],
+  after : Array[Int32],
+) -> Bool {
+  self.replayed_hitboxes
+  .iter()
+  .any(id => before.contains(id) != after.contains(id))
+}
+
+///|
+fn Window::phase_mark(self : Window) -> PhaseMark {
+  {
+    views: self.caches.views.length(),
+    animations: self.caches.animations.length(),
+    frame_requests: self.caches.frame_requests.length(),
+    text: self.app.text_system.usage_mark(),
+    hitboxes: self.hitboxes.length(),
+  }
+}
+
+///|
+/// 录下从 `mark` 到现在这个阶段的输出。
+fn Window::record_phase(self : Window, mark : PhaseMark) -> PhaseRecord {
+  let requests = self.caches.frame_requests
+  let mut frame_at : Double? = None
+  for i in mark.frame_requests..<requests.length() {
+    frame_at = match frame_at {
+      Some(at) if at <= requests[i] => Some(at)
+      _ => Some(requests[i])
+    }
+  }
+  {
+    views: self.caches.views[mark.views:].to_owned(),
+    animations: self.caches.animations[mark.animations:].to_owned(),
+    frame_at,
+    text: self.app.text_system.usage_since(mark.text),
+    hitboxes: self.hitboxes[mark.hitboxes:].to_owned(),
+  }
+}
+
+///|
+/// 重放一个阶段的输出，同样记进本帧的记录（外层的缓存视图录制时要用）。
+fn Window::replay_phase(self : Window, record : PhaseRecord) -> Unit {
+  for id in record.views {
+    self.record_view(id)
+  }
+  // 动画状态和其它状态一样，某一帧没用到就丢弃；沿用的视图里的（已经播完的）
+  // 动画要接着保留
+  for key in record.animations {
+    if !self.next_animations.contains(key) &&
+      self.animations.get(key) is Some(state) {
+      self.next_animations.set(key, state)
+    }
+    self.caches.animations.push(key)
+  }
+  if record.frame_at is Some(at) {
+    self.request_frame_at(at)
+  }
+  self.app.text_system.retain_usage(record.text)
+  for hitbox in record.hitboxes {
+    self.hitboxes.push(hitbox)
+    self.caches.replayed_hitboxes.push(hitbox.id)
+  }
+}
+
+///|
+/// 重放绘制阶段的输出。
+fn Window::replay_paint(self : Window, entry : ViewCacheEntry) -> Unit {
+  self.replay_phase(entry.paint)
+  self.scene.replay(entry.scene)
+  for listener in entry.listeners {
+    self.mouse_listeners.push(listener)
+  }
+  let anchor = self.dispatch_current
+  let base = self.dispatch_nodes.length()
+  for node in entry.dispatch {
+    self.dispatch_nodes.push({
+      ..node,
+      parent: if node.parent < 0 {
+        anchor
+      } else {
+        base + node.parent
+      },
+    })
+  }
+  for id in entry.tab_stops {
+    self.tab_stops.push(id)
+  }
+  if entry.input_handler is Some(_) {
+    self.next_input_handler = entry.input_handler
+  }
+  // 里面的缓存视图本帧没有元素，录制照样留到下一帧
+  for id in entry.nested {
+    if self.caches.entries.get(id) is Some(nested) {
+      self.caches.store(id, nested)
+    }
+  }
+}
+
+///|
+/// 缓存视图元素，见 `cached_view`。
+priv struct CachedView {
+  view_id : Int32
+  view : () -> AnyElement
+  style : Style
+  /// 布局阶段继承到的文字样式
+  mut text : ResolvedText
+  /// 本帧沿用的录制
+  mut reused : ViewCacheEntry?
+  /// 本帧重画的内容，以及外部条件、布局树和预绘制阶段的录制
+  mut rendered : (AnyElement, ViewCacheKey, LayoutState, PhaseRecord)?
+}
+
+///|
+impl Element for CachedView with fn request_layout(self, window) {
+  self.text = window.text_style()
+  window.request_layout(self.style, [])
+}
+
+///|
+impl Element for CachedView with fn prepaint(self, bounds, window) {
+  let key : ViewCacheKey = {
+    bounds,
+    mask: window.content_mask(),
+    text: self.text,
+    opacity: window.scene.opacity(),
+    scale: window.scale,
+    element_path: window.global_element_id(),
+  }
+  let previous = window.caches.entries.get(self.view_id)
+  if previous is Some(entry) && window.caches.reusable(entry, key) {
+    self.reused = Some(entry)
+    window.replay_phase(entry.prepaint)
+    return
+  }
+  let layout = match previous {
+    Some(entry) => entry.layout
+    None => LayoutState::new()
+  }
+  let mark = window.phase_mark()
+  // 内容按本元素的尺寸单独布局
+  let outer = window.layout_state
+  window.layout_state = layout
+  window.begin_layout_frame()
+  window.text_styles.push(self.text)
+  let child = (self.view)()
+  let id = child.request_layout(window)
+  window.text_styles.pop() |> ignore
+  let root = window.request_layout(
+    { ..Style::new(), width: Px(bounds.width), height: Px(bounds.height), },
+    [id],
+  )
+  window.commit_layout()
+  window.compute_layout(root, bounds.width, bounds.height)
+  child.prepaint_at(bounds.x, bounds.y, window)
+  window.layout_state = outer
+  self.rendered = Some((child, key, layout, window.record_phase(mark)))
+}
+
+///|
+impl Element for CachedView with fn paint(self, _bounds, window) {
+  if self.reused is Some(entry) {
+    window.replay_paint(entry)
+    window.caches.store(self.view_id, entry)
+    return
+  }
+  guard self.rendered is Some((child, key, layout, prepaint)) else { return }
+  let mark = window.phase_mark()
+  let scene_mark = window.scene.mark()
+  let listeners = window.mouse_listeners.length()
+  let dispatch = window.dispatch_nodes.length()
+  let tab_stops = window.tab_stops.length()
+  let input_handler = window.next_input_handler
+  let stored = window.caches.stored.length()
+  child.paint(window)
+  let nodes = []
+  for i in dispatch..<window.dispatch_nodes.length() {
+    let node = window.dispatch_nodes[i]
+    nodes.push({
+      ..node,
+      parent: if node.parent < dispatch {
+        -1
+      } else {
+        node.parent - dispatch
+      },
+    })
+  }
+  window.caches.store(self.view_id, {
+    key,
+    layout,
+    prepaint,
+    paint: window.record_phase(mark),
+    scene: window.scene.record_since(scene_mark),
+    listeners: window.mouse_listeners[listeners:].to_owned(),
+    dispatch: nodes,
+    tab_stops: window.tab_stops[tab_stops:].to_owned(),
+    input_handler: if physical_equal(window.next_input_handler, input_handler) {
+      None
+    } else {
+      window.next_input_handler
+    },
+    nested: window.caches.stored[stored:].to_owned(),
+  })
+}
+
+///|
+/// 把视图实体接入元素树，没有变化时沿用上一帧的绘制结果，不再调用 `render`，
+/// 也不再布局和绘制（与 GPUI 的 `AnyView::cached` 相同）。
+///
+/// `style` 决定视图在父元素里占多大，例如 `div().flex_1().style()`。视图的内容
+/// 按这个尺寸单独布局，所以 `style` 必须不靠内容就能定出尺寸；内容的根元素
+/// 一般用 `size_full()` 撑满。
+///
+/// 下面这些都没变时，直接重放上一帧录下的输出（图元、命中区域、鼠标和键盘
+/// 监听等）：视图和它里面渲染过的视图都没有 `notify`；窗口没有 `refresh`
+/// （悬停、按下、焦点、滚动和改尺寸都会触发）；里面请求的定时重绘还没到时间；
+/// 位置和尺寸、裁剪区域、继承的文字样式、不透明度、缩放和元素编号路径都和
+/// 上一帧相同。
+///
+/// 没播完的动画每帧都请求重绘，所在的缓存视图因此每帧重画：动画不要放在
+/// 大块的缓存视图里。
+pub fn[V : Render] cached_view(entity : Entity[V], style : Style) -> AnyElement {
+  AnyElement::new(CachedView::{
+    view_id: entity.id,
+    view: () => view(entity),
+    style,
+    text: default_text,
+    reused: None,
+    rendered: None,
+  })
+}

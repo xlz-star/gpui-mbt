@@ -74,6 +74,24 @@ test "排版缓存：同帧和下一帧复用结果，连续两帧没用到就�
 }
 
 ///|
+test "排版缓存：沿用上一帧的使用记录时，没重新排版的结果也留在缓存里" {
+  let text = system_text()
+  let style = @text.TextStyle::new()
+  let mark = text.usage_mark()
+  let kept = text.layout("留下 kept", style, wrap_width=80.0)
+  let usage = text.usage_since(mark)
+  let dropped = text.layout("丢弃 dropped", style)
+  for _ in 0..<5 {
+    text.finish_frame()
+    text.retain_usage(usage)
+  }
+  assert_true(
+    physical_equal(text.layout("留下 kept", style, wrap_width=80.0), kept),
+  )
+  assert_false(physical_equal(text.layout("丢弃 dropped", style), dropped))
+}
+
+///|
 test "同一字形只光栅化一次：重复绘制不再写图集" {
   let text = system_text()
   let atlas = @scene.Atlas::new(page_size=256)

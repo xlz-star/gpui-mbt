@@ -164,13 +164,20 @@ pub fn Scene::insert_polychrome_sprite(Self, PolychromeSprite) -> Unit
 pub fn Scene::insert_quad(Self, Quad) -> Unit
 pub fn Scene::insert_shadow(Self, Shadow) -> Unit
 pub fn Scene::insert_sprite(Self, MonochromeSprite) -> Unit
+pub fn Scene::mark(Self) -> SceneMark
 pub fn Scene::new() -> Self
 pub fn Scene::opacity(Self) -> Float
 pub fn Scene::polychrome_sprites(Self) -> ArrayView[PolychromeSprite]
 pub fn Scene::quads(Self) -> ArrayView[Quad]
+pub fn Scene::record_since(Self, SceneMark) -> SceneRecording
+pub fn Scene::replay(Self, SceneRecording) -> Unit
 pub fn Scene::set_opacity(Self, Float) -> Unit
 pub fn Scene::shadows(Self) -> ArrayView[Shadow]
 pub fn Scene::sprites(Self) -> ArrayView[MonochromeSprite]
+
+type SceneMark
+
+type SceneRecording
 
 #derive(Eq, @debug.Debug)
 pub(all) struct Shadow {

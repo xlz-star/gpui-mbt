@@ -1,11 +1,12 @@
 ///|
-/// 命中区域编号，只在登记它的那一帧有效。
+/// 命中区域编号：跨帧递增，不会重复。
 #derive(Eq, Debug)
 pub struct HitboxId(Int32)
 
 ///|
 /// 命中区域：元素在预绘制阶段登记，事件分发和悬停判断都基于它。
 priv struct Hitbox {
+  id : Int32
   /// 已经和当时的裁剪区域求过交集
   bounds : @scene.Bounds
   /// 挡住它下面的命中区域
@@ -54,6 +55,7 @@ fn Window::end_interaction_frame(self : Window) -> Unit {
   self.rendered_views = self.next_rendered_views
   self.next_rendered_views = rendered
   self.input_handler = self.next_input_handler
+  self.caches.end_frame()
   // 本帧没用到的动画状态随之丢弃
   let animations = self.animations
   self.animations = self.next_animations
@@ -69,8 +71,16 @@ pub fn Window::on_invalidate(self : Window, f : () -> Unit) -> Unit {
 }
 
 ///|
-/// 标记窗口需要重绘。
+/// 标记窗口需要重绘，而且下一帧全部重画、不沿用缓存视图。悬停、按下、焦点、
+/// 滚动等可能改变任何元素外观的变化都用它。
 pub fn Window::refresh(self : Window) -> Unit {
+  self.caches.refresh_all = true
+  self.request_redraw()
+}
+
+///|
+/// 请求重绘，但不让缓存视图失效：实体通知和定时重绘只让相关的视图重画。
+fn Window::request_redraw(self : Window) -> Unit {
   if !self.dirty {
     self.dirty = true
     if self.on_invalidate is Some(f) {
@@ -88,12 +98,15 @@ pub fn Window::is_dirty(self : Window) -> Bool {
 ///|
 fn Window::record_view(self : Window, id : Int32) -> Unit {
   self.next_rendered_views.insert(id)
+  self.caches.views.push(id)
 }
 
 ///|
+/// 视图通知：上一帧渲染过它时重绘，包含它的缓存视图不再沿用上一帧的结果。
 fn Window::invalidate_view(self : Window, id : Int32) -> Unit {
   if self.rendered_views.contains(id) {
-    self.refresh()
+    self.caches.notified.insert(id)
+    self.request_redraw()
   }
 }
 
@@ -144,12 +157,15 @@ pub fn Window::insert_hitbox(
   occlude~ : Bool = false,
   cursor? : CursorStyle,
 ) -> HitboxId {
+  let id = self.next_hitbox_id
+  self.next_hitbox_id += 1
   self.hitboxes.push({
+    id,
     bounds: bounds.intersect(self.content_mask().bounds),
     occlude,
     cursor,
   })
-  HitboxId(self.hitboxes.length() - 1)
+  HitboxId(id)
 }
 
 ///|
@@ -179,7 +195,7 @@ fn Window::hit_test(self : Window, position : Point?) -> Array[Int32] {
   for i = self.hitboxes.length() - 1; i >= 0; i = i - 1 {
     let hitbox = self.hitboxes[i]
     if hitbox.bounds.contains(p.x, p.y) {
-      result.push(i)
+      result.push(hitbox.id)
       if hitbox.occlude {
         break
       }
@@ -201,8 +217,9 @@ fn Window::update_hover(self : Window) -> Unit {
 ///|
 /// 鼠标下应显示的光标：最上层设置了光标样式的命中区域决定。
 pub fn Window::cursor_style(self : Window) -> CursorStyle {
-  for i in self.hovered {
-    if self.hitboxes[i].cursor is Some(cursor) {
+  for i = self.hitboxes.length() - 1; i >= 0; i = i - 1 {
+    let hitbox = self.hitboxes[i]
+    if hitbox.cursor is Some(cursor) && self.hovered.contains(hitbox.id) {
       return cursor
     }
   }

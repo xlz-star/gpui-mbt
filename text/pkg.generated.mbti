@@ -38,6 +38,11 @@ pub fn TextSystem::load_font(Self, Bytes) -> Unit
 pub fn TextSystem::load_system_fonts(Self) -> Int32
 pub fn TextSystem::new() -> Self
 pub fn TextSystem::paint(Self, TextLayout, @scene.Scene, @scene.Atlas, Float, Float, Float, @scene.Rgba, content_mask? : @scene.ContentMask) -> Unit
+pub fn TextSystem::retain_usage(Self, TextUsage) -> Unit
+pub fn TextSystem::usage_mark(Self) -> Int32
+pub fn TextSystem::usage_since(Self, Int32) -> TextUsage
+
+type TextUsage
 
 // Type aliases
 

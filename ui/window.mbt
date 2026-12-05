@@ -49,20 +49,15 @@ struct Window {
   images : @hashmap.HashMap[String, ImageState]
   scene : @scene.Scene
   mut scale : Float
-  /// 跨帧保留的布局树，见 `layout_nodes.mbt`
-  mut layout_tree : @layout_tree.ChicleTree[Unit]
-  /// 上一帧提交给布局树的节点，按登记顺序
-  mut layout_nodes : Array[LayoutNode]
-  /// 本帧登记的节点
-  mut next_layout_nodes : Array[LayoutNode]
-  /// 布局树里已删除的节点数（chicle 不复用节点槽位）
-  mut removed_layout_nodes : Int32
-  /// 本帧测量叶子的测量函数，按 chicle 节点编号
-  measures : @hashmap.HashMap[Int32, MeasureFn]
+  /// 当前登记布局节点的布局树：平时是元素树的那棵，缓存视图重画内容时换成
+  /// 它自己的那棵，见 `layout_nodes.mbt`
+  mut layout_state : LayoutState
   content_masks : Array[@scene.ContentMask]
   text_styles : Array[ResolvedText]
   // ---- 每帧重建的交互数据，事件分发时使用上一帧的结果 ----
   hitboxes : Array[Hitbox]
+  /// 下一个命中区域的编号：跨帧递增，缓存视图重放的监听者拿着的编号仍然有效
+  mut next_hitbox_id : Int32
   mouse_listeners : Array[MouseListener]
   dispatch_nodes : Array[DispatchNode]
   mut dispatch_current : Int32
@@ -101,6 +96,8 @@ struct Window {
   /// `next_animations`，帧末替换 `animations`：某一帧没画到的动画就此丢弃
   mut animations : @hashmap.HashMap[String, AnimationState]
   mut next_animations : @hashmap.HashMap[String, AnimationState]
+  /// 视图缓存，见 `view_cache.mbt`
+  caches : ViewCaches
 }
 
 ///|
@@ -120,14 +117,11 @@ pub fn Window::new(app : App) -> Window {
     images: @hashmap.HashMap([]),
     scene: @scene.Scene::new(),
     scale: 1.0,
-    layout_tree: @layout_tree.ChicleTree::ChicleTree(),
-    layout_nodes: [],
-    next_layout_nodes: [],
-    removed_layout_nodes: 0,
-    measures: @hashmap.HashMap([]),
+    layout_state: LayoutState::new(),
     content_masks: [],
     text_styles: [],
     hitboxes: [],
+    next_hitbox_id: 0,
     mouse_listeners: [],
     dispatch_nodes: [],
     dispatch_current: 0,
@@ -154,6 +148,7 @@ pub fn Window::new(app : App) -> Window {
     next_frame_at: None,
     animations: @hashmap.HashMap([]),
     next_animations: @hashmap.HashMap([]),
+    caches: ViewCaches::new(),
   }
   app.windows.push(window)
   window
@@ -172,6 +167,7 @@ pub fn Window::request_frame_at(self : Window, at : Double) -> Unit {
     Some(t) if t <= at => Some(t)
     _ => Some(at)
   }
+  self.caches.frame_requests.push(at)
 }
 
 ///|
@@ -188,11 +184,12 @@ pub fn Window::next_frame_at(self : Window) -> Double? {
 
 ///|
 /// 到了请求的时间时把窗口标脏，返回是否标脏。平台层在事件循环空闲前调用。
+/// 不会让缓存视图全部失效：只有请求过这个时间的缓存视图重画。
 pub fn Window::advance_time(self : Window) -> Bool {
   match self.next_frame_at {
     Some(t) if self.app.now() >= t => {
       self.next_frame_at = None
-      self.refresh()
+      self.request_redraw()
       true
     }
     _ => false
@@ -275,6 +272,11 @@ fn Window::draw_frame(
   height : Float,
   scale : Float,
 ) -> Unit {
+  // 尺寸或缩放变了时不沿用缓存视图
+  self.caches.begin_frame(
+    self.app.now(),
+    self.last_frame != (width, height, scale),
+  )
   // 绘制过程中再有通知，会把它重新标脏，下一帧继续重绘
   self.dirty = false
   self.last_frame = (width, height, scale)
@@ -297,34 +299,15 @@ fn Window::draw_frame(
     [child],
   )
   self.commit_layout()
-  let measures = self.measures
-  layout_call(() => {
-    self.layout_tree.compute_layout_with_measure(
-      self.layout_nodes[viewport.0].id,
-      {
-        width: AvailDefinite(width.to_double()),
-        height: AvailDefinite(height.to_double()),
-      },
-      (known, available, node, _context, _style) => {
-        match measures.get(node) {
-          Some(measure) => {
-            let (w, h) = measure(
-              known.width.map(Float::from_double),
-              known.height.map(Float::from_double),
-              available_space(available.width),
-              available_space(available.height),
-            )
-            { width: w.to_double(), height: h.to_double(), }
-          }
-          // 没有子元素的容器
-          None => { width: 0.0, height: 0.0, }
-        }
-      },
-    )
-  })
+  self.compute_layout(viewport, width, height)
   root.prepaint_at(0.0, 0.0, self)
   // 命中区域已登记完，绘制阶段据此判断悬停
-  self.hovered = self.hit_test(self.mouse_position)
+  let hovered = self.hit_test(self.mouse_position)
+  if self.caches.stale_hover(self.hovered, hovered) {
+    // 重放的悬停样式过时了，下一帧全部重画
+    self.refresh()
+  }
+  self.hovered = hovered
   root.paint(self)
   self.end_interaction_frame()
   self.app.text_system.finish_frame()

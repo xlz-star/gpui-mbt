@@ -12,6 +12,6 @@ fn main {
     background=@showcase.background,
   )
   @platform.run(app, options, (window, app) => {
-    window.set_root(app.new_entity(_ => @showcase.Showcase::new()))
+    window.set_root(app.new_entity(_ => @showcase.Showcase::new(app)))
   })
 }

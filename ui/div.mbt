@@ -297,12 +297,24 @@ pub impl Element for Div with fn prepaint(self, bounds, window) {
       None
     }
     let offset = self.update_scroll(bounds, window)
-    with_optional_mask(window, self.clip_mask(bounds), () => {
-      for child in self.children {
-        child.prepaint_at(bounds.x, bounds.y - offset, window)
-      }
+    // 预绘制阶段也乘上不透明度：缓存视图在这时就要知道绘制时的不透明度
+    with_opacity_if(window, self.style.opacity, () => {
+      with_optional_mask(window, self.clip_mask(bounds), () => {
+        for child in self.children {
+          child.prepaint_at(bounds.x, bounds.y - offset, window)
+        }
+      })
     })
   })
+}
+
+///|
+fn with_opacity_if(window : Window, opacity : Float, f : () -> Unit) -> Unit {
+  if opacity < 1.0 {
+    window.with_opacity(opacity, f)
+  } else {
+    f()
+  }
 }
 
 ///|
@@ -331,11 +343,9 @@ pub impl Element for Div with fn paint(self, bounds, window) {
   if style.display is None {
     return
   }
-  if style.opacity < 1.0 {
-    window.with_opacity(style.opacity, () => self.paint_contents(bounds, window))
-  } else {
+  with_opacity_if(window, style.opacity, () => {
     self.paint_contents(bounds, window)
-  }
+  })
 }
 
 ///|

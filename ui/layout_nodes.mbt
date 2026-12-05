@@ -36,19 +36,46 @@ fn Measure::reusable(self : Measure, previous : Measure) -> Bool {
 }
 
 ///|
+/// 一棵跨帧保留的布局树。窗口的元素树用一棵；每个缓存视图的内容单独布局，
+/// 各用一棵（见 `view_cache.mbt`）。
+priv struct LayoutState {
+  mut tree : @layout_tree.ChicleTree[Unit]
+  /// 上一帧提交给布局树的节点，按登记顺序
+  mut nodes : Array[LayoutNode]
+  /// 本帧登记的节点
+  mut next_nodes : Array[LayoutNode]
+  /// 布局树里已删除的节点数（chicle 不复用节点槽位）
+  mut removed : Int32
+  /// 本帧测量叶子的测量函数，按 chicle 节点编号
+  measures : @hashmap.HashMap[Int32, MeasureFn]
+}
+
+///|
+fn LayoutState::new() -> LayoutState {
+  {
+    tree: @layout_tree.ChicleTree::ChicleTree(),
+    nodes: [],
+    next_nodes: [],
+    removed: 0,
+    measures: @hashmap.HashMap([]),
+  }
+}
+
+///|
 /// 已删除的节点超过这个数、且多于存活节点时，下一帧整棵布局树重建。
 let max_removed_layout_nodes : Int32 = 1024
 
 ///|
 fn Window::begin_layout_frame(self : Window) -> Unit {
-  if self.removed_layout_nodes > max_removed_layout_nodes &&
-    self.removed_layout_nodes > self.layout_nodes.length() {
-    self.layout_tree = @layout_tree.ChicleTree::ChicleTree()
-    self.layout_nodes.clear()
-    self.removed_layout_nodes = 0
+  let state = self.layout_state
+  if state.removed > max_removed_layout_nodes &&
+    state.removed > state.nodes.length() {
+    state.tree = @layout_tree.ChicleTree::ChicleTree()
+    state.nodes.clear()
+    state.removed = 0
   }
-  self.next_layout_nodes.clear()
-  self.measures.clear()
+  state.next_nodes.clear()
+  state.measures.clear()
 }
 
 ///|
@@ -60,21 +87,19 @@ fn Window::push_layout_node(
   children : Array[LayoutId],
   measure : Measure,
 ) -> LayoutId {
-  let index = self.next_layout_nodes.length()
-  let id = if index < self.layout_nodes.length() {
-    self.layout_nodes[index].id
+  let state = self.layout_state
+  let index = state.next_nodes.length()
+  let id = if index < state.nodes.length() {
+    state.nodes[index].id
   } else {
     // chicle 的 flex 算法按“有没有上下文”区分测量叶子和空容器
     match measure {
       Measured(_) =>
-        self.layout_tree.new_leaf_with_context(
-          @layout_style.Style::default(),
-          (),
-        )
-      Container => self.layout_tree.new_leaf(@layout_style.Style::default())
+        state.tree.new_leaf_with_context(@layout_style.Style::default(), ())
+      Container => state.tree.new_leaf(@layout_style.Style::default())
     }
   }
-  let next = self.next_layout_nodes
+  let next = state.next_nodes
   next.push({ id, style, children: children.map(c => next[c.0].id), measure, })
   LayoutId(index)
 }
@@ -89,7 +114,7 @@ pub fn Window::request_layout(
   if style.display is Block {
     // 块级容器按纵向 flex 布局（见 `LayoutStyle::to_chicle`），子元素不能被压缩
     for child in children {
-      let node = self.next_layout_nodes[child.0]
+      let node = self.layout_state.next_nodes[child.0]
       if node.style.flex_shrink != 0.0 {
         node.style = { ..node.style, flex_shrink: 0.0, }
       }
@@ -110,16 +135,17 @@ pub fn Window::request_measured_layout(
   key? : String,
 ) -> LayoutId {
   let id = self.push_layout_node(style.layout_style(), [], Measured(key))
-  self.measures.set(self.next_layout_nodes[id.0].id, measure)
+  self.layout_state.measures.set(self.layout_state.next_nodes[id.0].id, measure)
   id
 }
 
 ///|
 /// 把本帧登记的节点写进布局树，删掉上一帧多出来的节点。
 fn Window::commit_layout(self : Window) -> Unit {
-  let previous = self.layout_nodes
-  let next = self.next_layout_nodes
-  let tree = self.layout_tree
+  let state = self.layout_state
+  let previous = state.nodes
+  let next = state.next_nodes
+  let tree = state.tree
   layout_call(() => {
     for i in next.length()..<previous.length() {
       tree.remove(previous[i].id)
@@ -159,18 +185,53 @@ fn Window::commit_layout(self : Window) -> Unit {
     }
   })
   if previous.length() > next.length() {
-    self.removed_layout_nodes += previous.length() - next.length()
+    state.removed += previous.length() - next.length()
   }
   previous.clear()
-  self.layout_nodes = next
-  self.next_layout_nodes = previous
+  state.nodes = next
+  state.next_nodes = previous
+}
+
+///|
+/// 以 `root` 为根、在 `width` x `height` 的确定空间里计算布局。
+fn Window::compute_layout(
+  self : Window,
+  root : LayoutId,
+  width : Float,
+  height : Float,
+) -> Unit {
+  let state = self.layout_state
+  let measures = state.measures
+  layout_call(() => {
+    state.tree.compute_layout_with_measure(
+      state.nodes[root.0].id,
+      {
+        width: AvailDefinite(width.to_double()),
+        height: AvailDefinite(height.to_double()),
+      },
+      (known, available, node, _context, _style) => {
+        match measures.get(node) {
+          Some(measure) => {
+            let (w, h) = measure(
+              known.width.map(Float::from_double),
+              known.height.map(Float::from_double),
+              available_space(available.width),
+              available_space(available.height),
+            )
+            { width: w.to_double(), height: h.to_double(), }
+          }
+          // 没有子元素的容器
+          None => { width: 0.0, height: 0.0, }
+        }
+      },
+    )
+  })
 }
 
 ///|
 fn Window::layout(self : Window, id : LayoutId) -> NodeLayout {
-  let layout = layout_call(() => {
-    self.layout_tree.layout(self.layout_nodes[id.0].id)
-  })
+  let state = self.layout_state
+  let layout = layout_call(() => state.tree.layout(state.nodes[id.0].id))
   {
     x: Float::from_double(layout.location.x),
     y: Float::from_double(layout.location.y),

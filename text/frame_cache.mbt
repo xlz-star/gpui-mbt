@@ -34,3 +34,17 @@ fn[K : Hash + Eq, V] FrameCache::finish_frame(self : FrameCache[K, V]) -> Unit {
   self.previous = self.current
   self.current = @hashmap.HashMap([])
 }
+
+///|
+/// 把条目标成本帧用过：只在上一帧里的移到本帧，两帧都没有时什么也不做。
+fn[K : Hash + Eq, V] FrameCache::retain(
+  self : FrameCache[K, V],
+  key : K,
+) -> Unit {
+  if self.current.contains(key) {
+    return
+  }
+  if self.previous.get(key) is Some(value) {
+    self.current.set(key, value)
+  }
+}

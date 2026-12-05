@@ -14,6 +14,8 @@ pub fn action(String) -> Action
 
 pub fn bounce((Float) -> Float) -> (Float) -> Float
 
+pub fn[V : Render] cached_view(Entity[V], Style) -> AnyElement
+
 pub fn canvas((@scene.Bounds, Window) -> Unit) -> Canvas
 
 pub fn[C : RenderOnce] component(C) -> AnyElement

@@ -11,17 +11,32 @@ pub let background : @scene.Rgba = @scene.rgb(0xF1F5F9U)
 
 ///|
 /// 演示视图：侧栏 + 标题栏 + 统计卡片 + 可滚动的活动列表 + 文字卡片。
+///
+/// 侧栏、统计卡片、活动列表和文字卡片各是一个缓存视图（`cached_view`）：标题
+/// 旁的呼吸点让根视图每帧重画，这几块沿用上一帧的绘制结果。
 struct Showcase {
-  activity : @ui.ScrollHandle
+  sidebar : @ui.Entity[Sidebar]
+  stats : @ui.Entity[Stats]
+  activity : @ui.Entity[Activity]
+  notes : @ui.Entity[Notes]
 }
 
 ///|
-pub fn Showcase::new() -> Showcase {
-  let activity = @ui.ScrollHandle::new()
+pub fn Showcase::new(app : @ui.App) -> Showcase {
+  let scroll = @ui.ScrollHandle::new()
   // 先滚下去一点，演示滚动后的裁剪
-  activity.scroll_to(36.0)
-  { activity, }
+  scroll.scroll_to(36.0)
+  {
+    sidebar: app.new_entity(_ => Sidebar::{ }),
+    stats: app.new_entity(_ => Stats::{ }),
+    activity: app.new_entity(_ => Activity::{ scroll, }),
+    notes: app.new_entity(_ => Notes::{ }),
+  }
 }
+
+///|
+/// 统计卡片那一行的高度：缓存视图的尺寸不能靠内容撑出来。
+let stats_height : Float = 117.0
 
 ///|
 pub impl @ui.Render for Showcase with fn render(self, _window, _cx) {
@@ -30,7 +45,7 @@ pub impl @ui.Render for Showcase with fn render(self, _window, _cx) {
   .flex_row()
   .bg(background)
   .text_color(@scene.rgb(0x0F172AU))
-  .child(sidebar())
+  .child(@ui.cached_view(self.sidebar, @ui.div().w(200.0).flex_none().style()))
   .child(
     @ui.div()
     .flex_1()
@@ -39,36 +54,7 @@ pub impl @ui.Render for Showcase with fn render(self, _window, _cx) {
     .gap(16.0)
     .child(header())
     .child(
-      @ui.div()
-      .flex_row()
-      .gap(16.0)
-      .child(
-        @ui.component(StatCard::{
-          label: "活跃用户",
-          value: "12,480",
-          delta: "+8.2%",
-          up: true,
-          trend: [9.8, 10.4, 10.1, 11.2, 11.0, 11.9, 12.5],
-        }),
-      )
-      .child(
-        @ui.component(StatCard::{
-          label: "渲染帧数 FPS",
-          value: "120",
-          delta: "持平",
-          up: true,
-          trend: [118.0, 120.0, 119.0, 120.0, 120.0, 117.0, 120.0],
-        }),
-      )
-      .child(
-        @ui.component(StatCard::{
-          label: "崩溃率",
-          value: "0.03%",
-          delta: "-0.01%",
-          up: false,
-          trend: [0.06, 0.05, 0.05, 0.04, 0.045, 0.035, 0.03],
-        }),
-      ),
+      @ui.cached_view(self.stats, @ui.div().h(stats_height).flex_none().style()),
     )
     .child(
       @ui.div()
@@ -77,11 +63,78 @@ pub impl @ui.Render for Showcase with fn render(self, _window, _cx) {
       .min_h(0.0)
       .flex_row()
       .gap(16.0)
-      .child(activity_card(self.activity))
-      .child(notes_card()),
+      .child(@ui.cached_view(self.activity, @ui.div().flex_1().style()))
+      .child(
+        @ui.cached_view(self.notes, @ui.div().w(280.0).flex_none().style()),
+      ),
     ),
   )
   .into_any()
+}
+
+///|
+priv struct Sidebar {}
+
+///|
+impl @ui.Render for Sidebar with fn render(_self, _window, _cx) {
+  sidebar().into_any()
+}
+
+///|
+priv struct Stats {}
+
+///|
+impl @ui.Render for Stats with fn render(_self, _window, _cx) {
+  @ui.div()
+  .size_full()
+  .flex_row()
+  .gap(16.0)
+  .child(
+    @ui.component(StatCard::{
+      label: "活跃用户",
+      value: "12,480",
+      delta: "+8.2%",
+      up: true,
+      trend: [9.8, 10.4, 10.1, 11.2, 11.0, 11.9, 12.5],
+    }),
+  )
+  .child(
+    @ui.component(StatCard::{
+      label: "渲染帧数 FPS",
+      value: "120",
+      delta: "持平",
+      up: true,
+      trend: [118.0, 120.0, 119.0, 120.0, 120.0, 117.0, 120.0],
+    }),
+  )
+  .child(
+    @ui.component(StatCard::{
+      label: "崩溃率",
+      value: "0.03%",
+      delta: "-0.01%",
+      up: false,
+      trend: [0.06, 0.05, 0.05, 0.04, 0.045, 0.035, 0.03],
+    }),
+  )
+  .into_any()
+}
+
+///|
+priv struct Activity {
+  scroll : @ui.ScrollHandle
+}
+
+///|
+impl @ui.Render for Activity with fn render(self, _window, _cx) {
+  activity_card(self.scroll).into_any()
+}
+
+///|
+priv struct Notes {}
+
+///|
+impl @ui.Render for Notes with fn render(_self, _window, _cx) {
+  notes_card().into_any()
 }
 
 ///|
@@ -121,8 +174,7 @@ fn sidebar() -> @ui.Div {
     |> ignore
   }
   @ui.div()
-  .w(200.0)
-  .flex_none()
+  .size_full()
   .flex_col()
   .p(16.0)
   .bg(@scene.rgb(0xFFFFFFU))
@@ -358,8 +410,7 @@ let activity_authors : Array[(UInt32, String, String)] = [
 ///|
 fn activity_card(scroll : @ui.ScrollHandle) -> @ui.Div {
   card()
-  .flex_1()
-  .min_h(0.0)
+  .size_full()
   .flex_col()
   .child(
     @ui.div()
@@ -429,8 +480,7 @@ fn activity_row(i : Int32) -> @ui.Div {
 ///|
 fn notes_card() -> @ui.Div {
   card()
-  .w(280.0)
-  .flex_none()
+  .size_full()
   .flex_col()
   .gap(12.0)
   .child(@ui.div().text_size(16.0).font_weight(700).child("说明 Notes"))

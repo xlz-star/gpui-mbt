@@ -1,0 +1,133 @@
+// 录制和重放一段图元：缓存视图没有变化时，沿用上一帧录下的图元。
+
+///|
+/// 场景在某一时刻已经插入的图元位置，见 `Scene::record_since`。
+struct SceneMark {
+  quads : Int32
+  shadows : Int32
+  sprites : Int32
+  polychrome_sprites : Int32
+  images : Int32
+  batches : Int32
+  /// 最后一批当时的长度：之后插入的同类图元会并进这一批
+  last_len : Int32
+}
+
+///|
+pub fn Scene::mark(self : Scene) -> SceneMark {
+  {
+    quads: self.quads.length(),
+    shadows: self.shadows.length(),
+    sprites: self.sprites.length(),
+    polychrome_sprites: self.polychrome_sprites.length(),
+    images: self.images.length(),
+    batches: self.batches.length(),
+    last_len: match self.batches.last() {
+      Some(batch) => batch.len
+      None => 0
+    },
+  }
+}
+
+///|
+/// 录下的一段图元，按插入顺序保存，见 `Scene::replay`。
+struct SceneRecording {
+  quads : Array[Quad]
+  shadows : Array[Shadow]
+  sprites : Array[MonochromeSprite]
+  polychrome_sprites : Array[PolychromeSprite]
+  images : Array[ImageSprite]
+  /// 插入顺序：（图元种类，连续几个）
+  runs : Array[(PrimitiveKind, Int32)]
+}
+
+///|
+/// 复制 `mark` 之后插入的图元。
+pub fn Scene::record_since(self : Scene, mark : SceneMark) -> SceneRecording {
+  let runs = []
+  if mark.batches > 0 {
+    let last = self.batches[mark.batches - 1]
+    if last.len > mark.last_len {
+      runs.push((last.kind, last.len - mark.last_len))
+    }
+  }
+  for i in mark.batches..<self.batches.length() {
+    let batch = self.batches[i]
+    runs.push((batch.kind, batch.len))
+  }
+  {
+    quads: self.quads[mark.quads:].to_owned(),
+    shadows: self.shadows[mark.shadows:].to_owned(),
+    sprites: self.sprites[mark.sprites:].to_owned(),
+    polychrome_sprites: self.polychrome_sprites[mark.polychrome_sprites:].to_owned(),
+    images: self.images[mark.images:].to_owned(),
+    runs,
+  }
+}
+
+///|
+/// 按录下的顺序把图元插回场景，同类图元照常和前面的批次合并。录下的图元已经
+/// 乘过当时的不透明度、和当时的遮罩求过交集，重放时原样插入，不再乘当前的
+/// 不透明度。
+pub fn Scene::replay(self : Scene, recording : SceneRecording) -> Unit {
+  let mut quad = 0
+  let mut shadow = 0
+  let mut sprite = 0
+  let mut polychrome = 0
+  let mut image = 0
+  for run in recording.runs {
+    let (kind, n) = run
+    match kind {
+      Quad => {
+        self.push_run(kind, self.quads.length(), n)
+        for i in quad..<(quad + n) {
+          self.quads.push(recording.quads[i])
+        }
+        quad += n
+      }
+      Shadow => {
+        self.push_run(kind, self.shadows.length(), n)
+        for i in shadow..<(shadow + n) {
+          self.shadows.push(recording.shadows[i])
+        }
+        shadow += n
+      }
+      MonochromeSprite(_) => {
+        self.push_run(kind, self.sprites.length(), n)
+        for i in sprite..<(sprite + n) {
+          self.sprites.push(recording.sprites[i])
+        }
+        sprite += n
+      }
+      PolychromeSprite(_) => {
+        self.push_run(kind, self.polychrome_sprites.length(), n)
+        for i in polychrome..<(polychrome + n) {
+          self.polychrome_sprites.push(recording.polychrome_sprites[i])
+        }
+        polychrome += n
+      }
+      Image(_) => {
+        self.push_run(kind, self.images.length(), n)
+        for i in image..<(image + n) {
+          self.images.push(recording.images[i])
+        }
+        image += n
+      }
+    }
+  }
+}
+
+///|
+/// 追加连续 `len` 个同类图元的批次；和最后一批同类时并进去。
+fn Scene::push_run(
+  self : Scene,
+  kind : PrimitiveKind,
+  start : Int32,
+  len : Int32,
+) -> Unit {
+  match self.batches.last() {
+    Some(last) if last.kind == kind =>
+      self.batches[self.batches.length() - 1] = { ..last, len: last.len + len, }
+    _ => self.batches.push({ kind, start, len, })
+  }
+}
