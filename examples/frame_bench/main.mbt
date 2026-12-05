@@ -1,6 +1,7 @@
 ///|
 /// 每帧重建元素树的开销：反复绘制演示视图（约 200 个元素、20 行可滚动列表），
-/// 分别测完整一帧（构建元素树 + 布局 + 预绘制 + 绘制）和没有变化时跳过的情况。
+/// 分别测完整一帧（构建元素树 + 布局 + 预绘制 + 绘制）、每帧改窗口宽度（整树
+/// 重新布局）和没有变化时跳过的情况。
 ///
 /// 用法：`moon run examples/frame_bench --target native --release`
 fn main {
@@ -31,6 +32,16 @@ fn main {
   }
   report(
     "重建一帧（文字命中缓存）",
+    @bench.monotonic_clock_end(t) / frames.to_double(),
+  )
+  let t = @bench.monotonic_clock_start()
+  for i in 0..<frames {
+    // 每帧宽度都不同，尺寸缓存无法命中
+    let w = width - Float::from_int(i) * 0.5
+    window.render_root(w, height, scale) |> ignore
+  }
+  report(
+    "每帧改窗口宽度（整树重新布局）",
     @bench.monotonic_clock_end(t) / frames.to_double(),
   )
   let t = @bench.monotonic_clock_start()

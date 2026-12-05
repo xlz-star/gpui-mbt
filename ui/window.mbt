@@ -45,10 +45,16 @@ struct Window {
   atlas : @scene.Atlas
   scene : @scene.Scene
   mut scale : Float
-  mut layout_tree : @layout_tree.ChicleTree[Int32]
-  /// 本帧每个布局节点交给 chicle 的样式，块级容器登记时要改写子节点的收缩系数。
-  node_styles : @hashmap.HashMap[Int32, @layout_style.Style]
-  measures : Array[MeasureFn]
+  /// 跨帧保留的布局树，见 `layout_nodes.mbt`
+  mut layout_tree : @layout_tree.ChicleTree[Unit]
+  /// 上一帧提交给布局树的节点，按登记顺序
+  mut layout_nodes : Array[LayoutNode]
+  /// 本帧登记的节点
+  mut next_layout_nodes : Array[LayoutNode]
+  /// 布局树里已删除的节点数（chicle 不复用节点槽位）
+  mut removed_layout_nodes : Int32
+  /// 本帧测量叶子的测量函数，按 chicle 节点编号
+  measures : @hashmap.HashMap[Int32, MeasureFn]
   content_masks : Array[@scene.Bounds]
   text_styles : Array[ResolvedText]
   // ---- 每帧重建的交互数据，事件分发时使用上一帧的结果 ----
@@ -97,8 +103,10 @@ pub fn Window::new(app : App) -> Window {
     scene: @scene.Scene::new(),
     scale: 1.0,
     layout_tree: @layout_tree.ChicleTree::ChicleTree(),
-    node_styles: @hashmap.HashMap([]),
-    measures: [],
+    layout_nodes: [],
+    next_layout_nodes: [],
+    removed_layout_nodes: 0,
+    measures: @hashmap.HashMap([]),
     content_masks: [],
     text_styles: [],
     hitboxes: [],
@@ -187,9 +195,7 @@ fn Window::draw_frame(
   self.last_frame = (width, height, scale)
   self.scene.clear()
   self.scale = scale
-  self.layout_tree = @layout_tree.ChicleTree::ChicleTree()
-  self.node_styles.clear()
-  self.measures.clear()
+  self.begin_layout_frame()
   self.content_masks.clear()
   self.content_masks.push(@scene.Bounds::new(0.0, 0.0, width, height))
   self.text_styles.clear()
@@ -198,21 +204,22 @@ fn Window::draw_frame(
   let child = root.request_layout(self)
   // 根元素放在与窗口等大的块级容器里
   let viewport = self.request_layout(
-      { ..Style::new(), width: Px(width), height: Px(height), },
-      [child],
-    ).0
+    { ..Style::new(), width: Px(width), height: Px(height), },
+    [child],
+  )
+  self.commit_layout()
   let measures = self.measures
   layout_call(() => {
     self.layout_tree.compute_layout_with_measure(
-      viewport,
+      self.layout_nodes[viewport.0].id,
       {
         width: AvailDefinite(width.to_double()),
         height: AvailDefinite(height.to_double()),
       },
-      (known, available, _node, context, _style) => {
-        match context {
-          Some(index) => {
-            let (w, h) = measures[index](
+      (known, available, node, _context, _style) => {
+        match measures.get(node) {
+          Some(measure) => {
+            let (w, h) = measure(
               known.width.map(Float::from_double),
               known.height.map(Float::from_double),
               available_space(available.width),
@@ -220,6 +227,7 @@ fn Window::draw_frame(
             )
             { width: w.to_double(), height: h.to_double(), }
           }
+          // 没有子元素的容器
           None => { width: 0.0, height: 0.0, }
         }
       },
@@ -262,61 +270,6 @@ fn available_space(space : @layout_geometry.AvailableSpace) -> AvailableSpace {
     AvailDefinite(v) => Definite(Float::from_double(v))
     AvailMinContent => MinContent
     AvailMaxContent => MaxContent
-  }
-}
-
-///|
-/// 登记一个有子节点的布局节点。
-pub fn Window::request_layout(
-  self : Window,
-  style : Style,
-  children : Array[LayoutId],
-) -> LayoutId {
-  if style.display is Block {
-    // 块级容器按纵向 flex 布局（见 `Style::to_layout`），子元素不能被压缩
-    for child in children {
-      let child_style = self.node_styles.get(child.0).unwrap()
-      if child_style.flex_shrink != 0.0 {
-        let fixed = { ..child_style, flex_shrink: 0.0, }
-        layout_call(() => self.layout_tree.set_style(child.0, fixed))
-        self.node_styles.set(child.0, fixed)
-      }
-    }
-  }
-  let layout_style = style.to_layout()
-  let id = self.layout_tree.new_with_children(
-    layout_style,
-    children.map(c => c.0),
-  )
-  self.node_styles.set(id, layout_style)
-  LayoutId(id)
-}
-
-///|
-/// 登记一个叶子节点，尺寸由 `measure` 决定（文字等）。
-pub fn Window::request_measured_layout(
-  self : Window,
-  style : Style,
-  measure : MeasureFn,
-) -> LayoutId {
-  self.measures.push(measure)
-  let layout_style = style.to_layout()
-  let id = self.layout_tree.new_leaf_with_context(
-    layout_style,
-    self.measures.length() - 1,
-  )
-  self.node_styles.set(id, layout_style)
-  LayoutId(id)
-}
-
-///|
-fn Window::layout(self : Window, id : LayoutId) -> NodeLayout {
-  let layout = layout_call(() => self.layout_tree.layout(id.0))
-  {
-    x: Float::from_double(layout.location.x),
-    y: Float::from_double(layout.location.y),
-    width: Float::from_double(layout.size.width),
-    height: Float::from_double(layout.size.height),
   }
 }
 

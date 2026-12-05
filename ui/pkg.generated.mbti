@@ -512,7 +512,7 @@ pub fn Window::paint_text(Self, @text.TextLayout, Float, Float, @scene.Rgba) -> 
 pub fn Window::refresh(Self) -> Unit
 pub fn Window::render_root(Self, Float, Float, Float) -> Bool
 pub fn Window::request_layout(Self, Style, Array[LayoutId]) -> LayoutId
-pub fn Window::request_measured_layout(Self, Style, (Float?, Float?, AvailableSpace, AvailableSpace) -> (Float, Float)) -> LayoutId
+pub fn Window::request_measured_layout(Self, Style, (Float?, Float?, AvailableSpace, AvailableSpace) -> (Float, Float), key? : String) -> LayoutId
 pub fn Window::scale(Self) -> Float
 pub fn Window::scene(Self) -> @scene.Scene
 pub fn Window::set_modifiers(Self, Modifiers) -> Unit

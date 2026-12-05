@@ -230,12 +230,73 @@ fn overflow(value : Overflow) -> @layout_style.Overflow {
 }
 
 ///|
+/// 参与布局的样式属性。跨帧按它判断布局节点要不要重新计算：只改颜色、
+/// 阴影这类视觉属性时，布局缓存保持有效。
+#derive(Eq)
+priv struct LayoutStyle {
+  display : Display
+  position : Position
+  inset : Sides
+  flex_direction : FlexDirection
+  flex_wrap : Bool
+  flex_grow : Float
+  flex_shrink : Float
+  flex_basis : Length
+  align_items : Align?
+  align_self : Align?
+  justify_content : Justify?
+  gap_x : Float
+  gap_y : Float
+  width : Length
+  height : Length
+  min_width : Length
+  min_height : Length
+  max_width : Length
+  max_height : Length
+  padding : @scene.Edges
+  margin : Sides
+  border_widths : @scene.Edges
+  overflow_x : Overflow
+  overflow_y : Overflow
+}
+
+///|
+fn Style::layout_style(self : Style) -> LayoutStyle {
+  {
+    display: self.display,
+    position: self.position,
+    inset: self.inset,
+    flex_direction: self.flex_direction,
+    flex_wrap: self.flex_wrap,
+    flex_grow: self.flex_grow,
+    flex_shrink: self.flex_shrink,
+    flex_basis: self.flex_basis,
+    align_items: self.align_items,
+    align_self: self.align_self,
+    justify_content: self.justify_content,
+    gap_x: self.gap_x,
+    gap_y: self.gap_y,
+    width: self.width,
+    height: self.height,
+    min_width: self.min_width,
+    min_height: self.min_height,
+    max_width: self.max_width,
+    max_height: self.max_height,
+    padding: self.padding,
+    margin: self.margin,
+    border_widths: self.border_widths,
+    overflow_x: self.overflow_x,
+    overflow_y: self.overflow_y,
+  }
+}
+
+///|
 /// 转成 chicle 的布局样式。
 ///
 /// 块级布局按“纵向 flex + 交叉轴拉伸”交给 chicle：chicle 的块级算法在测量
 /// 内容宽度时把可用宽度当成确定的 0，放在 flex 行里的块级元素会被压成最窄。
 /// 子元素不收缩由 `Window::request_layout` 负责；不支持外边距折叠。
-fn Style::to_layout(self : Style) -> @layout_style.Style {
+fn LayoutStyle::to_chicle(self : LayoutStyle) -> @layout_style.Style {
   {
     ..@layout_style.Style::default(),
     display: match self.display {
@@ -309,7 +370,7 @@ fn Style::to_layout(self : Style) -> @layout_style.Style {
 
 ///|
 /// 实际的主轴方向：块级布局按纵向排列。
-fn Style::main_axis(self : Style) -> FlexDirection {
+fn LayoutStyle::main_axis(self : LayoutStyle) -> FlexDirection {
   match self.display {
     Block => Column
     _ => self.flex_direction
@@ -318,6 +379,9 @@ fn Style::main_axis(self : Style) -> FlexDirection {
 
 ///|
 /// 主轴为 `direction` 的不换行容器，交叉轴上的间距没有作用。
-fn Style::cross_gap_ignored(self : Style, direction : FlexDirection) -> Bool {
+fn LayoutStyle::cross_gap_ignored(
+  self : LayoutStyle,
+  direction : FlexDirection,
+) -> Bool {
   !self.flex_wrap && self.main_axis() == direction
 }
