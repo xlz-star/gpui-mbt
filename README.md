@@ -49,14 +49,20 @@ See [docs/TODO.md](docs/TODO.md) for the roadmap.
   recording and replaying primitives, the glyph atlas and the image registry
   (pure MoonBit).
 - `ui`: `App`, entities, contexts and the effect queue; elements (`div`,
-  `text`, `svg`, `canvas`, `img`, `view`, `component`), cached views
-  (`cached_view` replays the previous frame when nothing changed), styles and
-  opacity, animations (`with_animation`, easing functions), virtual lists
-  (`uniform_list`), input events, focus, actions and keymaps; `TextInput`,
-  `InputHandler` and the app clipboard; `Window`, which lays out and paints
-  an element tree into a `Scene` and dispatches events.
-- `text`: font loading, shaping, line wrapping, layout caches, caret ↔ offset
-  mapping, underline / strikethrough, glyph rasterization into the atlas.
+  `text`, `styled_text`, `svg`, `canvas`, `img`, `view`, `component`,
+  `deferred`), cached views (`cached_view` replays the previous frame when
+  nothing changed), styles and opacity, animations (`with_animation`, easing
+  functions), virtual lists (`uniform_list`), input events, dragging, focus,
+  actions and keymaps; `TextInput`, `InputHandler` and the app clipboard;
+  `Window`, which lays out and paints an element tree into a `Scene` and
+  dispatches events.
+- `text`: font loading, shaping, rich text runs (per-run font family, weight,
+  italic and color), line wrapping, layout caches, caret ↔ offset mapping,
+  range bounds, underline / strikethrough, glyph rasterization into the atlas.
+- `markdown`: Markdown documents that can be appended to while streaming
+  (parsed with `moonbitstack/moonmd`, only the unsettled tail is re-parsed),
+  rendered as an element tree: headings, rich paragraphs, lists, task lists,
+  code blocks with a copy button, quotes, tables.
 - `vector`: `Path` builder and a raster cache that turns paths (via
   `moon_zeno`) and SVG icons (via `Milky2018/svg`) into atlas masks drawn as
   tinted sprites.
@@ -82,7 +88,9 @@ See [docs/TODO.md](docs/TODO.md) for the roadmap.
   `CFRunLoopTimer` so timed redraws fire while the window is idle).
 - `vendor/moon_cosmic`: patched copy of `Milky2018/moon_cosmic`
   (`Attrs::optical_size` drives the `opsz` axis in shaping and rasterization;
-  word wrapping splits words at UAX #14 break opportunities).
+  word wrapping splits words at UAX #14 break opportunities; shaping runs are
+  split where span attributes change, so bold and monospace spans get their
+  own font).
 - `vendor/wuffs`: unmodified Wuffs v0.4 single-file C release (see its
   README for version and checksum).
 - `examples/showcase`: the demo views (component showcase, counter, todo)

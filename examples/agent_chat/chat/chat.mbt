@@ -72,6 +72,8 @@ struct Chat {
   stderr_tail : Array[String]
   input : @ui.Entity[@ui.TextInput]
   scroll : @ui.ScrollHandle
+  /// agent 回复解析成的 Markdown，按聊天记录里的下标；回复只会在末尾追加
+  markdowns : Map[Int32, @markdown.Markdown]
 }
 
 ///|
@@ -111,6 +113,7 @@ fn Chat::new(
       })
     }),
     scroll: @ui.ScrollHandle::new(),
+    markdowns: Map([]),
   }
   let child = @process.spawn(command[0], command[1:].to_owned(), cwd~) catch {
     @process.ProcessError(message) => {
@@ -469,8 +472,8 @@ pub impl @ui.Render for Chat with fn render(self, window, cx) {
     .gap(16.0)
     .px(24.0)
     .py(20.0)
-  for entry in self.transcript.entries() {
-    column.child(entry_view(entry)) |> ignore
+  for i, entry in self.transcript.entries() {
+    column.child(self.entry_view(i, entry)) |> ignore
   }
   if self.transcript.entries().is_empty() {
     column.child(self.empty_state()) |> ignore
@@ -665,7 +668,41 @@ fn tool_status(status : String) -> (@scene.Rgba, String) {
 }
 
 ///|
-fn entry_view(entry : Entry) -> @ui.Div {
+/// 第 `index` 条回复的 Markdown：回复变长时只把新来的部分追加进去。
+fn Chat::markdown(
+  self : Chat,
+  index : Int32,
+  text : String,
+) -> @markdown.Markdown {
+  match self.markdowns.get(index) {
+    Some(markdown) if markdown.source().length() <= text.length() => {
+      let parsed = markdown.source().length()
+      if parsed < text.length() {
+        markdown.append(text.clamped_view(start=parsed).to_owned())
+      }
+      markdown
+    }
+    _ => {
+      let markdown = @markdown.Markdown::new(text)
+      self.markdowns.set(index, markdown)
+      markdown
+    }
+  }
+}
+
+///|
+/// 用系统默认的程序打开回复里的链接；只打开网页和邮件地址。
+fn open_link(url : String, _window : @ui.Window, _app : @ui.App) -> Unit {
+  guard url.has_prefix("https://") ||
+    url.has_prefix("http://") ||
+    url.has_prefix("mailto:") else {
+    return
+  }
+  (@process.spawn("/usr/bin/open", [url]) catch { _ => return }) |> ignore
+}
+
+///|
+fn Chat::entry_view(self : Chat, index : Int32, entry : Entry) -> @ui.Div {
   match entry.kind {
     User =>
       @ui.div()
@@ -681,7 +718,14 @@ fn entry_view(entry : Entry) -> @ui.Div {
         .line_height(22.0)
         .child(entry.text),
       )
-    Agent => @ui.div().line_height(22.0).child(entry.text)
+    Agent =>
+      @ui.div()
+      .id("entry-\{index}")
+      .child(
+        self
+        .markdown(index, entry.text)
+        .render(markdown_style, on_link=open_link),
+      )
     Thought =>
       @ui.div()
       .flex_row()
@@ -691,7 +735,8 @@ fn entry_view(entry : Entry) -> @ui.Div {
       .line_height(18.0)
       .text_color(text_subtle)
       .child(@ui.div().flex_none().pt(2.0).child(@icons.icon(Brain).size(14.0)))
-      .child(@ui.div().flex_1().child(entry.text))
+      // agent 的思考末尾常带空行（omp 以 "\n\n" 结尾），原样显示会多出空白
+      .child(@ui.div().flex_1().child(entry.text.trim().to_owned()))
     Tool => {
       let (color, label) = tool_status(entry.status)
       @ui.div()

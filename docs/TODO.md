@@ -29,8 +29,9 @@ Windows / Linux / Web 留好接口，后续再接。
 |---|---|---|
 | 窗口 / 事件 / IME | `Milky2018/window` 0.6.2 | macOS 已实现 NSTextInputClient：`setMarkedText` → `Ime::Preedit`，`insertText` → `Ime::Commit`。打过补丁的副本放在 `vendor/window`（`unmarkText` 按原样提交预编辑文字，见 M5；定时唤醒补回 `CFRunLoopTimer`，见“后台线程”） |
 | GPU | `Milky2018/wgpu_mbt` 0.16.2 | macOS 正式，Linux / Windows 实验性 |
-| 布局 | `Milky2018/chicle` 0.6.5 | 同一作者在 moon_taffy 之后的版本，API 相同。moon_taffy 0.5.3 在当前工具链上编译不过（`impl` 方法不能再直接当方法调用）。打过补丁的副本放在 `vendor/chicle`，通过 `moon.work` 取代注册表版本（见 M4） |
-| 文本 | `Milky2018/moon_cosmic` 0.3.10 | cosmic-text 移植：塑形、换行、BiDi、光栅缓存、编辑器原语。打过补丁的副本放在 `vendor/moon_cosmic`（`Attrs::optical_size` 设置 `opsz` 轴；折行在 UAX #14 断点处切词，见 M2） |
+| 布局 | `Milky2018/chicle` 0.6.5 | 同一作者在 moon_taffy 之后的版本，API 相同。moon_taffy 0.5.3 在当前工具链上编译不过（`impl` 方法不能再直接当方法调用）。打过补丁的副本放在 `vendor/chicle`，通过 `moon.work` 取代注册表版本（见 M4；尺寸不确定的 flex 容器给子项的可用空间不超过自己的最大尺寸，带 `max_w` 的气泡里文字才会折行并撑高气泡） |
+| 文本 | `Milky2018/moon_cosmic` 0.3.10 | cosmic-text 移植：塑形、换行、BiDi、光栅缓存、编辑器原语。打过补丁的副本放在 `vendor/moon_cosmic`（`Attrs::optical_size` 设置 `opsz` 轴；折行在 UAX #14 断点处切词，见 M2；塑形片段在样式变化处切开，富文本里的粗体、等宽部分才用得上自己的字体和字重） |
+| Markdown | `moonbitstack/moonmd` 0.2.1 | CommonMark 0.31.2 + GFM，没有依赖，按块给出语法树。流式时自己判断哪些块已经定型（只看完整的行，和它的 `Stream` 规则相同），只重新解析末尾：30 KB 的回复每次追加 40 字，累计约 12 ms（每次整篇重新解析约 330 ms）。`moonbit-community/cmark` 也可用；`mizchi/markdown` 依赖十几个包 |
 | 字形簇 | `moonbit-community/unicode-segmentation` | 光标按字形簇移动 |
 | 剪贴板 | `moonbit-community/clipboard` | macOS 走 `pbcopy` / `pbpaste` |
 | 矢量路径 | `Milky2018/moon_zeno` 0.1.6 | zeno 移植：SVG 路径语法、填充 / 描边、变换，光栅化成覆盖率遮罩 |
@@ -294,14 +295,16 @@ P0（这一轮的范围）：
 - [x] 可拖动的分隔条：`on_drag`（按下开始，移出元素也收到移动，拖动期间光标保持，别的元素收不到事件），光标加了 `ResizeColumn` / `ResizeRow`
 - [x] 图标集：`icons` 包，Lucide 1.88.0（ISC 许可）里挑的 42 个图标，`icon(PanelLeft)`；SVG 原样取自 Lucide 仓库的 `icons/` 目录
 - [ ] 行高不一的虚拟列表（GPUI 的 `list`），内容流式变长时贴着底部
-- [ ] 富文本：一段里混排粗体、斜体、行内代码、链接
-- [ ] Markdown 渲染：段落、标题、列表、代码块（等宽、复制按钮）、引用、表格
+- [x] 富文本：`styled_text` 一段里按区间覆盖颜色、字重、斜体、字体族、删除线，行内代码带圆角底色，区间可以响应点击（链接）；`text` 包支持分段样式（`TextRun`）和分段颜色，等宽用 SF Mono，斜体字体第一次用到时才加载
+  - 中文没有斜体字形（苹方不带斜体），斜体只对拉丁文字生效
+- [x] Markdown 渲染：`markdown` 包，段落、标题、列表（嵌套、有序、任务列表）、代码块（等宽、复制按钮）、引用、表格（按列对齐）、分隔线、脚注；可以不断追加，流式时只重新解析末尾，已定型的块排版命中缓存
+  - 代码块没有语法高亮；图片先显示成链接
 - [ ] 多行输入框：随内容增高，Enter 发送、Shift+Enter 换行
 
 应用：
 - [x] 跑通 ACP（见下）
 - [x] 深色色板和三栏骨架（侧栏、右面板可开关、可拖宽）
-- [ ] 新的对话区：气泡、可折叠的工作过程、Markdown 回答、改动汇总卡、审批卡、复制
+- [ ] 新的对话区：气泡、可折叠的工作过程、Markdown 回答（已完成，流式显示）、改动汇总卡、审批卡、复制
 - [ ] 新的输入框：模型和权限下拉胶囊、发送 / 停止、排队
 - [x] 多线程：每个线程一个 omp 会话，侧栏显示状态（连接中 / 运行中 / 要审批 / 完成 / 出错）
 - [ ] 每个线程可选独立 worktree；右侧 Diff 面板（文件列表 + 统一 diff）
@@ -318,7 +321,7 @@ P1：Commit / Push / PR 按钮（git + gh）、@ 引用文件、/ 命令菜单�
   - 不声明读写文件和终端的能力，agent 用自己的工具；agent 发来的其它请求回“不支持”
   - ACP 自己写，只用到协议的一小部分，JSON 用 `moonbitlang/core/json`：mooncakes 上的 ACP 包（`moonbitstack/moonacp`、`colmugx/acp`）都依赖 `moonbitlang/async`
   - 验收：聊天记录合并的单测；真实窗口里不碰鼠标键盘，界面随 omp 的输出逐步重绘到“就绪”；离屏渲染一轮真实对话；关掉窗口后 omp 随之退出
-  - 已知问题：一条回复是一个文字元素，每来一段都把整条重新塑形，回复很长时会变慢；Markdown 渲染按段落拆开后只重排最后一段
+  - 回复用 Markdown 渲染后，每个块是一个元素，已定型的块文字不变、排版命中缓存，只重排最后一块
 
 ## 其余待做
 

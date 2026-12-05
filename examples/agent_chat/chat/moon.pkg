@@ -1,5 +1,6 @@
 import {
   "local/gpui-mbt/icons",
+  "local/gpui-mbt/markdown",
   "local/gpui-mbt/process",
   "local/gpui-mbt/scene",
   "local/gpui-mbt/ui",

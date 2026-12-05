@@ -57,3 +57,20 @@ let warning : @scene.Rgba = @scene.rgb(0xEAB308U)
 ///|
 /// 选中文字的底色
 let selection : @scene.Rgba = @scene.rgba(0x3B82F659U)
+
+///|
+/// agent 回复的 Markdown
+let markdown_style : @markdown.MarkdownStyle = {
+  text: text_primary,
+  muted: text_muted,
+  link: @scene.rgb(0x60A5FAU),
+  code: text_primary,
+  code_background: surface_hover,
+  block_background: panel_bg,
+  border,
+  font_size: 14.0,
+  line_height: 22.0,
+  code_font_size: 13.0,
+  code_line_height: 20.0,
+  block_gap: 12.0,
+}
