@@ -145,7 +145,17 @@ fn header() -> @ui.Div {
   .items_center()
   .justify_between()
   .child(
-    @ui.div().text_size(22.0).font_weight(700).child("组件演示 Components"),
+    @ui.div()
+    .flex_row()
+    .items_center()
+    .gap(12.0)
+    .child(
+      @ui.div()
+      .text_size(22.0)
+      .font_weight(700)
+      .child("组件演示 Components"),
+    )
+    .child(sync_badge()),
   )
   .child(
     @ui.div()
@@ -156,6 +166,32 @@ fn header() -> @ui.Div {
     .child(@ui.component(Button::{ label: "新建项目", primary: true, }))
     .child(@ui.img(avatar).size(36.0).object_fit(Cover).rounded(18.0)),
   )
+}
+
+///|
+/// 标题旁的“实时同步”标记：绿点按呼吸节奏明暗变化（循环动画 + 不透明度）。
+fn sync_badge() -> @ui.Div {
+  @ui.div()
+  .flex_row()
+  .items_center()
+  .gap(6.0)
+  .px(10.0)
+  .py(4.0)
+  .rounded(12.0)
+  .bg(@scene.rgb(0xDCFCE7U))
+  .text_size(12.0)
+  .text_color(@scene.rgb(0x15803DU))
+  .child(
+    @ui.div().size(8.0).rounded(4.0).bg(@scene.rgb(0x22C55EU))
+    |> @ui.with_animation(
+      "sync-pulse",
+      @ui.Animation::new(1600.0)
+      .repeat()
+      .with_easing(@ui.pulsating_between(0.3, 1.0)),
+      (dot, t) => dot.opacity(t),
+    ),
+  )
+  .child("实时同步")
 }
 
 ///|

@@ -112,7 +112,7 @@ Windows / Linux / Web 留好接口，后续再接。
 - [x] 裁剪跟随圆角：内容遮罩是圆角矩形（`scene.ContentMask`），着色器按 SDF 算覆盖率并抗锯齿；`overflow_hidden` 的圆角容器用边框内沿的圆角裁剪。嵌套遮罩求交时只保留与交集角重合的圆角
 - [x] 滚轮驱动滚动（M4）
 - [x] 滚动条：叠在内容上方的覆盖式滑块，长度按可视比例；拖动滑块滚动（拖出容器也跟随，不触发下面内容的点击）；真实窗口里拖动验证
-- [ ] 滚动条常显：macOS 的覆盖式滚动条只在滚动时出现，要等有动画和定时器后再做淡入淡出
+- [ ] 滚动条常显：macOS 的覆盖式滚动条只在滚动时出现，应该做淡入淡出；动画和不透明度已经有了（见“动画”），不再受阻
 
 ### M4 状态 + 事件 ✅
 
@@ -218,9 +218,22 @@ Windows / Linux / Web 留好接口，后续再接。
   - 实机窗口：连续加载、释放 200 张图片用时约 3.3 s，每次交付都靠唤醒；去掉唤醒后，4 s 内连 25 张都没加载完
 - [x] `vendor/window` 的定时唤醒：移植版把 winit 的 `CFRunLoopTimer` 换成了“设定时间时立刻唤醒一次”，空闲窗口里 `request_frame_at` 请求的重绘不会按时发生，`img` 的加载提示和光标闪烁都受影响。补回 timer 后，每 500 ms 请求一帧的探针在 10、515、1020、1524 ms 各画了一帧，之后进程保持空闲
 
+### MVP 之后：动画 ✅
+
+- [x] `with_animation(element, id, Animation, animator)` / `with_animations`（几段依次播放），与 GPUI 相同：每帧按进度 `t`（0 到 1，经过缓动）调用 `animator` 生成元素
+  - `Animation::new(毫秒)`，`repeat()` 循环，`with_easing` 设缓动；缓动函数 `linear` / `quadratic` / `ease_in_out` / `ease_out_quint` / `bounce` / `pulsating_between`
+  - 开始时间按全局元素编号（父元素的 `id` 路径 + 动画 `id`）跨帧记住；某一帧没画到就丢掉，下次出现从头播放。为此 `Div::request_layout` 也压编号栈，子元素在布局阶段就能拿到完整路径
+  - 没播完时每帧调用 `Window::request_animation_frame`，播完不再请求，窗口回到空闲
+- [x] 不透明度：`Div::opacity`，作用于元素本身、阴影和子元素，嵌套时相乘，不影响布局和命中
+  - `Scene::set_opacity` 在插入图元时乘到颜色的 alpha 上，为 0 时直接丢弃图元；彩色精灵和图片加 `opacity` 字段，GPU 实例各多一个 `vec4`
+- [x] 展示页：标题旁的“实时同步”标记，绿点按呼吸节奏明暗变化（循环动画 + 不透明度）
+- [x] 验收
+  - 离屏、时钟由测试控制：t = 0 / 400 / 800 ms 时绿点 alpha 为 0.3 / 0.65 / 1，像素和 sRGB 空间混合算出的值一致，截图里能看到明暗变化
+  - 实机窗口稳定 120 帧/秒；但每帧整棵树重建、重新布局，只有一个呼吸点时 CPU 也要约 37%（release，debug 约 58%），要靠 view 缓存解决
+
 ## 其余待做
 
-- 动画、虚拟列表、view 缓存
+- 虚拟列表、view 缓存（循环动画会让整棵树每帧重建，见“动画”的验收）
 - 多窗口、菜单、托盘
 - 无障碍（AccessKit 平台适配）
 - Windows / Linux 后端（切到 `wzzc-dev/window` 或自写）、Web 后端（WebGPU）

@@ -248,10 +248,13 @@ pub impl Element for Div with fn request_layout(self, window) {
     abort("on_click 需要先用 id() 给元素一个编号")
   }
   let ids = []
-  window.with_text_style(self.style.text, () => {
-    for child in self.children {
-      ids.push(child.request_layout(window))
-    }
+  // 子元素在布局阶段也要拿到完整的编号路径（动画按它记住状态）
+  window.with_element_id(self.interactivity.id, () => {
+    window.with_text_style(self.style.text, () => {
+      for child in self.children {
+        ids.push(child.request_layout(window))
+      }
+    })
   })
   self.layout_id = window.request_layout(self.style, ids)
   self.layout_id
@@ -325,6 +328,21 @@ pub impl Element for Div with fn paint(self, bounds, window) {
   if style.display is None {
     return
   }
+  if style.opacity < 1.0 {
+    window.with_opacity(style.opacity, () => self.paint_contents(bounds, window))
+  } else {
+    self.paint_contents(bounds, window)
+  }
+}
+
+///|
+/// `paint` 的主体：阴影、背景、边框、子元素和滚动条。
+fn Div::paint_contents(
+  self : Div,
+  bounds : @scene.Bounds,
+  window : Window,
+) -> Unit {
+  let style = self.style
   let ia = self.interactivity
   let hovered = match ia.hitbox {
     Some(hitbox) => window.is_hovered(hitbox)

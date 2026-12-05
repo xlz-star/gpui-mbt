@@ -51,12 +51,16 @@ let shaders_wgsl : String =
   #|  content_mask: vec4<f32>,
   #|  mask_radii: vec4<f32>,
   #|  tile: vec4<f32>,
+  #|  // x: 不透明度
+  #|  params: vec4<f32>,
   #|}
   #|
   #|struct ImageSprite {
   #|  bounds: vec4<f32>,
   #|  content_mask: vec4<f32>,
   #|  mask_radii: vec4<f32>,
+  #|  // x: 不透明度
+  #|  params: vec4<f32>,
   #|}
   #|
   #|@group(0) @binding(1) var<storage, read> b_quads: array<Quad>;
@@ -303,7 +307,7 @@ let shaders_wgsl : String =
   #|    return vec4<f32>(0.0);
   #|  }
   #|  let color = textureLoad(t_atlas, vec2<i32>(floor(input.texel)), 0);
-  #|  return vec4<f32>(color.rgb, color.a * mask);
+  #|  return vec4<f32>(color.rgb, color.a * mask * sprite.params.x);
   #|}
   #|
   #|// ---- Image ----
@@ -335,5 +339,5 @@ let shaders_wgsl : String =
   #|    return vec4<f32>(0.0);
   #|  }
   #|  // 纹理是预乘的，混合方式按非预乘设置：还原颜色再输出
-  #|  return vec4<f32>(color.rgb / color.a, color.a * mask);
+  #|  return vec4<f32>(color.rgb / color.a, color.a * mask * image.params.x);
   #|}

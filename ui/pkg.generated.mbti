@@ -12,6 +12,8 @@ import {
 // Values
 pub fn action(String) -> Action
 
+pub fn bounce((Float) -> Float) -> (Float) -> Float
+
 pub fn canvas((@scene.Bounds, Window) -> Unit) -> Canvas
 
 pub fn[C : RenderOnce] component(C) -> AnyElement
@@ -19,6 +21,10 @@ pub fn[C : RenderOnce] component(C) -> AnyElement
 pub let default_text : ResolvedText
 
 pub fn div() -> Div
+
+pub fn ease_in_out(Float) -> Float
+
+pub fn ease_out_quint(Float) -> Float
 
 pub fn img(ImageSource) -> Img
 
@@ -68,11 +74,21 @@ pub let input_word_left : Action
 
 pub let input_word_right : Action
 
+pub fn linear(Float) -> Float
+
+pub fn pulsating_between(Float, Float) -> (Float) -> Float
+
+pub fn quadratic(Float) -> Float
+
 pub fn svg(String) -> Svg
 
 pub fn text(String) -> Text
 
 pub fn[V : Render] view(Entity[V]) -> AnyElement
+
+pub fn[E : IntoElement] with_animation(E, String, Animation, (E, Float) -> E) -> AnyElement
+
+pub fn[E : IntoElement] with_animations(E, String, Array[Animation], (E, Int32, Float) -> E) -> AnyElement
 
 // Errors
 
@@ -89,6 +105,11 @@ pub(all) enum Align {
   Center
   Stretch
 }
+
+type Animation
+pub fn Animation::new(Double) -> Self
+pub fn Animation::repeat(Self) -> Self
+pub fn Animation::with_easing(Self, (Float) -> Float) -> Self
 
 type AnyElement
 pub fn AnyElement::bounds(Self) -> @scene.Bounds
@@ -252,6 +273,7 @@ pub fn Div::on_mouse_down(Self, MouseButton, (MouseDownEvent, Window, App) -> Un
 pub fn Div::on_mouse_move(Self, (MouseMoveEvent, Window, App) -> Unit) -> Self
 pub fn Div::on_mouse_up(Self, MouseButton, (MouseUpEvent, Window, App) -> Unit) -> Self
 pub fn Div::on_scroll_wheel(Self, (ScrollWheelEvent, Window, App) -> Unit) -> Self
+pub fn Div::opacity(Self, Float) -> Self
 pub fn Div::overflow_hidden(Self) -> Self
 pub fn Div::overflow_y_scroll(Self, ScrollHandle) -> Self
 pub fn Div::p(Self, Float) -> Self
@@ -514,6 +536,7 @@ pub(all) struct Style {
   mut background : @scene.Rgba?
   mut corner_radii : @scene.Corners
   mut box_shadows : Array[BoxShadow]
+  mut opacity : Float
   mut overflow_x : Overflow
   mut overflow_y : Overflow
   mut text : TextRefinement
@@ -637,6 +660,7 @@ pub fn Window::paint_underline(Self, Float, Float, Float, @scene.Rgba, thickness
 pub fn Window::refresh(Self) -> Unit
 pub fn Window::release_image(Self, ImageSource) -> Unit
 pub fn Window::render_root(Self, Float, Float, Float) -> Bool
+pub fn Window::request_animation_frame(Self) -> Unit
 pub fn Window::request_frame_at(Self, Double) -> Unit
 pub fn Window::request_layout(Self, Style, Array[LayoutId]) -> LayoutId
 pub fn Window::request_measured_layout(Self, Style, (Float?, Float?, AvailableSpace, AvailableSpace) -> (Float, Float), key? : String) -> LayoutId
@@ -650,7 +674,8 @@ pub fn Window::take_ime_reset(Self) -> Bool
 pub fn Window::text_style(Self) -> ResolvedText
 pub fn Window::text_system(Self) -> @text.TextSystem
 pub fn Window::with_content_mask(Self, @scene.Bounds, () -> Unit, corner_radii? : @scene.Corners) -> Unit
-pub fn Window::with_element_id(Self, String?, () -> Unit) -> Unit
+pub fn[T] Window::with_element_id(Self, String?, () -> T) -> T
+pub fn Window::with_opacity(Self, Float, () -> Unit) -> Unit
 pub fn Window::with_text_style(Self, TextRefinement, () -> Unit) -> Unit
 
 // Type aliases

@@ -142,6 +142,8 @@ pub(all) struct Style {
   mut background : @scene.Rgba?
   mut corner_radii : @scene.Corners
   mut box_shadows : Array[BoxShadow]
+  /// 整个元素（含子元素）的不透明度，0 到 1
+  mut opacity : Float
   mut overflow_x : Overflow
   mut overflow_y : Overflow
   mut text : TextRefinement
@@ -177,6 +179,7 @@ pub fn Style::new() -> Style {
     background: None,
     corner_radii: @scene.Corners::all(0.0),
     box_shadows: [],
+    opacity: 1.0,
     overflow_x: Visible,
     overflow_y: Visible,
     text: TextRefinement::new(),

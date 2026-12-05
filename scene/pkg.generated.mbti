@@ -100,6 +100,7 @@ pub(all) struct ImageSprite {
   bounds : Bounds
   content_mask : ContentMask
   image : Int32
+  opacity : Float
 }
 
 #derive(Eq, @debug.Debug)
@@ -115,6 +116,7 @@ pub(all) struct PolychromeSprite {
   bounds : Bounds
   content_mask : ContentMask
   tile : AtlasTile
+  opacity : Float
 }
 
 #derive(Eq, @debug.Debug)
@@ -163,8 +165,10 @@ pub fn Scene::insert_quad(Self, Quad) -> Unit
 pub fn Scene::insert_shadow(Self, Shadow) -> Unit
 pub fn Scene::insert_sprite(Self, MonochromeSprite) -> Unit
 pub fn Scene::new() -> Self
+pub fn Scene::opacity(Self) -> Float
 pub fn Scene::polychrome_sprites(Self) -> ArrayView[PolychromeSprite]
 pub fn Scene::quads(Self) -> ArrayView[Quad]
+pub fn Scene::set_opacity(Self, Float) -> Unit
 pub fn Scene::shadows(Self) -> ArrayView[Shadow]
 pub fn Scene::sprites(Self) -> ArrayView[MonochromeSprite]
 

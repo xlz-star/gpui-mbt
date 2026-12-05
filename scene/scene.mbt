@@ -77,6 +77,8 @@ pub(all) struct PolychromeSprite {
   bounds : Bounds
   content_mask : ContentMask
   tile : AtlasTile
+  /// 不透明度（0 到 1），乘在图像的 alpha 上
+  opacity : Float
 }
 
 ///|
@@ -114,6 +116,8 @@ struct Scene {
   polychrome_sprites : Array[PolychromeSprite]
   images : Array[ImageSprite]
   batches : Array[PrimitiveBatch]
+  /// 之后插入的图元整体乘上的不透明度，见 `Scene::set_opacity`
+  mut opacity : Float
 }
 
 ///|
@@ -125,11 +129,12 @@ pub fn Scene::new() -> Scene {
     polychrome_sprites: [],
     images: [],
     batches: [],
+    opacity: 1.0,
   }
 }
 
 ///|
-/// 清空图元，保留已分配的容量供下一帧复用。
+/// 清空图元，保留已分配的容量供下一帧复用；不透明度恢复为 1。
 pub fn Scene::clear(self : Scene) -> Unit {
   self.quads.clear()
   self.shadows.clear()
@@ -137,6 +142,19 @@ pub fn Scene::clear(self : Scene) -> Unit {
   self.polychrome_sprites.clear()
   self.images.clear()
   self.batches.clear()
+  self.opacity = 1.0
+}
+
+///|
+/// 之后插入的图元整体乘上的不透明度（0 到 1，超出的按边界算）。元素的
+/// `opacity` 样式通过它生效；为 0 时图元直接丢弃。
+pub fn Scene::set_opacity(self : Scene, opacity : Float) -> Unit {
+  self.opacity = opacity.max(0.0).min(1.0)
+}
+
+///|
+pub fn Scene::opacity(self : Scene) -> Float {
+  self.opacity
 }
 
 ///|
@@ -149,49 +167,81 @@ fn Scene::push_batch(self : Scene, kind : PrimitiveKind, index : Int32) -> Unit 
 }
 
 ///|
-/// 追加一个矩形；完全被遮罩裁掉的直接丢弃。
+/// 追加一个矩形，颜色乘上当前不透明度；完全被遮罩裁掉的直接丢弃。
 pub fn Scene::insert_quad(self : Scene, quad : Quad) -> Unit {
-  if quad.bounds.intersect(quad.content_mask.bounds).is_empty() {
+  if self.opacity <= 0.0 ||
+    quad.bounds.intersect(quad.content_mask.bounds).is_empty() {
     return
   }
   self.push_batch(Quad, self.quads.length())
-  self.quads.push(quad)
+  self.quads.push(
+    if self.opacity < 1.0 {
+      {
+        ..quad,
+        background: quad.background.opacity(self.opacity),
+        border_color: quad.border_color.opacity(self.opacity),
+      }
+    } else {
+      quad
+    },
+  )
 }
 
 ///|
-/// 追加一个阴影；完全被遮罩裁掉的直接丢弃。
+/// 追加一个阴影，颜色乘上当前不透明度；完全被遮罩裁掉的直接丢弃。
 pub fn Scene::insert_shadow(self : Scene, shadow : Shadow) -> Unit {
-  if shadow.visible_bounds().intersect(shadow.content_mask.bounds).is_empty() {
+  if self.opacity <= 0.0 ||
+    shadow.visible_bounds().intersect(shadow.content_mask.bounds).is_empty() {
     return
   }
   self.push_batch(Shadow, self.shadows.length())
-  self.shadows.push(shadow)
+  self.shadows.push(
+    if self.opacity < 1.0 {
+      { ..shadow, color: shadow.color.opacity(self.opacity), }
+    } else {
+      shadow
+    },
+  )
 }
 
 ///|
-/// 追加一个单色精灵；完全被遮罩裁掉的直接丢弃。
+/// 追加一个单色精灵，颜色乘上当前不透明度；完全被遮罩裁掉的直接丢弃。
 pub fn Scene::insert_sprite(self : Scene, sprite : MonochromeSprite) -> Unit {
-  if sprite.bounds.intersect(sprite.content_mask.bounds).is_empty() {
+  if self.opacity <= 0.0 ||
+    sprite.bounds.intersect(sprite.content_mask.bounds).is_empty() {
     return
   }
   self.push_batch(MonochromeSprite(sprite.tile.page), self.sprites.length())
-  self.sprites.push(sprite)
+  self.sprites.push(
+    if self.opacity < 1.0 {
+      { ..sprite, color: sprite.color.opacity(self.opacity), }
+    } else {
+      sprite
+    },
+  )
 }
 
 ///|
-/// 追加一个彩色精灵；完全被遮罩裁掉的直接丢弃。
+/// 追加一个彩色精灵，不透明度乘上当前不透明度；完全被遮罩裁掉的直接丢弃。
 pub fn Scene::insert_polychrome_sprite(
   self : Scene,
   sprite : PolychromeSprite,
 ) -> Unit {
-  if sprite.bounds.intersect(sprite.content_mask.bounds).is_empty() {
+  if self.opacity <= 0.0 ||
+    sprite.bounds.intersect(sprite.content_mask.bounds).is_empty() {
     return
   }
   self.push_batch(
     PolychromeSprite(sprite.tile.page),
     self.polychrome_sprites.length(),
   )
-  self.polychrome_sprites.push(sprite)
+  self.polychrome_sprites.push(
+    if self.opacity < 1.0 {
+      { ..sprite, opacity: sprite.opacity * self.opacity, }
+    } else {
+      sprite
+    },
+  )
 }
 
 ///|
@@ -215,13 +265,20 @@ pub fn Scene::polychrome_sprites(self : Scene) -> ArrayView[PolychromeSprite] {
 }
 
 ///|
-/// 追加一张图片；完全被遮罩裁掉的直接丢弃。
+/// 追加一张图片，不透明度乘上当前不透明度；完全被遮罩裁掉的直接丢弃。
 pub fn Scene::insert_image(self : Scene, image : ImageSprite) -> Unit {
-  if image.bounds.intersect(image.content_mask.bounds).is_empty() {
+  if self.opacity <= 0.0 ||
+    image.bounds.intersect(image.content_mask.bounds).is_empty() {
     return
   }
   self.push_batch(Image(image.image), self.images.length())
-  self.images.push(image)
+  self.images.push(
+    if self.opacity < 1.0 {
+      { ..image, opacity: image.opacity * self.opacity, }
+    } else {
+      image
+    },
+  )
 }
 
 ///|

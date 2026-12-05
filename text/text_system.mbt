@@ -520,7 +520,12 @@ pub fn TextSystem::paint(
         Float::from_int(g.tile.height),
       )
       if g.color {
-        scene.insert_polychrome_sprite({ bounds, content_mask, tile: g.tile, })
+        scene.insert_polychrome_sprite({
+          bounds,
+          content_mask,
+          tile: g.tile,
+          opacity: 1.0,
+        })
       } else {
         scene.insert_sprite({ bounds, content_mask, color, tile: g.tile, })
       }

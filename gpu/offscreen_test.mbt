@@ -163,6 +163,7 @@ test "离屏渲染：彩色精灵按非预乘 RGBA 原样混合，受内容遮�
     bounds: @scene.Bounds::new(4.0, 4.0, 2.0, 1.0),
     content_mask: @scene.unmasked,
     tile,
+    opacity: 1.0,
   })
   // 同一图块再画一次，但遮罩只露出左边一个像素
   scene.insert_polychrome_sprite({
@@ -171,6 +172,7 @@ test "离屏渲染：彩色精灵按非预乘 RGBA 原样混合，受内容遮�
       @scene.Bounds::new(0.0, 0.0, 5.0, 16.0),
     ),
     tile,
+    opacity: 1.0,
   })
   let rgba = @gpu.render_offscreen(
     scene,
@@ -219,6 +221,7 @@ test "图片：按 bounds 缩放采样，半透明边缘按预乘插值，不会
     bounds: @scene.Bounds::new(0.0, 0.0, 32.0, 16.0),
     content_mask: @scene.unmasked,
     image: id,
+    opacity: 1.0,
   })
   let rgba = @gpu.render_offscreen(
     scene,
@@ -253,6 +256,7 @@ test "图片：大幅缩小时按 mipmap 采样，细条纹平均成灰色" {
     bounds: @scene.Bounds::new(0.0, 0.0, 5.0, 5.0),
     content_mask: @scene.unmasked,
     image: id,
+    opacity: 1.0,
   })
   let rgba = @gpu.render_offscreen(scene, atlas, @scene.rgb(0xFF0000U), 5U, 5U)
   for y in 0..<5 {
@@ -279,11 +283,13 @@ test "图片：受内容遮罩裁剪；引用已移除的图片时跳过，不�
       @scene.Bounds::new(0.0, 0.0, 8.0, 16.0),
     ),
     image: id,
+    opacity: 1.0,
   })
   scene.insert_image({
     bounds: @scene.Bounds::new(16.0, 0.0, 16.0, 16.0),
     content_mask: @scene.unmasked,
     image: removed,
+    opacity: 1.0,
   })
   scene.insert_quad(
     @scene.Quad::new(
@@ -302,4 +308,59 @@ test "图片：受内容遮罩裁剪；引用已移除的图片时跳过，不�
   assert_true(near(pixel(rgba, 32, 12, 8), (255, 255, 255)))
   assert_true(near(pixel(rgba, 32, 20, 8), (255, 255, 255)))
   assert_true(near(pixel(rgba, 32, 28, 8), (0xFF, 0x80, 0x00)))
+}
+
+///|
+test "离屏渲染：场景不透明度乘在矩形、彩色精灵和图片上，和图元自身的相乘" {
+  let atlas = @scene.Atlas::new(page_size=64)
+  let tile = atlas.insert_color(1, 1, b"\xFF\x00\x00\xFF"[:]).unwrap()
+  let id = atlas.insert_image(image_data(1, 1, (_, _) => (255, 0, 0, 255)))
+  let scene = @scene.Scene::new()
+  scene.set_opacity(0.5)
+  scene.insert_quad(
+    @scene.Quad::new(
+      @scene.Bounds::new(0.0, 0.0, 4.0, 4.0),
+      background=@scene.rgb(0xFF0000U),
+    ),
+  )
+  scene.insert_polychrome_sprite({
+    bounds: @scene.Bounds::new(4.0, 0.0, 1.0, 1.0),
+    content_mask: @scene.unmasked,
+    tile,
+    opacity: 1.0,
+  })
+  scene.insert_image({
+    bounds: @scene.Bounds::new(8.0, 0.0, 4.0, 4.0),
+    content_mask: @scene.unmasked,
+    image: id,
+    opacity: 1.0,
+  })
+  scene.insert_image({
+    bounds: @scene.Bounds::new(12.0, 0.0, 4.0, 4.0),
+    content_mask: @scene.unmasked,
+    image: id,
+    opacity: 0.5,
+  })
+  // 不透明度为 0 时图元直接丢弃
+  scene.set_opacity(0.0)
+  scene.insert_quad(
+    @scene.Quad::new(
+      @scene.Bounds::new(0.0, 8.0, 4.0, 4.0),
+      background=@scene.rgb(0x0000FFU),
+    ),
+  )
+  assert_eq(scene.quads().length(), 1)
+  let rgba = @gpu.render_offscreen(
+    scene,
+    atlas,
+    @scene.rgb(0xFFFFFFU),
+    16U,
+    16U,
+  )
+  // 红色按一半不透明度叠在白底上（sRGB 空间混合）
+  assert_true(near(pixel(rgba, 16, 1, 1), (255, 128, 128)))
+  assert_true(near(pixel(rgba, 16, 4, 0), (255, 128, 128)))
+  assert_true(near(pixel(rgba, 16, 9, 1), (255, 128, 128)))
+  assert_true(near(pixel(rgba, 16, 13, 1), (255, 191, 191)))
+  assert_true(near(pixel(rgba, 16, 1, 9), (255, 255, 255)))
 }

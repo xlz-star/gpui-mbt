@@ -128,6 +128,7 @@ pub fn Window::paint_image(
     bounds: self.device(bounds),
     content_mask: self.device_mask(),
     image: id,
+    opacity: 1.0,
   })
 }
 

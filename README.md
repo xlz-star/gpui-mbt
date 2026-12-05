@@ -45,13 +45,14 @@ See [docs/TODO.md](docs/TODO.md) for the roadmap.
 ## Packages
 
 - `scene`: geometry, colors, primitives (quad, shadow, monochrome sprite,
-  polychrome sprite, image), draw-order batching, the glyph atlas and the
-  image registry (pure MoonBit).
+  polychrome sprite, image), scene-wide opacity, draw-order batching, the
+  glyph atlas and the image registry (pure MoonBit).
 - `ui`: `App`, entities, contexts and the effect queue; elements (`div`,
-  `text`, `svg`, `canvas`, `img`, `view`, `component`), styles, input events,
-  focus, actions and keymaps; `TextInput`, `InputHandler` and the app
-  clipboard; `Window`, which lays out and paints an element tree into a
-  `Scene` and dispatches events.
+  `text`, `svg`, `canvas`, `img`, `view`, `component`), styles and opacity,
+  animations (`with_animation`, easing functions), input events, focus,
+  actions and keymaps; `TextInput`, `InputHandler` and the app clipboard;
+  `Window`, which lays out and paints an element tree into a `Scene` and
+  dispatches events.
 - `text`: font loading, shaping, line wrapping, layout caches, caret ↔ offset
   mapping, underline / strikethrough, glyph rasterization into the atlas.
 - `vector`: `Path` builder and a raster cache that turns paths (via

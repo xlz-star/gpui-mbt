@@ -43,6 +43,7 @@ fn Window::begin_interaction_frame(self : Window) -> Unit {
   self.dispatch_current = 0
   self.tab_stops.clear()
   self.element_ids.clear()
+  self.next_animations.clear()
   self.next_rendered_views.clear()
   self.next_input_handler = None
 }
@@ -53,6 +54,10 @@ fn Window::end_interaction_frame(self : Window) -> Unit {
   self.rendered_views = self.next_rendered_views
   self.next_rendered_views = rendered
   self.input_handler = self.next_input_handler
+  // 本帧没用到的动画状态随之丢弃
+  let animations = self.animations
+  self.animations = self.next_animations
+  self.next_animations = animations
 }
 
 // ---- 重绘调度 ----
@@ -95,17 +100,18 @@ fn Window::invalidate_view(self : Window, id : Int32) -> Unit {
 // ---- 元素编号 ----
 
 ///|
-/// 在元素编号 `id` 下执行 `f`；`id` 为 `None` 时不压栈。
-pub fn Window::with_element_id(
+/// 在元素编号 `id` 下执行 `f` 并返回其结果；`id` 为 `None` 时不压栈。
+pub fn[T] Window::with_element_id(
   self : Window,
   id : String?,
-  f : () -> Unit,
-) -> Unit {
+  f : () -> T,
+) -> T {
   match id {
     Some(id) => {
       self.element_ids.push(id)
-      f()
+      let result = f()
       self.element_ids.pop() |> ignore
+      result
     }
     None => f()
   }

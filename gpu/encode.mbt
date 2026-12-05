@@ -11,12 +11,12 @@ const SHADOW_STRIDE : Int32 = 96
 const SPRITE_STRIDE : Int32 = 80
 
 ///|
-/// 单个彩色精灵实例在 storage buffer 中的字节数：4 个 vec4<f32>。
-const POLY_SPRITE_STRIDE : Int32 = 64
+/// 单个彩色精灵实例在 storage buffer 中的字节数：5 个 vec4<f32>。
+const POLY_SPRITE_STRIDE : Int32 = 80
 
 ///|
-/// 单个图片实例在 storage buffer 中的字节数：3 个 vec4<f32>。
-const IMAGE_STRIDE : Int32 = 48
+/// 单个图片实例在 storage buffer 中的字节数：4 个 vec4<f32>。
+const IMAGE_STRIDE : Int32 = 64
 
 ///|
 fn write_vec4(
@@ -120,6 +120,7 @@ fn encode_poly_sprites(
       Float::from_int(t.width),
       Float::from_int(t.height),
     )
+    write_vec4(out, sprite.opacity, 0.0, 0.0, 0.0)
   }
 }
 
@@ -132,5 +133,6 @@ fn encode_images(
   for image in images {
     write_bounds(out, image.bounds)
     write_mask(out, image.content_mask)
+    write_vec4(out, image.opacity, 0.0, 0.0, 0.0)
   }
 }

@@ -97,6 +97,10 @@ struct Window {
   mut last_frame : (Float, Float, Float)
   /// 本帧绘制时请求的下一帧时间（`App::now` 的时间基）
   mut next_frame_at : Double?
+  /// 动画状态（按全局元素编号），见 `animation.mbt`。本帧用到的记进
+  /// `next_animations`，帧末替换 `animations`：某一帧没画到的动画就此丢弃
+  mut animations : @hashmap.HashMap[String, AnimationState]
+  mut next_animations : @hashmap.HashMap[String, AnimationState]
 }
 
 ///|
@@ -148,6 +152,8 @@ pub fn Window::new(app : App) -> Window {
     root: None,
     last_frame: (0.0, 0.0, 0.0),
     next_frame_at: None,
+    animations: @hashmap.HashMap([]),
+    next_animations: @hashmap.HashMap([]),
   }
   app.windows.push(window)
   window
@@ -166,6 +172,12 @@ pub fn Window::request_frame_at(self : Window, at : Double) -> Unit {
     Some(t) if t <= at => Some(t)
     _ => Some(at)
   }
+}
+
+///|
+/// 请求尽快再画一帧（动画用），到下一个刷新周期重绘；同样只在本帧有效。
+pub fn Window::request_animation_frame(self : Window) -> Unit {
+  self.request_frame_at(self.app.now())
 }
 
 ///|
@@ -219,6 +231,19 @@ pub fn Window::text_system(self : Window) -> @text.TextSystem {
 /// 本帧的缩放系数（设备像素 / 逻辑像素）。
 pub fn Window::scale(self : Window) -> Float {
   self.scale
+}
+
+///|
+/// 在 `f` 里绘制的图元整体乘上不透明度 `opacity`（0 到 1），与外层的相乘。
+pub fn Window::with_opacity(
+  self : Window,
+  opacity : Float,
+  f : () -> Unit,
+) -> Unit {
+  let outer = self.scene.opacity()
+  self.scene.set_opacity(outer * opacity)
+  f()
+  self.scene.set_opacity(outer)
 }
 
 ///|

@@ -306,6 +306,13 @@ pub fn Div::bg(self : Div, color : @scene.Rgba) -> Div {
 }
 
 ///|
+/// 整个元素（含阴影和子元素）的不透明度，0 到 1，嵌套时相乘。只影响绘制，
+/// 布局和鼠标命中不变。
+pub fn Div::opacity(self : Div, opacity : Float) -> Div {
+  self.update(s => s.opacity = opacity)
+}
+
+///|
 /// 四边边框宽度；颜色用 `border_color` 设置。
 pub fn Div::border(self : Div, width : Float) -> Div {
   self.update(s => s.border_widths = @scene.Edges::all(width))

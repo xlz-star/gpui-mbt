@@ -49,4 +49,6 @@ pub(all) struct ImageSprite {
   content_mask : ContentMask
   /// `Atlas::insert_image` 返回的编号。
   image : Int32
+  /// 不透明度（0 到 1），乘在图片的 alpha 上
+  opacity : Float
 }
