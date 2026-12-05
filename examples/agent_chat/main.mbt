@@ -26,14 +26,14 @@ fn main {
   }
   let options = @platform.WindowOptions::new(
     title="Agent Chat",
-    width=880.0,
-    height=680.0,
+    width=1200.0,
+    height=780.0,
     background=@chat.background,
   )
   @platform.run(app, options, (window, app) => {
     window.set_root(
       app.new_entity(cx => {
-        @chat.Chat::new(cx, ["omp", "--mode", "acp"], cwd, prompt?)
+        @chat.Workspace::new(cx, ["omp", "--mode", "acp"], cwd, prompt?)
       }),
     )
   })

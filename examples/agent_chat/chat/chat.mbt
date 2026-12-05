@@ -6,10 +6,6 @@
 // 不提供读写文件和终端的能力（initialize 里声明为 false），agent 用自己的工具。
 
 ///|
-/// 窗口背景色。
-pub let background : @scene.Rgba = @scene.rgb(0xF8FAFCU)
-
-///|
 pub let send_action : @ui.Action = @ui.action("chat::send")
 
 ///|
@@ -81,7 +77,7 @@ struct Chat {
 ///|
 /// 启动 agent（`command` 是程序和参数），在 `cwd`（绝对路径）下建立会话。给了
 /// `prompt` 时，会话建立后自动发出它。
-pub fn Chat::new(
+fn Chat::new(
   cx : @ui.Context[Chat],
   command : Array[String],
   cwd : String,
@@ -100,7 +96,19 @@ pub fn Chat::new(
     queued: prompt,
     stderr_tail: [],
     input: cx.new_entity(cx => {
-      @ui.TextInput::new(cx, placeholder="给 agent 发消息，回车发送")
+      @ui.TextInput::new(cx, placeholder="给 agent 发消息，回车发送", style={
+        padding_x: 2.0,
+        padding_y: 4.0,
+        corner_radius: 0.0,
+        border_width: 0.0,
+        border_color: @scene.transparent,
+        focus_border_color: @scene.transparent,
+        background: @scene.transparent,
+        text_color: Some(text_primary),
+        placeholder_color: text_subtle,
+        selection_color: selection,
+        caret_color: accent,
+      })
     }),
     scroll: @ui.ScrollHandle::new(),
   }
@@ -371,14 +379,65 @@ fn Chat::choose(
 // ---- 界面 ----
 
 ///|
-fn Chat::status(self : Chat) -> (String, UInt32) {
+/// 对话区的状态文字和颜色。
+fn Chat::status(self : Chat) -> (String, @scene.Rgba) {
   match self.phase {
-    Starting => ("正在连接…", 0x94A3B8U)
-    Ready => ("就绪", 0x16A34AU)
-    Prompting => ("回复中…", 0x2563EBU)
-    Exited(code) => ("已退出（\{code}）", 0xDC2626U)
-    Failed => ("出错", 0xDC2626U)
+    Starting => ("正在连接…", text_subtle)
+    Ready => ("就绪", success)
+    Prompting => ("回复中…", accent)
+    Exited(code) => ("已退出（\{code}）", danger)
+    Failed => ("出错", danger)
   }
+}
+
+///|
+/// 线程标题：第一条用户消息的第一行，还没有时为“新线程”。
+fn Chat::title(self : Chat) -> String {
+  for entry in self.transcript.entries() {
+    if entry.kind is User {
+      return first_line(entry.text, 48)
+    }
+  }
+  "新线程"
+}
+
+///|
+/// 线程在侧栏里的状态：图标、颜色和文字。
+fn Chat::thread_state(self : Chat) -> (@icons.IconName, @scene.Rgba, String) {
+  if self.permission is Some(_) {
+    return (ShieldExclamationPoint, warning, "要审批")
+  }
+  match self.phase {
+    Starting => (LoaderCircle, text_subtle, "连接中")
+    Prompting => (LoaderCircle, accent, "运行中")
+    Ready =>
+      if self.transcript.entries().iter().any(e => e.kind is Agent) {
+        (CircleCheck, success, "完成")
+      } else {
+        (MessageSquare, text_subtle, "")
+      }
+    Exited(0) => (Circle, text_subtle, "已退出")
+    Exited(_) | Failed => (CircleExclamationPoint, danger, "出错")
+  }
+}
+
+///|
+/// `text` 的第一行，超过 `max` 个字符时截断并加省略号。
+fn first_line(text : String, max : Int32) -> String {
+  let builder = StringBuilder()
+  let mut count = 0
+  for c in text {
+    if c == '\n' {
+      break
+    }
+    if count == max {
+      builder.write_char('…')
+      break
+    }
+    builder.write_char(c)
+    count += 1
+  }
+  builder.to_string()
 }
 
 ///|
@@ -393,63 +452,43 @@ fn usage_text(usage : (Double, Double, Double?)?) -> String {
 }
 
 ///|
+/// 对话内容的最大宽度，窗口更宽时居中。
+let content_width : Float = 800.0
+
+///|
 pub impl @ui.Render for Chat with fn render(self, window, cx) {
   // 打开窗口就能直接输入
   if window.focused_id() is None {
     self.input.read(cx.app()).focus_handle().focus(window)
   }
-  let (status, status_color) = self.status()
-  let header = @ui.div()
-    .flex_none()
-    .flex_row()
-    .items_center()
-    .gap(10.0)
-    .px(20.0)
-    .py(12.0)
-    .border_b(1.0)
-    .border_color(@scene.rgb(0xE2E8F0U))
-    .bg(@scene.rgb(0xFFFFFFU))
-    .child(@ui.div().font_weight(700).child(self.agent))
-    .child(
-      @ui.div()
-      .flex_row()
-      .items_center()
-      .gap(6.0)
-      .text_size(12.0)
-      .text_color(@scene.rgb(status_color))
-      .child(@ui.div().size(8.0).rounded(4.0).bg(@scene.rgb(status_color)))
-      .child(status),
-    )
-    .child(@ui.div().flex_1())
-    .child(
-      @ui.div()
-      .text_size(12.0)
-      .text_color(@scene.rgb(0x64748BU))
-      .child(usage_text(self.transcript.usage())),
-    )
-  let list = @ui.div()
+  let column = @ui.div()
+    .w_full()
+    .max_w(content_width)
+    .self_center()
+    .flex_col()
+    .gap(16.0)
+    .px(24.0)
+    .py(20.0)
+  for entry in self.transcript.entries() {
+    column.child(entry_view(entry)) |> ignore
+  }
+  if self.transcript.entries().is_empty() {
+    column.child(self.empty_state()) |> ignore
+  }
+  let root = @ui.div()
     .flex_1()
     .min_h(0.0)
     .flex_col()
-    .gap(12.0)
-    .px(20.0)
-    .py(16.0)
-    .overflow_y_scroll(self.scroll)
-  for entry in self.transcript.entries() {
-    list.child(entry_view(entry)) |> ignore
-  }
-  if self.transcript.entries().is_empty() {
-    list.child(notice("工作目录：\{self.cwd}")) |> ignore
-  }
-  let root = @ui.div()
-    .size_full()
-    .flex_col()
-    .bg(background)
-    .text_color(@scene.rgb(0x0F172AU))
     .key_context("Chat")
     .on_action(send_action, cx.handler((this, _, cx) => this.send(cx)))
-    .child(header)
-    .child(list)
+    .child(
+      @ui.div()
+      .flex_1()
+      .min_h(0.0)
+      .flex_col()
+      .overflow_y_scroll(self.scroll)
+      .child(column),
+    )
   if self.permission is Some(permission) {
     root.child(permission_view(permission, cx)) |> ignore
   }
@@ -457,88 +496,150 @@ pub impl @ui.Render for Chat with fn render(self, window, cx) {
 }
 
 ///|
-/// 输入框和发送 / 停止按钮。
+/// 还没有消息时的提示。
+fn Chat::empty_state(self : Chat) -> @ui.Div {
+  @ui.div()
+  .flex_col()
+  .items_center()
+  .gap(10.0)
+  .pt(120.0)
+  .text_color(text_subtle)
+  .child(@icons.icon(MessageSquare).size(28.0))
+  .child(
+    @ui.div().text_size(15.0).text_color(text_muted).child("开始一个对话"),
+  )
+  .child(@ui.div().text_size(12.0).child("工作目录：\{self.cwd}"))
+}
+
+///|
+/// 输入框卡片：输入框，下面是 agent 名字和发送 / 停止按钮。
 fn Chat::composer(self : Chat, cx : @ui.Context[Chat]) -> @ui.Div {
-  let prompting = self.phase is Prompting
-  let ready = self.phase is Ready
   let button = @ui.div()
     .id("send")
     .flex_none()
-    .px(16.0)
-    .py(7.0)
-    .rounded(8.0)
-    .font_weight(600)
-    .text_color(@scene.rgb(0xFFFFFFU))
-  @ui.div()
-  .flex_none()
-  .flex_row()
-  .items_center()
-  .gap(8.0)
-  .px(20.0)
-  .py(12.0)
-  .border_t(1.0)
-  .border_color(@scene.rgb(0xE2E8F0U))
-  .bg(@scene.rgb(0xFFFFFFU))
-  .child(@ui.div().flex_1().child(self.input))
-  .child(
-    if prompting {
+    .flex_row()
+    .items_center()
+    .justify_center()
+    .size(30.0)
+    .rounded(15.0)
+    .text_color(on_accent)
+  match self.phase {
+    Prompting =>
       button
-      .bg(@scene.rgb(0xDC2626U))
-      .hover(s => s.bg(@scene.rgb(0xB91C1CU)))
+      .bg(danger)
+      .hover(s => s.bg(danger_hover))
       .cursor_pointer()
       .on_click(cx.listener((this, _, _, cx) => this.cancel(cx)))
-      .child("停止")
-    } else if ready {
+      .child(@icons.icon(Square).size(12.0))
+      |> ignore
+    Ready =>
       button
-      .bg(@scene.rgb(0x2563EBU))
-      .hover(s => s.bg(@scene.rgb(0x1D4ED8U)))
+      .bg(accent)
+      .hover(s => s.bg(accent_hover))
       .cursor_pointer()
       .on_click(cx.listener((this, _, _, cx) => this.send(cx)))
-      .child("发送")
-    } else {
-      button.bg(@scene.rgb(0xCBD5E1U)).child("发送")
-    },
+      .child(@icons.icon(ArrowUp))
+      |> ignore
+    _ =>
+      button
+      .bg(surface_hover)
+      .text_color(text_subtle)
+      .child(@icons.icon(ArrowUp))
+      |> ignore
+  }
+  @ui.div()
+  .flex_none()
+  .w_full()
+  .max_w(content_width)
+  .self_center()
+  .px(24.0)
+  .pt(4.0)
+  .pb(20.0)
+  .child(
+    @ui.div()
+    .flex_col()
+    .gap(10.0)
+    .px(14.0)
+    .pt(12.0)
+    .pb(10.0)
+    .rounded(16.0)
+    .bg(surface)
+    .border(1.0)
+    .border_color(border_strong)
+    .child(self.input)
+    .child(
+      @ui.div()
+      .flex_row()
+      .items_center()
+      .gap(6.0)
+      .text_size(12.0)
+      .text_color(text_subtle)
+      .child(@icons.icon(Cpu).size(14.0))
+      .child(@ui.div().flex_1().child(self.agent))
+      .child(button),
+    ),
   )
 }
 
 ///|
+/// 审批卡：agent 请求权限时显示在输入框上方。
 fn permission_view(permission : Permission, cx : @ui.Context[Chat]) -> @ui.Div {
   let buttons = @ui.div().flex_row().gap(8.0)
   for i, option in permission.options {
     let allow = option.kind.has_prefix("allow")
-    buttons.child(
-      @ui.div()
+    let button = @ui.div()
       .id("permission-\{i}")
       .px(12.0)
       .py(6.0)
-      .rounded(6.0)
+      .rounded(8.0)
       .text_size(13.0)
       .font_weight(600)
       .cursor_pointer()
-      .bg(@scene.rgb(if allow { 0x16A34AU } else { 0xFFFFFFU }))
-      .text_color(@scene.rgb(if allow { 0xFFFFFFU } else { 0x334155U }))
-      .border(1.0)
-      .border_color(@scene.rgb(if allow { 0x16A34AU } else { 0xCBD5E1U }))
       .on_click(cx.listener((this, _, _, cx) => this.choose(option, cx)))
-      .child(option.name),
-    )
-    |> ignore
+      .child(option.name)
+    if allow {
+      button.bg(accent).text_color(on_accent).hover(s => s.bg(accent_hover))
+      |> ignore
+    } else {
+      button
+      .bg(surface_hover)
+      .border(1.0)
+      .border_color(border_strong)
+      .hover(s => s.bg(border_strong))
+      |> ignore
+    }
+    buttons.child(button) |> ignore
   }
   @ui.div()
   .flex_none()
-  .flex_col()
-  .gap(8.0)
-  .mx(20.0)
-  .mb(8.0)
-  .p(12.0)
-  .rounded(8.0)
-  .bg(@scene.rgb(0xFFFBEBU))
-  .border(1.0)
-  .border_color(@scene.rgb(0xFCD34DU))
+  .w_full()
+  .max_w(content_width)
+  .self_center()
+  .px(24.0)
+  .pb(8.0)
   .child(
-    @ui.div().text_size(13.0).child("agent 请求权限：\{permission.title}"),
+    @ui.div()
+    .flex_col()
+    .gap(10.0)
+    .p(14.0)
+    .rounded(12.0)
+    .bg(surface)
+    .border(1.0)
+    .border_color(warning.opacity(0.45))
+    .child(
+      @ui.div()
+      .flex_row()
+      .items_center()
+      .gap(6.0)
+      .text_size(12.0)
+      .font_weight(600)
+      .text_color(warning)
+      .child(@icons.icon(ShieldExclamationPoint).size(14.0))
+      .child("需要审批"),
+    )
+    .child(@ui.div().text_size(13.0).line_height(20.0).child(permission.title))
+    .child(buttons),
   )
-  .child(buttons)
 }
 
 ///|
@@ -547,8 +648,20 @@ fn notice(text : String) -> @ui.Div {
   .flex_row()
   .justify_center()
   .text_size(12.0)
-  .text_color(@scene.rgb(0x94A3B8U))
+  .line_height(18.0)
+  .text_color(text_subtle)
   .child(text)
+}
+
+///|
+/// 工具调用状态的颜色和文字。
+fn tool_status(status : String) -> (@scene.Rgba, String) {
+  match status {
+    "completed" => (success, "完成")
+    "failed" => (danger, "失败")
+    "in_progress" => (accent, "进行中")
+    _ => (text_subtle, "等待")
+  }
 }
 
 ///|
@@ -560,52 +673,59 @@ fn entry_view(entry : Entry) -> @ui.Div {
       .justify_end()
       .child(
         @ui.div()
-        .max_w(560.0)
+        .max_w(600.0)
         .px(14.0)
         .py(10.0)
-        .rounded(12.0)
-        .bg(@scene.rgb(0x2563EBU))
-        .text_color(@scene.rgb(0xFFFFFFU))
+        .rounded(16.0)
+        .bg(surface_hover)
         .line_height(22.0)
         .child(entry.text),
       )
     Agent => @ui.div().line_height(22.0).child(entry.text)
     Thought =>
       @ui.div()
+      .flex_row()
+      .items_start()
+      .gap(8.0)
       .text_size(12.0)
       .line_height(18.0)
-      .text_color(@scene.rgb(0x94A3B8U))
-      .child("思考：\{entry.text}")
+      .text_color(text_subtle)
+      .child(@ui.div().flex_none().pt(2.0).child(@icons.icon(Brain).size(14.0)))
+      .child(@ui.div().flex_1().child(entry.text))
     Tool => {
-      let color = match entry.status {
-        "completed" => 0x16A34AU
-        "failed" => 0xDC2626U
-        "in_progress" => 0x2563EBU
-        _ => 0x94A3B8U
-      }
+      let (color, label) = tool_status(entry.status)
       @ui.div()
       .flex_row()
       .items_center()
       .gap(8.0)
-      .px(12.0)
-      .py(8.0)
-      .rounded(8.0)
-      .bg(@scene.rgb(0xF1F5F9U))
       .text_size(13.0)
-      .child(@ui.div().size(8.0).flex_none().rounded(4.0).bg(@scene.rgb(color)))
+      .text_color(text_muted)
+      .child(@icons.icon(Wrench).size(14.0).text_color(color))
       .child(@ui.div().flex_1().child(entry.text))
-      .child(@ui.div().text_color(@scene.rgb(0x64748BU)).child(entry.status))
+      .child(@ui.div().text_size(12.0).text_color(text_subtle).child(label))
     }
     Plan =>
       @ui.div()
-      .px(12.0)
-      .py(8.0)
-      .rounded(8.0)
+      .flex_col()
+      .gap(6.0)
+      .p(12.0)
+      .rounded(10.0)
+      .bg(surface)
       .border(1.0)
-      .border_color(@scene.rgb(0xE2E8F0U))
+      .border_color(border)
       .text_size(13.0)
-      .line_height(20.0)
-      .child("计划\n\{entry.text}")
+      .child(
+        @ui.div()
+        .flex_row()
+        .items_center()
+        .gap(6.0)
+        .font_weight(600)
+        .child(@icons.icon(ListTodo).size(14.0))
+        .child("计划"),
+      )
+      .child(
+        @ui.div().line_height(20.0).text_color(text_muted).child(entry.text),
+      )
     Notice => notice(entry.text)
   }
 }

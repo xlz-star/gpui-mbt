@@ -19,7 +19,6 @@ pub let send_action : @ui.Action
 
 // Types and methods
 type Chat
-pub fn Chat::new(@ui.Context[Self], Array[String], String, prompt? : String) -> Self
 pub fn Chat::transcript(Self) -> Transcript
 pub impl @ui.Render for Chat
 
@@ -47,6 +46,10 @@ pub fn Transcript::entries(Self) -> ArrayView[Entry]
 pub fn Transcript::new() -> Self
 pub fn Transcript::push(Self, EntryKind, String) -> Unit
 pub fn Transcript::usage(Self) -> (Double, Double, Double?)?
+
+type Workspace
+pub fn Workspace::new(@ui.Context[Self], Array[String], String, prompt? : String) -> Self
+pub impl @ui.Render for Workspace
 
 // Type aliases
 

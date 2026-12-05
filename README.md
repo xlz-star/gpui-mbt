@@ -60,6 +60,8 @@ See [docs/TODO.md](docs/TODO.md) for the roadmap.
 - `vector`: `Path` builder and a raster cache that turns paths (via
   `moon_zeno`) and SVG icons (via `Milky2018/svg`) into atlas masks drawn as
   tinted sprites.
+- `icons`: Lucide icons (`icon(Plus)`), a pinned subset embedded as SVG
+  strings; ISC license in `icons/LICENSE`.
 - `image`: decodes PNG, JPEG, GIF, BMP and WebP (via Wuffs, `vendor/wuffs`)
   into premultiplied RGBA with a mipmap chain for GPU sampling; decoding runs
   as a background job.
@@ -90,8 +92,8 @@ See [docs/TODO.md](docs/TODO.md) for the roadmap.
 - `examples/todo`: the M5 todo demo (text input with pinyin IME, list, buttons).
 - `examples/snapshot`: renders a view offscreen and writes a BMP.
 - `examples/frame_bench`: per-frame element tree rebuild cost.
-- `examples/agent_chat`: chat with an ACP agent (`omp --mode acp`) running as
-  a child process.
+- `examples/agent_chat`: chat with ACP agents (`omp --mode acp`) running as
+  child processes: dark three-column layout, one agent session per thread.
 - `examples/text_bench`: text layout and rasterization benchmark.
 
 ## Run
