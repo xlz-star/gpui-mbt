@@ -462,3 +462,38 @@ test "输入框：组字时点击或失去焦点按原样接受预编辑文字�
   // 点击把光标移到了开头，“shi”被接受后“世”接在它后面
   assert_eq(input.read(app).text(), "shi世abni hao")
 }
+
+///|
+test "输入框：外观可定制，背景、焦点描边、内边距、文字和光标颜色按样式绘制" {
+  let (app, window, input) = input_window()
+  let style : @ui.TextInputStyle = {
+    ..@ui.TextInputStyle::default(),
+    padding_x: 4.0,
+    padding_y: 2.0,
+    border_width: 2.0,
+    background: @scene.rgb(0x111827U),
+    focus_border_color: @scene.rgb(0xF59E0BU),
+    text_color: Some(@scene.rgb(0xF9FAFBU)),
+    caret_color: @scene.rgb(0xEF4444U),
+  }
+  input.update(app, (this, cx) => this.set_style(style, cx))
+  type_text(window, "hi")
+  redraw_form(window)
+  let quads = window.scene().quads()
+  let frame = quads
+    .iter()
+    .find_first(q => q.background == @scene.rgb(0x111827U))
+    .unwrap()
+  // 获得焦点：描边用焦点颜色；高度 = 行高 + 上下内边距 + 上下边框
+  assert_eq(frame.border_color, @scene.rgb(0xF59E0BU))
+  let line_height = @ui.default_text.style.line_height
+  // 布局尺寸会取整到整像素
+  assert_true(
+    (frame.bounds.height - (line_height + 2.0 * 2.0 + 2.0 * 2.0)).abs() < 1.0,
+  )
+  assert_true(quads.iter().any(q => q.background == @scene.rgb(0xEF4444U)))
+  assert_true(
+    window.scene().sprites().iter().all(s => s.color == @scene.rgb(0xF9FAFBU)),
+  )
+  assert_eq(input.read(app).style(), style)
+}

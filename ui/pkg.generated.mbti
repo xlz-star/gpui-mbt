@@ -480,15 +480,33 @@ pub impl IntoElement for Text
 type TextInput
 pub fn TextInput::focus_handle(Self) -> FocusHandle
 pub fn TextInput::marked_range(Self) -> (Int32, Int32)?
-pub fn TextInput::new(Context[Self], placeholder? : String) -> Self
+pub fn TextInput::new(Context[Self], placeholder? : String, style? : TextInputStyle) -> Self
 pub fn TextInput::redo(Self, Context[Self]) -> Unit
 pub fn TextInput::replace_and_mark_text_in_range(Self, (Int32, Int32)?, String, (Int32, Int32)?, Context[Self]) -> Unit
 pub fn TextInput::replace_text_in_range(Self, (Int32, Int32)?, String, Context[Self]) -> Unit
 pub fn TextInput::selected_range(Self) -> (Int32, Int32)
+pub fn TextInput::set_style(Self, TextInputStyle, Context[Self]) -> Unit
 pub fn TextInput::set_text(Self, String, Context[Self]) -> Unit
+pub fn TextInput::style(Self) -> TextInputStyle
 pub fn TextInput::text(Self) -> String
 pub fn TextInput::undo(Self, Context[Self]) -> Unit
 pub impl Render for TextInput
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TextInputStyle {
+  padding_x : Float
+  padding_y : Float
+  corner_radius : Float
+  border_width : Float
+  border_color : @scene.Rgba
+  focus_border_color : @scene.Rgba
+  background : @scene.Rgba
+  text_color : @scene.Rgba?
+  placeholder_color : @scene.Rgba
+  selection_color : @scene.Rgba
+  caret_color : @scene.Rgba
+}
+pub fn TextInputStyle::default() -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct TextRefinement {

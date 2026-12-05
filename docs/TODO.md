@@ -159,7 +159,7 @@ Windows / Linux / Web 留好接口，后续再接。
 - [x] 输入法 `DeleteSurrounding`：按 UTF-8 字节换算 UTF-16 范围删掉光标前后的文字，选区保留（`InputHandler` 新增 `text` / `selected_range`）；编辑范围在选区外时选区平移或不动，不再被折叠
 - [x] `unmarkText`：窗口库原先转成空预编辑，和取消组字分不清，只能删掉文字；`vendor/window` 的补丁让它带上预编辑文字，按“清空预编辑 + 提交”发出
 - [x] 组字时点击输入框或失去焦点：按原样接受预编辑文字，并让平台层关一下输入法结束这次组字（`Window::reset_ime`）；没有预编辑区时的空预编辑不再删除选区
-- [ ] 输入框外观写死在 `TextInput::render` 里，后续需要可定制的样式
+- [x] 输入框外观可定制：`TextInputStyle`（内边距、圆角、边框、焦点描边、背景、文字 / 占位 / 选区 / 光标颜色），`TextInput::new(style=...)` 或 `set_style`
 
 ## MVP 之后
 

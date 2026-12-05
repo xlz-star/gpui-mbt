@@ -108,11 +108,48 @@ fn text_input_bindings() -> Array[KeyBinding] {
 }
 
 ///|
+/// 输入框的外观。尺寸单位是逻辑像素；`text_color` 为 `None` 时继承祖先元素的
+/// 文字颜色。字号和行高跟随祖先元素的文字样式。
+#derive(Eq, Debug)
+pub(all) struct TextInputStyle {
+  padding_x : Float
+  padding_y : Float
+  corner_radius : Float
+  border_width : Float
+  border_color : @scene.Rgba
+  focus_border_color : @scene.Rgba
+  background : @scene.Rgba
+  text_color : @scene.Rgba?
+  placeholder_color : @scene.Rgba
+  selection_color : @scene.Rgba
+  caret_color : @scene.Rgba
+}
+
+///|
+/// 默认外观：白底、浅灰描边，获得焦点时描边变蓝。
+pub fn TextInputStyle::default() -> TextInputStyle {
+  {
+    padding_x: 10.0,
+    padding_y: 6.0,
+    corner_radius: 8.0,
+    border_width: 1.0,
+    border_color: @scene.rgb(0xCBD5E1U),
+    focus_border_color: @scene.rgb(0x2563EBU),
+    background: @scene.rgb(0xFFFFFFU),
+    text_color: None,
+    placeholder_color: @scene.rgb(0x94A3B8U),
+    selection_color: @scene.rgba(0x2563EB40U),
+    caret_color: @scene.rgb(0x2563EBU),
+  }
+}
+
+///|
 /// 单行输入框的状态。用 `App::new_entity(cx => TextInput::new(cx))` 创建，
 /// 作为子元素放进元素树；宽度占满父元素，高度为一行文字加内边距。
 struct TextInput {
   mut content : String
   placeholder : String
+  mut style : TextInputStyle
   /// 选区，起点不大于终点；为空时就是光标位置
   mut selected : (Int32, Int32)
   /// 光标在选区起点（向左扩选）
@@ -171,10 +208,12 @@ let caret_blink_interval : Double = 500.0
 pub fn TextInput::new(
   cx : Context[TextInput],
   placeholder~ : String = "",
+  style~ : TextInputStyle = TextInputStyle::default(),
 ) -> TextInput {
   {
     content: "",
     placeholder,
+    style,
     selected: (0, 0),
     reversed: false,
     marked: None,
@@ -194,6 +233,22 @@ pub fn TextInput::new(
 ///|
 pub fn TextInput::text(self : TextInput) -> String {
   self.content
+}
+
+///|
+pub fn TextInput::style(self : TextInput) -> TextInputStyle {
+  self.style
+}
+
+///|
+/// 换掉外观并重绘。
+pub fn TextInput::set_style(
+  self : TextInput,
+  style : TextInputStyle,
+  cx : Context[TextInput],
+) -> Unit {
+  self.style = style
+  cx.notify()
 }
 
 ///|
@@ -584,15 +639,20 @@ let cursor_width : Float = 2.0
 
 ///|
 pub impl Render for TextInput with fn render(self, _window, cx) {
-  div()
-  .w_full()
-  .px(10.0)
-  .py(6.0)
-  .rounded(8.0)
-  .border(1.0)
-  .border_color(@scene.rgb(0xCBD5E1U))
-  .bg(@scene.rgb(0xFFFFFFU))
-  .focus(s => s.border_color(@scene.rgb(0x2563EBU)))
+  let style = self.style
+  let root = div()
+    .w_full()
+    .px(style.padding_x)
+    .py(style.padding_y)
+    .rounded(style.corner_radius)
+    .border(style.border_width)
+    .border_color(style.border_color)
+    .bg(style.background)
+    .focus(s => s.border_color(style.focus_border_color))
+  if style.text_color is Some(color) {
+    root.text_color(color) |> ignore
+  }
+  root
   .cursor(Text)
   .track_focus(self.focus)
   .key_context("TextInput")
@@ -684,7 +744,7 @@ pub impl Render for TextInput with fn render(self, _window, cx) {
   .child(
     AnyElement::new(TextInputElement::{
       input: cx.entity(),
-      style: default_text,
+      text_style: default_text,
       display: None,
       hitbox: None,
     }),
@@ -697,7 +757,7 @@ pub impl Render for TextInput with fn render(self, _window, cx) {
 /// 获得焦点时登记输入处理器。
 priv struct TextInputElement {
   input : Entity[TextInput]
-  mut style : ResolvedText
+  mut text_style : ResolvedText
   /// 本帧要画的排版（内容或占位文字）
   mut display : @text.TextLayout?
   mut hitbox : HitboxId?
@@ -705,12 +765,12 @@ priv struct TextInputElement {
 
 ///|
 impl Element for TextInputElement with fn request_layout(self, window) {
-  self.style = window.text_style()
+  self.text_style = window.text_style()
   window.request_layout(
     {
       ..Style::new(),
       width: Fraction(1.0),
-      height: Px(self.style.style.line_height),
+      height: Px(self.text_style.style.line_height),
     },
     [],
   )
@@ -727,10 +787,10 @@ impl Element for TextInputElement with fn prepaint(self, bounds, window) {
     self.display = if state.placeholder.is_empty() {
       None
     } else {
-      Some(text_system.layout(state.placeholder, self.style.style))
+      Some(text_system.layout(state.placeholder, self.text_style.style))
     }
   } else {
-    let layout = text_system.layout(state.content, self.style.style)
+    let layout = text_system.layout(state.content, self.text_style.style)
     state.layout = Some(layout)
     self.display = Some(layout)
     // 让光标留在可见范围内
@@ -768,14 +828,14 @@ impl Element for TextInputElement with fn paint(self, bounds, window) {
           state.x_for_index(end) - x0,
           bounds.height,
         ),
-        background=@scene.rgba(0x2563EB40U),
+        background=state.style.selection_color,
       )
     }
     if self.display is Some(layout) {
       let color = if state.content.is_empty() {
-        @scene.rgb(0x94A3B8U)
+        state.style.placeholder_color
       } else {
-        self.style.color
+        self.text_style.color
       }
       window.paint_text(layout, bounds.x - state.scroll_x, bounds.y, color)
     }
@@ -788,7 +848,7 @@ impl Element for TextInputElement with fn paint(self, bounds, window) {
           state.x_for_index(m1) - x0,
           1.0,
         ),
-        background=self.style.color,
+        background=self.text_style.color,
       )
     }
     if focused && start == end {
@@ -806,7 +866,7 @@ impl Element for TextInputElement with fn paint(self, bounds, window) {
             cursor_width,
             bounds.height,
           ),
-          background=@scene.rgb(0x2563EBU),
+          background=state.style.caret_color,
         )
       }
       window.request_frame_at(
