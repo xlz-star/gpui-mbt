@@ -41,11 +41,23 @@ pub(all) enum EntryKind {
 }
 
 type Transcript
+pub fn Transcript::answer(Self, Int32) -> Int32?
 pub fn Transcript::apply(Self, @json.Json) -> Unit
 pub fn Transcript::entries(Self) -> ArrayView[Entry]
+pub fn Transcript::finish_turn(Self, Double) -> Unit
+pub fn Transcript::is_work(Self, Int32, Int32?) -> Bool
 pub fn Transcript::new() -> Self
 pub fn Transcript::push(Self, EntryKind, String) -> Unit
+pub fn Transcript::start_turn(Self, String, Double) -> Unit
+pub fn Transcript::turn_range(Self, Int32) -> (Int32, Int32)
+pub fn Transcript::turns(Self) -> ArrayView[Turn]
 pub fn Transcript::usage(Self) -> (Double, Double, Double?)?
+
+pub struct Turn {
+  start : Int32
+  started_at : Double
+  mut duration : Double?
+}
 
 type Workspace
 pub fn Workspace::new(@ui.Context[Self], Array[String], String, prompt? : String) -> Self

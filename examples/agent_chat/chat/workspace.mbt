@@ -28,6 +28,8 @@ struct Workspace {
   mut panel_width : Float
   /// 开始拖动边缘时的宽度
   mut drag_from : Float
+  /// 新线程沿用的设置项和权限档位
+  prefs : Preferences
 }
 
 ///|
@@ -39,10 +41,11 @@ pub fn Workspace::new(
   cwd : String,
   prompt? : String,
 ) -> Workspace {
+  let prefs = Preferences::new()
   {
     command,
     cwd,
-    threads: [cx.new_entity(cx => Chat::new(cx, command, cwd, prompt?))],
+    threads: [cx.new_entity(cx => Chat::new(cx, command, cwd, prefs, prompt?))],
     active: 0,
     thread_scroll: @ui.ScrollHandle::new(),
     sidebar_open: true,
@@ -50,6 +53,7 @@ pub fn Workspace::new(
     panel_open: false,
     panel_width: 320.0,
     drag_from: 0.0,
+    prefs,
   }
 }
 
@@ -62,7 +66,8 @@ fn Workspace::new_thread(
 ) -> Unit {
   let command = self.command
   let cwd = self.cwd
-  self.threads.push(cx.new_entity(cx => Chat::new(cx, command, cwd)))
+  let prefs = self.prefs
+  self.threads.push(cx.new_entity(cx => Chat::new(cx, command, cwd, prefs)))
   self.select(self.threads.length() - 1, window, cx)
 }
 
@@ -228,8 +233,7 @@ fn thread_row(
       @ui.div()
       .flex_1()
       .min_w(0.0)
-      .h(20.0)
-      .overflow_hidden()
+      .truncate()
       .text_color(if active { text_primary } else { text_muted })
       .child(chat.title()),
     )
@@ -277,8 +281,7 @@ fn Workspace::top_bar(
     @ui.div()
     .flex_1()
     .min_w(0.0)
-    .h(20.0)
-    .overflow_hidden()
+    .truncate()
     .font_weight(600)
     .child(chat.title()),
   )

@@ -106,3 +106,64 @@ test "工具调用：按编号更新标题和状态；计划原地替换；记�
   assert_eq(t.entries()[0].status, "completed")
   assert_eq(t.usage(), Some((23044.0, 1000000.0, Some(0.19))))
 }
+
+///|
+test "按轮：最后一条回复之外的思考、工具调用、中间回复是工作过程，说明不算；计划只在本轮里替换" {
+  let t = @chat.Transcript::new()
+  t.start_turn("改一下", 1000.0)
+  update(
+    t,
+    (
+      #|{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"想"},"messageId":"m1"}
+    ),
+  )
+  update(
+    t,
+    (
+      #|{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"我先看看"},"messageId":"m1"}
+    ),
+  )
+  update(
+    t,
+    (
+      #|{"sessionUpdate":"tool_call","toolCallId":"t1","title":"读取","status":"completed"}
+    ),
+  )
+  update(
+    t,
+    (
+      #|{"sessionUpdate":"plan","entries":[{"content":"改代码","status":"in_progress"}]}
+    ),
+  )
+  update(
+    t,
+    (
+      #|{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"改好了"},"messageId":"m2"}
+    ),
+  )
+  t.push(Notice, "已停止")
+  t.finish_turn(66000.0)
+  // 已经结束的一轮不再改时长
+  t.finish_turn(99000.0)
+  assert_eq(t.turns()[0].duration, Some(65000.0))
+  assert_eq(t.turn_range(0), (1, 7))
+  let answer = t.answer(0)
+  assert_eq(answer, Some(5))
+  assert_eq([1, 2, 3, 4, 5, 6].map(i => t.is_work(i, answer)), [
+    true, true, true, true, false, false,
+  ])
+  // 第二轮：新的计划另起一条，不改上一轮的；只有工具调用时没有回复
+  t.start_turn("再来", 100000.0)
+  update(
+    t,
+    (
+      #|{"sessionUpdate":"plan","entries":[{"content":"再改","status":"pending"}]}
+    ),
+  )
+  assert_eq(t.turns()[1].duration, None)
+  assert_eq(t.turn_range(0), (1, 7))
+  assert_eq(t.turn_range(1), (8, 9))
+  assert_eq(t.answer(1), None)
+  assert_eq(t.entries()[4].text, "▸ 改代码")
+  assert_eq(t.entries()[8].text, "○ 再改")
+}

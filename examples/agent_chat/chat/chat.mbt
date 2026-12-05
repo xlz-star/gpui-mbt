@@ -9,9 +9,33 @@
 pub let send_action : @ui.Action = @ui.action("chat::send")
 
 ///|
-/// 聊天窗口的按键：输入框里按回车发送。
+/// 聊天窗口的按键：输入框里按回车发送（Shift+回车换行由输入框处理）；菜单打开
+/// 时上下键、回车、Tab、Esc 给菜单。
 pub fn bind_keys(app : @ui.App) -> Unit {
-  app.bind_keys([@ui.KeyBinding::new("enter", send_action, context="Chat")])
+  app.bind_keys(
+    [
+      @ui.KeyBinding::new("enter", send_action, context="Chat"),
+      ..menu_bindings(),
+    ],
+  )
+}
+
+///|
+/// 输入框卡片里的输入框：没有自己的边框和底色。
+fn bare_input_style() -> @ui.TextInputStyle {
+  {
+    padding_x: 2.0,
+    padding_y: 4.0,
+    corner_radius: 0.0,
+    border_width: 0.0,
+    border_color: @scene.transparent,
+    focus_border_color: @scene.transparent,
+    background: @scene.transparent,
+    text_color: Some(text_primary),
+    placeholder_color: text_subtle,
+    selection_color: selection,
+    caret_color: accent,
+  }
 }
 
 ///|
@@ -34,6 +58,8 @@ priv enum Pending {
   Initialize
   NewSession
   Prompt
+  /// 改设置项：编号、改之前的值、失败时是否不提示（沿用上次的选择时）
+  SetConfig(String, String, Bool)
 }
 
 ///|
@@ -51,6 +77,8 @@ priv struct Permission {
   id : Json
   title : String
   options : Array[PermissionOption]
+  /// 工具调用的类别和涉及的文件，切换权限档位后据此重新判断
+  meta : ToolMeta
 }
 
 ///|
@@ -74,15 +102,51 @@ struct Chat {
   scroll : @ui.ScrollHandle
   /// agent 回复解析成的 Markdown，按聊天记录里的下标；回复只会在末尾追加
   markdowns : Map[Int32, @markdown.Markdown]
+  /// agent 给的设置项（模式、模型、思考强度等）
+  mut config : Array[ConfigOption]
+  /// agent 的斜杠命令
+  mut commands : Array[AgentCommand]
+  /// 新线程沿用的选择，窗口里的线程共用
+  prefs : Preferences
+  mut permission_mode : PermissionMode
+  /// 工具调用的类别和涉及的文件，按工具调用编号
+  tools : Map[String, ToolMeta]
+  // ---- 输入框 ----
+  /// 打开的胶囊菜单
+  mut popover : Popover?
+  /// 打开的补全菜单（`/`、`$`、`@`）
+  mut completion : Completion?
+  /// Esc 关掉补全菜单时输入框里的文字，文字不变就不再自动打开
+  mut dismissed : String?
+  /// 菜单里高亮的一项
+  mut menu_index : Int32
+  menu_scroll : @ui.ScrollHandle
+  /// 模型菜单的搜索框
+  model_search : @ui.Entity[@ui.TextInput]
+  mut model_query : String
+  /// 工作区的文件列表，`@` 引用用
+  files : FileIndex
+  /// 回复中再发的消息，这一轮结束后依次发出
+  queue : Array[String]
+  /// 停止回复后排队的消息暂停，等用户手动发或者再发一条新消息
+  mut queue_paused : Bool
+  // ---- 聊天记录 ----
+  /// 当前时间（毫秒），记下每轮的开始和结束
+  clock : () -> Double
+  /// 展开了工作过程的轮次
+  expanded : Map[Int32, Bool]
+  /// 刚复制的回复（下标）和复制的时间
+  mut copied : (Int32, Double)?
 }
 
 ///|
 /// 启动 agent（`command` 是程序和参数），在 `cwd`（绝对路径）下建立会话。给了
-/// `prompt` 时，会话建立后自动发出它。
+/// `prompt` 时，会话建立后自动发出它。设置项和权限档位沿用 `prefs` 里的选择。
 fn Chat::new(
   cx : @ui.Context[Chat],
   command : Array[String],
   cwd : String,
+  prefs : Preferences,
   prompt? : String,
 ) -> Chat {
   let chat = {
@@ -98,22 +162,43 @@ fn Chat::new(
     queued: prompt,
     stderr_tail: [],
     input: cx.new_entity(cx => {
-      @ui.TextInput::new(cx, placeholder="给 agent 发消息，回车发送", style={
-        padding_x: 2.0,
-        padding_y: 4.0,
-        corner_radius: 0.0,
-        border_width: 0.0,
-        border_color: @scene.transparent,
-        focus_border_color: @scene.transparent,
-        background: @scene.transparent,
-        text_color: Some(text_primary),
-        placeholder_color: text_subtle,
-        selection_color: selection,
-        caret_color: accent,
-      })
+      @ui.TextInput::new(
+        cx,
+        placeholder="给 agent 发消息：/ 命令，@ 引用文件，Shift+回车换行",
+        style=bare_input_style(),
+        multiline=true,
+        max_lines=10,
+      )
     }),
     scroll: @ui.ScrollHandle::new(),
     markdowns: Map([]),
+    config: [],
+    commands: [],
+    prefs,
+    permission_mode: prefs.permission,
+    tools: Map([]),
+    popover: None,
+    completion: None,
+    dismissed: None,
+    menu_index: 0,
+    menu_scroll: @ui.ScrollHandle::new(),
+    model_search: cx.new_entity(cx => {
+      @ui.TextInput::new(
+        cx,
+        placeholder="搜索模型",
+        style=bare_input_style(),
+      )
+    }),
+    model_query: "",
+    files: FileIndex::new(),
+    queue: [],
+    queue_paused: false,
+    clock: {
+      let app = cx.app()
+      () => app.now()
+    },
+    expanded: Map([]),
+    copied: None,
   }
   let child = @process.spawn(command[0], command[1:].to_owned(), cwd~) catch {
     @process.ProcessError(message) => {
@@ -140,6 +225,13 @@ fn Chat::new(
       "terminal": false,
     },
     "clientInfo": { "name": "gpui-mbt agent_chat", "version": "0.1.0" },
+  })
+  // 输入框的文字和光标变了就看要不要补全；模型搜索框变了就重新筛
+  cx.observe(chat.input, (this, _, cx) => this.update_completion(cx)) |> ignore
+  cx.observe(chat.model_search, (this, _, cx) => this.update_model_query(cx))
+  |> ignore
+  chat.model_search.update(cx.app(), (search, cx) => {
+    search.set_key_context("ChatMenu", cx)
   })
   chat
 }
@@ -185,6 +277,7 @@ fn Chat::respond(self : Chat, id : Json, result : Json) -> Unit {
 ///|
 fn Chat::fail(self : Chat, message : String) -> Unit {
   self.phase = Failed
+  self.transcript.finish_turn((self.clock)())
   self.transcript.push(Notice, message)
 }
 
@@ -208,7 +301,7 @@ fn Chat::on_line(self : Chat, line : String, cx : @ui.Context[Chat]) -> Unit {
     (Some(name), Some(id)) => self.on_request(id, name, params)
     (Some("session/update"), None) =>
       if field(params, "update") is Some(update) {
-        self.transcript.apply(update)
+        self.on_update(update)
       }
     (None, Some(id)) => self.on_response(id, message)
     _ => ()
@@ -217,6 +310,33 @@ fn Chat::on_line(self : Chat, line : String, cx : @ui.Context[Chat]) -> Unit {
     self.scroll.scroll_to(1.0e9)
   }
   cx.notify()
+}
+
+///|
+/// `session/update` 通知：设置项和命令列表自己记下，其余并进聊天记录。
+fn Chat::on_update(self : Chat, update : Json) -> Unit {
+  match get_string(update, "sessionUpdate") {
+    Some("config_option_update") => self.config = parse_config_options(update)
+    Some("available_commands_update") => self.commands = parse_commands(update)
+    Some("tool_call") | Some("tool_call_update") =>
+      if get_string(update, "toolCallId") is Some(id) {
+        self.tool_meta(id).merge(update)
+      }
+    _ => ()
+  }
+  self.transcript.apply(update)
+}
+
+///|
+fn Chat::tool_meta(self : Chat, id : String) -> ToolMeta {
+  match self.tools.get(id) {
+    Some(meta) => meta
+    None => {
+      let meta = ToolMeta::new()
+      self.tools.set(id, meta)
+      meta
+    }
+  }
 }
 
 ///|
@@ -231,7 +351,14 @@ fn Chat::on_response(self : Chat, id : Json, message : Json) -> Unit {
     match kind {
       Prompt => {
         self.phase = Ready
+        self.transcript.finish_turn((self.clock)())
         self.transcript.push(Notice, "agent 返回错误：\{text}")
+      }
+      SetConfig(id, previous, quiet) => {
+        self.restore_config(id, previous)
+        if !quiet {
+          self.transcript.push(Notice, "设置没有生效：\{text}")
+        }
       }
       _ => self.fail("agent 返回错误：\{text}")
     }
@@ -258,18 +385,34 @@ fn Chat::on_response(self : Chat, id : Json, message : Json) -> Unit {
     NewSession => {
       self.session = get_string(result, "sessionId")
       self.phase = Ready
+      self.config = parse_config_options(result)
+      self.apply_preferences()
       if self.queued is Some(text) {
         self.queued = None
         self.prompt(text)
       }
     }
+    // 回复里是完整的设置，模型变了时思考强度的可选值也可能跟着变
+    SetConfig(_, _, _) => {
+      let config = parse_config_options(result)
+      if !config.is_empty() {
+        self.config = config
+      }
+    }
     Prompt => {
       self.phase = Ready
+      self.transcript.finish_turn((self.clock)())
       match get_string(result, "stopReason") {
         Some("end_turn") => ()
-        Some("cancelled") => self.transcript.push(Notice, "已停止")
+        Some("cancelled") => {
+          self.queue_paused = true
+          self.transcript.push(Notice, "已停止")
+        }
         Some(reason) => self.transcript.push(Notice, "回复结束：\{reason}")
         None => ()
+      }
+      if !self.queue_paused && !self.queue.is_empty() {
+        self.prompt(self.queue.remove(0))
       }
     }
   }
@@ -293,21 +436,33 @@ fn Chat::on_request(
       },
     })
   }
-  let title = match field(params, "toolCall") {
-    Some(tool) => get_string(tool, "title").unwrap_or("工具调用")
-    None => "工具调用"
-  }
   let options = get_array(params, "options").map(item => {
     id: get_string(item, "optionId").unwrap_or(""),
     name: get_string(item, "name").unwrap_or(""),
     kind: get_string(item, "kind").unwrap_or(""),
   })
-  self.permission = Some({ id, title, options, })
+  let (title, meta) = match field(params, "toolCall") {
+    Some(tool) => {
+      let meta = match get_string(tool, "toolCallId") {
+        Some(tool_id) => self.tool_meta(tool_id)
+        None => ToolMeta::new()
+      }
+      meta.merge(tool)
+      (get_string(tool, "title").unwrap_or("工具调用"), meta)
+    }
+    None => ("工具调用", ToolMeta::new())
+  }
+  match
+    auto_approve(self.permission_mode, meta.kind, meta.paths, self.cwd, options) {
+    Some(option) => self.select_option(id, option)
+    None => self.permission = Some({ id, title, options, meta, })
+  }
 }
 
 ///|
 fn Chat::on_exit(self : Chat, code : Int32, cx : @ui.Context[Chat]) -> Unit {
   self.phase = Exited(code)
+  self.transcript.finish_turn((self.clock)())
   self.pending.clear()
   self.permission = None
   let message = if code == 0 {
@@ -327,24 +482,48 @@ fn Chat::on_exit(self : Chat, code : Int32, cx : @ui.Context[Chat]) -> Unit {
 ///|
 fn Chat::prompt(self : Chat, text : String) -> Unit {
   guard self.session is Some(session) else { return }
-  self.transcript.push(User, text)
+  self.transcript.start_turn(text, (self.clock)())
+  let content : Array[Json] = [{ "type": "text", "text": Json::string(text) }]
+  for link in self.files.links(text, self.cwd) {
+    content.push(link)
+  }
   self.request(Prompt, "session/prompt", {
     "sessionId": Json::string(session),
-    "prompt": [{ "type": "text", "text": Json::string(text) }],
+    "prompt": Json::array(content),
   })
   self.phase = Prompting
   self.scroll.scroll_to(1.0e9)
 }
 
 ///|
-/// 发出输入框里的文字并清空输入框。只有空白、或 agent 还没就绪时不发。
+/// 发出输入框里的文字并清空输入框；回复中按回车先排队。只有空白、或 agent
+/// 还没就绪时不发。
 fn Chat::send(self : Chat, cx : @ui.Context[Chat]) -> Unit {
-  guard self.phase is Ready else { return }
+  guard self.phase is (Ready | Prompting) else { return }
   let app = cx.app()
   let text = self.input.read(app).text().trim().to_owned()
   guard !text.is_empty() else { return }
   self.input.update(app, (input, cx) => input.set_text("", cx))
-  self.prompt(text)
+  if self.phase is Ready {
+    // 停止后暂停的队列，发了新消息就接着发
+    self.queue_paused = false
+    self.prompt(text)
+  } else {
+    self.queue.push(text)
+  }
+  cx.notify()
+}
+
+///|
+/// 立即发出排队的第 `index` 条（回复已经结束时）。
+fn Chat::send_queued(
+  self : Chat,
+  index : Int32,
+  cx : @ui.Context[Chat],
+) -> Unit {
+  guard self.phase is Ready && index < self.queue.length() else { return }
+  self.queue_paused = false
+  self.prompt(self.queue.remove(index))
   cx.notify()
 }
 
@@ -365,18 +544,112 @@ fn Chat::cancel(self : Chat, cx : @ui.Context[Chat]) -> Unit {
 }
 
 ///|
+fn Chat::select_option(
+  self : Chat,
+  id : Json,
+  option : PermissionOption,
+) -> Unit {
+  self.respond(id, {
+    "outcome": { "outcome": "selected", "optionId": Json::string(option.id) },
+  })
+}
+
+///|
 fn Chat::choose(
   self : Chat,
   option : PermissionOption,
   cx : @ui.Context[Chat],
 ) -> Unit {
   guard self.permission is Some(permission) else { return }
-  self.respond(permission.id, {
-    "outcome": { "outcome": "selected", "optionId": Json::string(option.id) },
-  })
+  self.select_option(permission.id, option)
   self.transcript.push(Notice, "\{option.name}：\{permission.title}")
   self.permission = None
   cx.notify()
+}
+
+///|
+/// 换权限档位，记成新线程的默认值。正在等的审批新档位能批准的，直接批准。
+fn Chat::choose_permission(
+  self : Chat,
+  mode : PermissionMode,
+  cx : @ui.Context[Chat],
+) -> Unit {
+  self.permission_mode = mode
+  self.prefs.permission = mode
+  if self.permission is Some(permission) &&
+    auto_approve(
+      mode,
+      permission.meta.kind,
+      permission.meta.paths,
+      self.cwd,
+      permission.options,
+    )
+    is Some(option) {
+    self.select_option(permission.id, option)
+    self.permission = None
+  }
+  cx.notify()
+}
+
+///|
+/// 用户改了设置项：界面上先改过来，再告诉 agent；记成新线程的默认值。
+fn Chat::choose_config(
+  self : Chat,
+  id : String,
+  value : String,
+  cx : @ui.Context[Chat],
+) -> Unit {
+  self.set_config(id, value, quiet=false)
+  self.prefs.config.set(id, value)
+  cx.notify()
+}
+
+///|
+fn Chat::set_config(
+  self : Chat,
+  id : String,
+  value : String,
+  quiet~ : Bool,
+) -> Unit {
+  guard self.session is Some(session) else { return }
+  for option in self.config {
+    if option.id == id {
+      guard option.current != value else { return }
+      let previous = option.current
+      option.current = value
+      self.request(
+        SetConfig(id, previous, quiet),
+        "session/set_config_option",
+        {
+          "sessionId": Json::string(session),
+          "configId": Json::string(id),
+          "value": Json::string(value),
+        },
+      )
+      return
+    }
+  }
+}
+
+///|
+fn Chat::restore_config(self : Chat, id : String, previous : String) -> Unit {
+  for option in self.config {
+    if option.id == id {
+      option.current = previous
+    }
+  }
+}
+
+///|
+/// 会话建立后沿用上次的选择：只改 agent 认识、而且值在可选列表里的设置项。
+/// 按 agent 给的顺序改（模型在思考强度前面）。
+fn Chat::apply_preferences(self : Chat) -> Unit {
+  for option in self.config {
+    if self.prefs.config.get(option.id) is Some(value) &&
+      option.choices.iter().any(choice => choice.value == value) {
+      self.set_config(option.id, value, quiet=true)
+    }
+  }
 }
 
 // ---- 界面 ----
@@ -472,9 +745,7 @@ pub impl @ui.Render for Chat with fn render(self, window, cx) {
     .gap(16.0)
     .px(24.0)
     .py(20.0)
-  for i, entry in self.transcript.entries() {
-    column.child(self.entry_view(i, entry)) |> ignore
-  }
+  self.render_entries(column, window, cx)
   if self.transcript.entries().is_empty() {
     column.child(self.empty_state()) |> ignore
   }
@@ -484,6 +755,16 @@ pub impl @ui.Render for Chat with fn render(self, window, cx) {
     .flex_col()
     .key_context("Chat")
     .on_action(send_action, cx.handler((this, _, cx) => this.send(cx)))
+    .on_action(menu_up, cx.handler((this, _, cx) => this.move_menu(-1, cx)))
+    .on_action(menu_down, cx.handler((this, _, cx) => this.move_menu(1, cx)))
+    .on_action(
+      menu_accept,
+      cx.handler((this, window, cx) => this.accept_menu(window, cx)),
+    )
+    .on_action(
+      menu_close,
+      cx.handler((this, window, cx) => this.close_menus(window, cx)),
+    )
     .child(
       @ui.div()
       .flex_1()
@@ -512,76 +793,6 @@ fn Chat::empty_state(self : Chat) -> @ui.Div {
     @ui.div().text_size(15.0).text_color(text_muted).child("开始一个对话"),
   )
   .child(@ui.div().text_size(12.0).child("工作目录：\{self.cwd}"))
-}
-
-///|
-/// 输入框卡片：输入框，下面是 agent 名字和发送 / 停止按钮。
-fn Chat::composer(self : Chat, cx : @ui.Context[Chat]) -> @ui.Div {
-  let button = @ui.div()
-    .id("send")
-    .flex_none()
-    .flex_row()
-    .items_center()
-    .justify_center()
-    .size(30.0)
-    .rounded(15.0)
-    .text_color(on_accent)
-  match self.phase {
-    Prompting =>
-      button
-      .bg(danger)
-      .hover(s => s.bg(danger_hover))
-      .cursor_pointer()
-      .on_click(cx.listener((this, _, _, cx) => this.cancel(cx)))
-      .child(@icons.icon(Square).size(12.0))
-      |> ignore
-    Ready =>
-      button
-      .bg(accent)
-      .hover(s => s.bg(accent_hover))
-      .cursor_pointer()
-      .on_click(cx.listener((this, _, _, cx) => this.send(cx)))
-      .child(@icons.icon(ArrowUp))
-      |> ignore
-    _ =>
-      button
-      .bg(surface_hover)
-      .text_color(text_subtle)
-      .child(@icons.icon(ArrowUp))
-      |> ignore
-  }
-  @ui.div()
-  .flex_none()
-  .w_full()
-  .max_w(content_width)
-  .self_center()
-  .px(24.0)
-  .pt(4.0)
-  .pb(20.0)
-  .child(
-    @ui.div()
-    .flex_col()
-    .gap(10.0)
-    .px(14.0)
-    .pt(12.0)
-    .pb(10.0)
-    .rounded(16.0)
-    .bg(surface)
-    .border(1.0)
-    .border_color(border_strong)
-    .child(self.input)
-    .child(
-      @ui.div()
-      .flex_row()
-      .items_center()
-      .gap(6.0)
-      .text_size(12.0)
-      .text_color(text_subtle)
-      .child(@icons.icon(Cpu).size(14.0))
-      .child(@ui.div().flex_1().child(self.agent))
-      .child(button),
-    ),
-  )
 }
 
 ///|
@@ -716,7 +927,7 @@ fn Chat::entry_view(self : Chat, index : Int32, entry : Entry) -> @ui.Div {
         .rounded(16.0)
         .bg(surface_hover)
         .line_height(22.0)
-        .child(entry.text),
+        .child(message_text(entry.text)),
       )
     Agent =>
       @ui.div()

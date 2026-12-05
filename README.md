@@ -9,9 +9,9 @@ painted into a `Scene`. State lives in entities owned by an `App`; views call
 `cx.notify()` and only then is the element tree rebuilt and redrawn. Mouse
 events are hit-tested against hitboxes (capture and bubble phases), keys go
 through a focus path with actions and context-scoped key bindings.
-`TextInput` is a single-line input with grapheme-aware editing, selection,
-clipboard and IME preedit (marked text), fed by the focused element's
-`InputHandler`.
+`TextInput` is a single- or multi-line input (`multiline=true`, grows up to
+`max_lines`) with grapheme-aware editing, selection, undo, clipboard and IME
+preedit (marked text), fed by the focused element's `InputHandler`.
 Text is shaped with `moon_cosmic` (SF + PingFang on macOS), wrapped with
 UAX #14 line breaking and drawn from a glyph atlas. Rendering goes through
 `wgpu-native` (`Milky2018/wgpu_mbt`) into a native macOS window
@@ -101,7 +101,9 @@ See [docs/TODO.md](docs/TODO.md) for the roadmap.
 - `examples/snapshot`: renders a view offscreen and writes a BMP.
 - `examples/frame_bench`: per-frame element tree rebuild cost.
 - `examples/agent_chat`: chat with ACP agents (`omp --mode acp`) running as
-  child processes: dark three-column layout, one agent session per thread.
+  child processes: dark three-column layout, one agent session per thread,
+  collapsible work log per turn, changed-files card, model / mode / permission
+  pickers, `/` commands and `@` file mentions, queued messages.
 - `examples/text_bench`: text layout and rasterization benchmark.
 
 ## Run

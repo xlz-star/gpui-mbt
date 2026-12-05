@@ -59,6 +59,10 @@ let warning : @scene.Rgba = @scene.rgb(0xEAB308U)
 let selection : @scene.Rgba = @scene.rgba(0x3B82F659U)
 
 ///|
+/// 用户消息里的 `@` 引用和命令
+let mention : @scene.Rgba = @scene.rgb(0x93C5FDU)
+
+///|
 /// agent 回复的 Markdown
 let markdown_style : @markdown.MarkdownStyle = {
   text: text_primary,

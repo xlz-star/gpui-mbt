@@ -27,16 +27,28 @@ pub(all) struct Entry {
 }
 
 ///|
+/// 一轮对话：从用户发出提示到 agent 回复结束。
+pub struct Turn {
+  /// 用户提示在聊天记录里的下标
+  start : Int32
+  /// 发出提示的时间（毫秒）
+  started_at : Double
+  /// 回复用了多久（毫秒），回复结束前是 `None`
+  mut duration : Double?
+}
+
+///|
 /// 一个会话的聊天记录：把 ACP 的 `session/update` 合并成一条条记录。
 struct Transcript {
   entries : Array[Entry]
+  turns : Array[Turn]
   /// 上下文用量：（已用 token，上限，累计花费，单位美元）
   mut usage : (Double, Double, Double?)?
 }
 
 ///|
 pub fn Transcript::new() -> Transcript {
-  { entries: [], usage: None, }
+  { entries: [], turns: [], usage: None, }
 }
 
 ///|
@@ -50,13 +62,82 @@ pub fn Transcript::usage(self : Transcript) -> (Double, Double, Double?)? {
 }
 
 ///|
-/// 追加一条（用户的提示、界面的说明）。
+/// 追加一条（界面的说明，或者不开启新一轮的用户提示）。
 pub fn Transcript::push(
   self : Transcript,
   kind : EntryKind,
   text : String,
 ) -> Unit {
   self.entries.push({ kind, key: "", text, status: "", })
+}
+
+///|
+pub fn Transcript::turns(self : Transcript) -> ArrayView[Turn] {
+  self.turns[:]
+}
+
+///|
+/// 用户在 `now`（毫秒）发出提示，开始新的一轮。
+pub fn Transcript::start_turn(
+  self : Transcript,
+  text : String,
+  now : Double,
+) -> Unit {
+  self.turns.push({
+    start: self.entries.length(),
+    started_at: now,
+    duration: None,
+  })
+  self.push(User, text)
+}
+
+///|
+/// 当前一轮在 `now`（毫秒）结束；已经结束或者没有开始过时什么都不做。
+pub fn Transcript::finish_turn(self : Transcript, now : Double) -> Unit {
+  if self.turns.last() is Some(turn) && turn.duration is None {
+    turn.duration = Some(now - turn.started_at)
+  }
+}
+
+///|
+/// 第 `turn` 轮里 agent 一侧的记录：[用户提示的下一条, 下一轮的用户提示)。
+pub fn Transcript::turn_range(
+  self : Transcript,
+  turn : Int32,
+) -> (Int32, Int32) {
+  let end = if turn + 1 < self.turns.length() {
+    self.turns[turn + 1].start
+  } else {
+    self.entries.length()
+  }
+  (self.turns[turn].start + 1, end)
+}
+
+///|
+/// 第 `turn` 轮的最后一条回复；没有回复时返回 `None`。
+pub fn Transcript::answer(self : Transcript, turn : Int32) -> Int32? {
+  let (start, end) = self.turn_range(turn)
+  for i = end - 1; i >= start; i = i - 1 {
+    if self.entries[i].kind == Agent {
+      return Some(i)
+    }
+  }
+  None
+}
+
+///|
+/// 第 `index` 条是不是工作过程（`answer` 是这一轮的最后一条回复）：思考、工具
+/// 调用、计划，和最后一条之前的回复。回复结束后这些折成一行；界面的说明不折。
+pub fn Transcript::is_work(
+  self : Transcript,
+  index : Int32,
+  answer : Int32?,
+) -> Bool {
+  match self.entries[index].kind {
+    Thought | Tool | Plan => true
+    Agent => answer != Some(index)
+    User | Notice => false
+  }
 }
 
 ///|
@@ -169,7 +250,7 @@ fn Transcript::tool(self : Transcript, id : String) -> Entry {
 }
 
 ///|
-/// 计划每次整份发来：已有计划时原地替换，否则追加。
+/// 计划每次整份发来：这一轮已有计划时原地替换，否则追加。
 fn Transcript::set_plan(self : Transcript, update : Json) -> Unit {
   let lines = []
   for item in get_array(update, "entries") {
@@ -181,7 +262,11 @@ fn Transcript::set_plan(self : Transcript, update : Json) -> Unit {
     lines.push("\{mark} \{get_string(item, "content").unwrap_or("")}")
   }
   let text = lines.join("\n")
-  for entry in self.entries {
+  let from = match self.turns.last() {
+    Some(turn) => turn.start
+    None => 0
+  }
+  for entry in self.entries[from:] {
     if entry.kind == Plan {
       entry.text = text
       return
