@@ -2,9 +2,8 @@
 struct App {
   mut window : @macos.Window?
   mut renderer : @gpu.Renderer?
-  scene : @scene.Scene
-  text : @text.TextSystem
-  atlas : @scene.Atlas
+  ui : @ui.Window
+  showcase : @showcase.Showcase
 }
 
 ///|
@@ -89,18 +88,18 @@ impl @macos.ApplicationHandler for App with fn window_event(
       }
     RedrawRequested => {
       guard self.renderer is Some(renderer) else { return }
-      self.scene.clear()
-      @showcase.build(
-        self.scene,
-        self.text,
-        self.atlas,
-        Float::from_double(window.scale_factor()),
+      let scale = Float::from_double(window.scale_factor())
+      let size = window.surface_size()
+      self.ui.draw(
+        @ui.view(self.showcase),
+        Float::from_int(size.width()) / scale,
+        Float::from_int(size.height()) / scale,
+        scale,
       )
       window.pre_present_notify()
-      renderer.draw(self.scene, self.atlas, @scene.rgb(0xF1F5F9U)) catch {
+      renderer.draw(self.ui.scene(), self.ui.atlas(), @showcase.background) catch {
         err => self.fail(event_loop, err)
       }
-      self.text.finish_frame()
     }
     _ => ()
   }
@@ -116,8 +115,7 @@ fn main {
   event_loop.run_app({
     window: None,
     renderer: None,
-    scene: @scene.Scene::new(),
-    text,
-    atlas: @scene.Atlas::new(),
+    ui: @ui.Window::new(text),
+    showcase: @showcase.Showcase::new(),
   })
 }

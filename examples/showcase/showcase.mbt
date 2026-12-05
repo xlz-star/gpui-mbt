@@ -1,357 +1,299 @@
 ///|
 /// 演示画面的逻辑尺寸（逻辑像素）。
-pub let width : Float = 640.0
+pub let width : Float = 960.0
 
 ///|
 pub let height : Float = 640.0
 
 ///|
-/// 以逻辑像素描述演示画面，按 `scale` 换算成设备像素写入场景。
-/// 文字经 `text` 排版，字形放进 `atlas`。
-pub fn build(
-  scene : @scene.Scene,
-  text : @text.TextSystem,
-  atlas : @scene.Atlas,
-  scale : Float,
-) -> Unit {
-  build_shapes(scene, scale)
-  build_text(scene, text, atlas, scale)
+/// 背景色，给渲染器清屏用。
+pub let background : @scene.Rgba = @scene.rgb(0xF1F5F9U)
+
+///|
+/// 演示视图：侧栏 + 标题栏 + 统计卡片 + 可滚动的活动列表 + 文字卡片。
+struct Showcase {
+  activity : @ui.ScrollHandle
 }
 
 ///|
-/// 画一段文字：(`x`, `y`) 是文本块左上角的逻辑坐标。
-fn draw_text(
-  scene : @scene.Scene,
-  text : @text.TextSystem,
-  atlas : @scene.Atlas,
-  scale : Float,
-  content : String,
-  style : @text.TextStyle,
-  color : @scene.Rgba,
-  x : Float,
-  y : Float,
-  wrap_width? : Float,
-  content_mask~ : @scene.Bounds = @scene.unbounded,
-) -> @text.TextLayout {
-  let layout = text.layout(content, style, wrap_width?)
-  text.paint(
-    layout,
-    scene,
-    atlas,
-    x * scale,
-    y * scale,
-    scale,
-    color,
-    content_mask~,
-  )
-  layout
+pub fn Showcase::new() -> Showcase {
+  let activity = @ui.ScrollHandle::new()
+  // 先滚下去一点，演示滚动后的裁剪
+  activity.scroll_to(36.0)
+  { activity, }
 }
 
 ///|
-/// 在逻辑矩形 (`x`, `y`, `w`, `h`) 中居中画一行文字。
-fn draw_centered(
-  scene : @scene.Scene,
-  text : @text.TextSystem,
-  atlas : @scene.Atlas,
-  scale : Float,
-  content : String,
-  style : @text.TextStyle,
-  color : @scene.Rgba,
-  x : Float,
-  y : Float,
-  w : Float,
-  h : Float,
-) -> Unit {
-  let layout = text.layout(content, style)
-  let left = x + (w - layout.width()) / 2.0
-  let top = y + (h - layout.height()) / 2.0
-  text.paint(layout, scene, atlas, left * scale, top * scale, scale, color)
+pub impl @ui.Render for Showcase with fn render(self, _window) {
+  @ui.div()
+  .size_full()
+  .flex_row()
+  .bg(background)
+  .text_color(@scene.rgb(0x0F172AU))
+  .child(sidebar())
+  .child(
+    @ui.div()
+    .flex_1()
+    .flex_col()
+    .p(24.0)
+    .gap(16.0)
+    .child(header())
+    .child(
+      @ui.div()
+      .flex_row()
+      .gap(16.0)
+      .child(
+        @ui.component(StatCard::{
+          label: "活跃用户",
+          value: "12,480",
+          delta: "+8.2%",
+          up: true,
+        }),
+      )
+      .child(
+        @ui.component(StatCard::{
+          label: "渲染帧数 FPS",
+          value: "120",
+          delta: "持平",
+          up: true,
+        }),
+      )
+      .child(
+        @ui.component(StatCard::{
+          label: "崩溃率",
+          value: "0.03%",
+          delta: "-0.01%",
+          up: false,
+        }),
+      ),
+    )
+    .child(
+      @ui.div()
+      .flex_1()
+      // flex 子项的最小高度默认是内容高度：不清零的话会被列表撑出窗口
+      .min_h(0.0)
+      .flex_row()
+      .gap(16.0)
+      .child(activity_card(self.activity))
+      .child(notes_card()),
+    ),
+  )
+  .into_any()
 }
 
 ///|
-fn build_text(
-  scene : @scene.Scene,
-  text : @text.TextSystem,
-  atlas : @scene.Atlas,
-  scale : Float,
-) -> Unit {
-  let body = @text.TextStyle::new(font_size=14.0)
-  let label = @text.TextStyle::new(font_size=15.0, weight=600)
-  // 卡片里的按钮文字和正文（自动换行）
-  draw_centered(
-    scene,
-    text,
-    atlas,
-    scale,
-    "确认 OK",
-    label,
-    @scene.rgb(0xFFFFFFU),
-    64.0,
-    64.0,
-    120.0,
-    36.0,
-  )
-  draw_centered(
-    scene,
-    text,
-    atlas,
-    scale,
-    "取消 Cancel",
-    label,
-    @scene.rgb(0x2563EBU),
-    196.0,
-    64.0,
-    120.0,
-    36.0,
-  )
-  draw_text(
-    scene,
-    text,
-    atlas,
-    scale,
-    "GPUI 风格的 MoonBit UI 框架：文字由 moon_cosmic 排版，字形按设备像素光栅化后放进图集，再由 GPU 作为精灵绘制。",
-    body,
-    @scene.rgb(0x334155U),
-    64.0,
-    116.0,
-    wrap_width=272.0,
-  )
-  |> ignore
-  // 叠放卡片的标题
-  for i in 0..<3 {
-    let x : Float = 40.0 + Float::from_int(i) * 50.0
-    let y : Float = 360.0 + Float::from_int(i) * 30.0
-    draw_text(
-      scene,
-      text,
-      atlas,
-      scale,
-      "卡片 \{i + 1}",
-      label,
-      @scene.rgb(0x0F172AU),
-      x + 14.0,
-      y + 10.0,
+fn sidebar() -> @ui.Div {
+  let items = [
+    "概览 Overview", "组件 Components", "布局 Layout", "文字 Typography",
+    "设置 Settings",
+  ]
+  let nav = @ui.div().flex_col().gap(2.0).mt(16.0)
+  for i, item in items {
+    let row = @ui.div().px(12.0).py(8.0).rounded(8.0).child(item)
+    nav.child(
+      if i == 1 {
+        row
+        .bg(@scene.rgb(0xDBEAFEU))
+        .text_color(@scene.rgb(0x1D4ED8U))
+        .font_weight(600)
+      } else {
+        row.text_color(@scene.rgb(0x475569U))
+      },
     )
     |> ignore
   }
-  // 被遮罩裁掉右半截的长文字
-  draw_text(
-    scene,
-    text,
-    atlas,
-    scale,
-    "这一行超出容器的文字会被内容遮罩裁掉 clipped",
-    @text.TextStyle::new(font_size=13.0),
-    @scene.rgb(0x1E293BU),
-    392.0,
-    426.0,
-    content_mask=@scene.Bounds::new(
-      380.0 * scale,
-      360.0 * scale,
-      200.0 * scale,
-      140.0 * scale,
-    ),
+  @ui.div()
+  .w(200.0)
+  .flex_none()
+  .flex_col()
+  .p(16.0)
+  .bg(@scene.rgb(0xFFFFFFU))
+  .border_r(1.0)
+  .border_color(@scene.rgb(0xE2E8F0U))
+  .child(@ui.div().text_size(18.0).font_weight(700).child("gpui-mbt"))
+  .child(
+    @ui.div()
+    .text_size(12.0)
+    .text_color(@scene.rgb(0x94A3B8U))
+    .child("MoonBit 上的 GPUI 风格 UI 框架"),
   )
-  |> ignore
-  // 底部：不同字号、字重和中英混排
-  let heading = draw_text(
-    scene,
-    text,
-    atlas,
-    scale,
-    "中英混排 Typography 0123",
-    @text.TextStyle::new(font_size=24.0, weight=700),
-    @scene.rgb(0x0F172AU),
-    40.0,
-    540.0,
-  )
-  draw_text(
-    scene,
-    text,
-    atlas,
-    scale,
-    "The quick brown fox jumps over the lazy dog. 敏捷的棕色狐狸跳过了懒狗。",
-    @text.TextStyle::new(font_size=12.0),
-    @scene.rgba(0x475569FFU),
-    40.0,
-    540.0 + heading.height() + 4.0,
-  )
-  |> ignore
+  .child(nav)
 }
 
 ///|
-fn build_shapes(scene : @scene.Scene, scale : Float) -> Unit {
-  let b = (x : Float, y : Float, w : Float, h : Float) => {
-    @scene.Bounds::new(x * scale, y * scale, w * scale, h * scale)
+fn header() -> @ui.Div {
+  @ui.div()
+  .flex_row()
+  .items_center()
+  .justify_between()
+  .child(
+    @ui.div().text_size(22.0).font_weight(700).child("组件演示 Components"),
+  )
+  .child(
+    @ui.div()
+    .flex_row()
+    .gap(8.0)
+    .child(@ui.component(Button::{ label: "导出", primary: false, }))
+    .child(@ui.component(Button::{ label: "新建项目", primary: true, })),
+  )
+}
+
+///|
+/// 按钮组件：主按钮为蓝底白字，次按钮为白底描边。
+priv struct Button {
+  label : String
+  primary : Bool
+}
+
+///|
+impl @ui.RenderOnce for Button with fn render(self, _window) {
+  let button = @ui.div()
+    .px(14.0)
+    .py(7.0)
+    .rounded(8.0)
+    .font_weight(600)
+    .child(self.label)
+  if self.primary {
+    button
+    .bg(@scene.rgb(0x2563EBU))
+    .text_color(@scene.rgb(0xFFFFFFU))
+    .shadow_sm()
+    .into_any()
+  } else {
+    button
+    .bg(@scene.rgb(0xFFFFFFU))
+    .border(1.0)
+    .border_color(@scene.rgb(0xCBD5E1U))
+    .text_color(@scene.rgb(0x334155U))
+    .into_any()
   }
-  let corners = (r : Float) => @scene.Corners::all(r * scale)
-  let edges = (w : Float) => @scene.Edges::all(w * scale)
-  let shadow_color = @scene.rgba(0x00000060U)
+}
 
-  // 1. 卡片：模糊阴影 + 圆角 + 细边框
-  scene.insert_shadow(
-    @scene.Shadow::new(
-      b(40.0, 44.0, 320.0, 160.0),
-      shadow_color,
-      blur_radius=12.0 * scale,
-      corner_radii=corners(16.0),
-    ),
-  )
-  scene.insert_quad(
-    @scene.Quad::new(
-      b(40.0, 40.0, 320.0, 160.0),
-      background=@scene.rgb(0xFFFFFFU),
-      border_color=@scene.rgb(0xD0D7DEU),
-      border_widths=edges(1.0),
-      corner_radii=corners(16.0),
-    ),
-  )
-  scene.insert_quad(
-    @scene.Quad::new(
-      b(64.0, 64.0, 120.0, 36.0),
-      background=@scene.rgb(0x2563EBU),
-      corner_radii=corners(8.0),
-    ),
-  )
-  scene.insert_quad(
-    @scene.Quad::new(
-      b(196.0, 64.0, 120.0, 36.0),
-      border_color=@scene.rgb(0x2563EBU),
-      border_widths=edges(2.0),
-      corner_radii=corners(8.0),
-    ),
-  )
+///|
+/// 白底圆角卡片。
+fn card() -> @ui.Div {
+  @ui.div().bg(@scene.rgb(0xFFFFFFU)).rounded(12.0).shadow_md().p(16.0)
+}
 
-  // 2. 各种圆角与边框
-  let row_y : Float = 240.0
-  scene.insert_quad(
-    @scene.Quad::new(
-      b(40.0, row_y, 80.0, 80.0),
-      background=@scene.rgb(0xF59E0BU),
-    ),
+///|
+/// 统计卡片组件。
+priv struct StatCard {
+  label : String
+  value : String
+  delta : String
+  up : Bool
+}
+
+///|
+impl @ui.RenderOnce for StatCard with fn render(self, _window) {
+  card()
+  .flex_1()
+  .flex_col()
+  .gap(6.0)
+  .child(
+    @ui.div()
+    .text_size(13.0)
+    .text_color(@scene.rgb(0x64748BU))
+    .child(self.label),
   )
-  scene.insert_quad(
-    @scene.Quad::new(
-      b(140.0, row_y, 80.0, 80.0),
-      background=@scene.rgb(0x10B981U),
-      corner_radii=corners(40.0),
-    ),
-  )
-  scene.insert_quad(
-    @scene.Quad::new(
-      b(240.0, row_y, 80.0, 80.0),
-      background=@scene.rgb(0x8B5CF6U),
-      corner_radii={
-        top_left: 32.0 * scale,
-        top_right: 0.0,
-        bottom_right: 32.0 * scale,
-        bottom_left: 0.0,
+  .child(@ui.div().text_size(26.0).font_weight(700).child(self.value))
+  .child(
+    @ui.div()
+    .text_size(12.0)
+    .text_color(
+      if self.up {
+        @scene.rgb(0x16A34AU)
+      } else {
+        @scene.rgb(0xDC2626U)
       },
-    ),
+    )
+    .child(self.delta + " 较上周"),
   )
-  scene.insert_quad(
-    @scene.Quad::new(
-      b(340.0, row_y, 80.0, 80.0),
-      background=@scene.rgb(0xFEF3C7U),
-      border_color=@scene.rgb(0xB45309U),
-      border_widths={
-        top: 8.0 * scale,
-        right: 2.0 * scale,
-        bottom: 8.0 * scale,
-        left: 2.0 * scale,
-      },
-      corner_radii=corners(12.0),
-    ),
-  )
-  scene.insert_quad(
-    @scene.Quad::new(
-      b(440.0, row_y, 80.0, 80.0),
-      background=@scene.rgba(0xEF444400U),
-      border_color=@scene.rgba(0xEF4444CCU),
-      border_widths=edges(6.0),
-      corner_radii=corners(40.0),
-    ),
-  )
+  .into_any()
+}
 
-  // 3. 半透明叠加：后画的盖在先画的上面
-  scene.insert_quad(
-    @scene.Quad::new(
-      b(400.0, 50.0, 100.0, 100.0),
-      background=@scene.rgba(0xEF4444B0U),
-      corner_radii=corners(50.0),
-    ),
-  )
-  scene.insert_quad(
-    @scene.Quad::new(
-      b(450.0, 50.0, 100.0, 100.0),
-      background=@scene.rgba(0x22C55EB0U),
-      corner_radii=corners(50.0),
-    ),
-  )
-  scene.insert_quad(
-    @scene.Quad::new(
-      b(425.0, 95.0, 100.0, 100.0),
-      background=@scene.rgba(0x3B82F6B0U),
-      corner_radii=corners(50.0),
-    ),
-  )
-
-  // 4. 交错的阴影和矩形：后一张卡片的阴影要压在前一张卡片上
-  for i in 0..<3 {
-    let x : Float = 40.0 + Float::from_int(i) * 50.0
-    let y : Float = 360.0 + Float::from_int(i) * 30.0
-    scene.insert_shadow(
-      @scene.Shadow::new(
-        b(x, y + 6.0, 160.0, 100.0),
-        shadow_color,
-        blur_radius=10.0 * scale,
-        corner_radii=corners(12.0),
+///|
+fn activity_card(scroll : @ui.ScrollHandle) -> @ui.Div {
+  let avatars = [0x2563EBU, 0x16A34AU, 0xF59E0BU, 0xDB2777U, 0x7C3AEDU]
+  let list = @ui.div().flex_1().flex_col().overflow_y_scroll(scroll)
+  for i in 0..<20 {
+    list.child(
+      @ui.div()
+      .flex_none()
+      .flex_row()
+      .items_center()
+      .gap(12.0)
+      .py(10.0)
+      .border_b(1.0)
+      .border_color(@scene.rgb(0xF1F5F9U))
+      .child(
+        @ui.div()
+        .size(32.0)
+        .flex_none()
+        .rounded(16.0)
+        .bg(@scene.rgb(avatars[i % avatars.length()]))
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .text_color(@scene.rgb(0xFFFFFFU))
+        .font_weight(700)
+        .child("\{i + 1}"),
+      )
+      .child(
+        @ui.div()
+        .flex_1()
+        .flex_col()
+        .child(
+          @ui.div().font_weight(600).child("提交了第 \{i + 1} 个变更"),
+        )
+        .child(
+          @ui.div()
+          .text_size(12.0)
+          .text_color(@scene.rgb(0x94A3B8U))
+          .child("feat: 元素树、flex 布局与滚动 · \{i + 2} 分钟前"),
+        ),
       ),
     )
-    scene.insert_quad(
-      @scene.Quad::new(
-        b(x, y, 160.0, 100.0),
-        background=@scene.rgb(0xF8FAFCU),
-        border_color=@scene.rgb(0xCBD5E1U),
-        border_widths=edges(1.0),
-        corner_radii=corners(12.0),
-      ),
-    )
+    |> ignore
   }
+  card()
+  .flex_1()
+  .min_h(0.0)
+  .flex_col()
+  .child(
+    @ui.div().text_size(16.0).font_weight(700).mb(4.0).child("最近活动"),
+  )
+  .child(list)
+}
 
-  // 5. 内容遮罩：容器内的子元素超出部分被裁掉
-  let mask = b(380.0, 360.0, 200.0, 140.0)
-  scene.insert_quad(
-    @scene.Quad::new(
-      mask,
-      background=@scene.rgb(0xE2E8F0U),
-      border_color=@scene.rgb(0x64748BU),
-      border_widths=edges(1.0),
+///|
+fn notes_card() -> @ui.Div {
+  card()
+  .w(280.0)
+  .flex_none()
+  .flex_col()
+  .gap(12.0)
+  .child(@ui.div().text_size(16.0).font_weight(700).child("说明 Notes"))
+  .child(
+    @ui.div()
+    .line_height(22.0)
+    .text_color(@scene.rgb(0x334155U))
+    .child(
+      "整个画面是一棵元素树：div 负责 flex 布局、背景、边框、圆角和阴影，文字元素按容器宽度自动换行。Layout is computed by chicle, then every element paints itself into the scene.",
     ),
   )
-  scene.insert_shadow(
-    @scene.Shadow::new(
-      b(500.0, 330.0, 120.0, 90.0),
-      shadow_color,
-      blur_radius=8.0 * scale,
-      corner_radii=corners(12.0),
-      content_mask=mask,
-    ),
-  )
-  scene.insert_quad(
-    @scene.Quad::new(
-      b(500.0, 326.0, 120.0, 90.0),
-      background=@scene.rgb(0xF97316U),
-      corner_radii=corners(12.0),
-      content_mask=mask,
-    ),
-  )
-  scene.insert_quad(
-    @scene.Quad::new(
-      b(350.0, 450.0, 120.0, 90.0),
-      background=@scene.rgb(0x0EA5E9U),
-      corner_radii=corners(45.0),
-      content_mask=mask,
+  .child(
+    @ui.div()
+    .h(56.0)
+    .p(10.0)
+    .rounded(8.0)
+    .bg(@scene.rgb(0xFEF3C7U))
+    .border(1.0)
+    .border_color(@scene.rgb(0xF59E0BU))
+    .overflow_hidden()
+    .text_size(13.0)
+    .child(
+      "overflow_hidden：这段文字超出了容器高度，超出部分被裁剪掉，不会画到容器外面去。",
     ),
   )
 }

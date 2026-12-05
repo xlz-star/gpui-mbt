@@ -1,0 +1,8 @@
+import {
+  "local/gpui-mbt/scene",
+  "local/gpui-mbt/text",
+  "Milky2018/chicle/geometry" @layout_geometry,
+  "Milky2018/chicle/style" @layout_style,
+  "Milky2018/chicle/tree" @layout_tree,
+  "moonbitlang/core/hashmap",
+}

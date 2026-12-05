@@ -1,4 +1,4 @@
 import {
   "local/gpui-mbt/scene",
-  "local/gpui-mbt/text",
+  "local/gpui-mbt/ui",
 }

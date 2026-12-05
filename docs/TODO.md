@@ -26,7 +26,7 @@ Windows / Linux / Web 留好接口，后续再接。
 |---|---|---|
 | 窗口 / 事件 / IME | `Milky2018/window` 0.6.2 | macOS 已实现 NSTextInputClient：`setMarkedText` → `Ime::Preedit`，`insertText` → `Ime::Commit` |
 | GPU | `Milky2018/wgpu_mbt` 0.16.2 | macOS 正式，Linux / Windows 实验性 |
-| 布局 | `Milky2018/moon_taffy` 0.5.3 | taffy 0.5.2 移植，上游测试全部通过 |
+| 布局 | `Milky2018/chicle` 0.6.5 | 同一作者在 moon_taffy 之后的版本，API 相同。moon_taffy 0.5.3 在当前工具链上编译不过（`impl` 方法不能再直接当方法调用） |
 | 文本 | `Milky2018/moon_cosmic` 0.3.10 | cosmic-text 移植：塑形、换行、BiDi、光栅缓存、编辑器原语 |
 | 字形簇 | `moonbit-community/unicode-segmentation` | 光标按字形簇移动 |
 | 剪贴板 | `moonbit-community/clipboard` | macOS 走 `pbcopy` / `pbpaste` |
@@ -83,14 +83,24 @@ Windows / Linux / Web 留好接口，后续再接。
 - [ ] 从右到左文字：自己的折行只处理从左到右的字形顺序
 - [ ] 小字号偏紧：截图里 12px 英文字距看起来偏小，怀疑是 SF 可变字体没有按字号设置 `opsz` 轴（未核实）
 
-### M3 Element + div + 布局
+### M3 Element + div + 布局 ✅
 
-- [ ] `Element` trait 三阶段：`request_layout` / `prepaint` / `paint`
-- [ ] `AnyElement`、`IntoElement`、`Render`、`RenderOnce`、`ParentElement`
-- [ ] 接入 `moon_taffy`
-- [ ] `div` 和样式 builder：flex、padding / margin / gap、背景、边框、圆角、阴影、`overflow_hidden`、纵向滚动
-- [ ] `text` 元素：单一样式、自动换行
-- 验收：嵌套 flex 布局正确
+- [x] `ui` 包：`Element` trait 三阶段 `request_layout` / `prepaint` / `paint`，元素是可变对象，阶段间状态存在字段里
+- [x] `AnyElement`、`IntoElement`（`Div`、`Text`、`String`）、`ParentElement`、`Render`（`view`）、`RenderOnce`（`component`）
+- [x] `Window`：每帧新建布局树，驱动三阶段；文字样式沿元素树继承；裁剪区域栈；逻辑像素 → 设备像素
+- [x] 接入 `chicle`；文字叶子通过测量回调参与布局（最小内容宽度 = 在每个断点都折行）
+- [x] `div` 和样式 builder：flex 行 / 列、对齐与分布、gap、尺寸、内外边距、绝对定位、背景、边框、圆角、多层阴影、`overflow_hidden`、`overflow_y_scroll(ScrollHandle)`
+- [x] `text` 元素：单一样式，按最终宽度自动换行
+- [x] 演示画面改成元素树（侧栏、按钮组件、统计卡片、可滚动列表、文字卡片）
+- [x] 验收：13 个布局测试覆盖横纵 flex、三层嵌套、绝对定位、缩放换算、阴影、裁剪、滚动范围与剔除、文字换行撑高、颜色继承、视图；离屏截图正确
+- 绕开的 chicle 问题（都记在代码注释里）：
+  - 块级布局测内容宽度时把可用宽度当成确定的 0，flex 行里的块级元素会被压成最窄 → 块级按“纵向 flex + 子元素不收缩”交给 chicle，因此没有外边距折叠
+  - 纵向 flex 带内边距时，列间距被算进内容宽度 → 不换行容器只传主轴间距
+  - 纵向 flex 里子项的左右 `auto` 外边距不生效（只在主轴上用 `ml_auto`）
+  - `Layout.content_size` 为 0 → 滚动内容高度由子元素布局自己算
+- [ ] 裁剪是矩形的，不跟随圆角
+- [ ] 滚轮驱动滚动、滚动条绘制（M4 有鼠标事件后做）
+- [ ] 在真实窗口里看一遍（本次验收时屏幕锁定）
 
 ### M4 状态 + 事件
 

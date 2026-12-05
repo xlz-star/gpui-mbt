@@ -1,8 +1,8 @@
 import {
   "local/gpui-mbt/gpu",
   "local/gpui-mbt/examples/showcase",
-  "local/gpui-mbt/scene",
   "local/gpui-mbt/text",
+  "local/gpui-mbt/ui",
   "Milky2018/window/core",
   "Milky2018/window/dpi",
   "Milky2018/window/macos",

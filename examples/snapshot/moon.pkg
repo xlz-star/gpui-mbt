@@ -1,7 +1,7 @@
 import {
   "local/gpui-mbt/gpu",
-  "local/gpui-mbt/scene",
   "local/gpui-mbt/text",
+  "local/gpui-mbt/ui",
   "local/gpui-mbt/examples/showcase",
   "moonbitlang/core/env",
   "moonbitlang/core/string",

@@ -1,0 +1,323 @@
+///|
+/// 长度。单位是逻辑像素；`Fraction` 是相对父元素的比例（0~1）。
+#derive(Eq, Debug)
+pub(all) enum Length {
+  Auto
+  Px(Float)
+  Fraction(Float)
+}
+
+///|
+/// 四边长度（外边距、定位偏移），可以是 `Auto`。
+#derive(Eq, Debug)
+pub(all) struct Sides {
+  top : Length
+  right : Length
+  bottom : Length
+  left : Length
+}
+
+///|
+pub fn Sides::all(length : Length) -> Sides {
+  { top: length, right: length, bottom: length, left: length, }
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) enum Display {
+  Block
+  Flex
+  None
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) enum Position {
+  Relative
+  Absolute
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) enum FlexDirection {
+  Row
+  Column
+}
+
+///|
+/// 交叉轴对齐（`align-items` / `align-self`）。
+#derive(Eq, Debug)
+pub(all) enum Align {
+  Start
+  End
+  Center
+  Stretch
+}
+
+///|
+/// 主轴分布（`justify-content`）。
+#derive(Eq, Debug)
+pub(all) enum Justify {
+  Start
+  End
+  Center
+  SpaceBetween
+  SpaceAround
+  SpaceEvenly
+}
+
+///|
+/// 溢出处理：`Hidden` 裁剪；`Scroll` 裁剪并允许内容滚动，且不让内容撑大元素。
+#derive(Eq, Debug)
+pub(all) enum Overflow {
+  Visible
+  Hidden
+  Scroll
+}
+
+///|
+/// 盒阴影。`blur` 是高斯模糊的 sigma；`spread` 先把阴影矩形向外扩（负值内缩）。
+#derive(Eq, Debug)
+pub(all) struct BoxShadow {
+  color : @scene.Rgba
+  offset_x : Float
+  offset_y : Float
+  blur : Float
+  spread : Float
+}
+
+///|
+/// 对继承来的文字样式的覆盖；`None` 表示沿用父元素的值。
+#derive(Eq, Debug)
+pub(all) struct TextRefinement {
+  mut color : @scene.Rgba?
+  mut font_size : Float?
+  mut line_height : Float?
+  mut weight : Int32?
+  mut family : String?
+}
+
+///|
+pub fn TextRefinement::new() -> TextRefinement {
+  {
+    color: None,
+    font_size: None,
+    line_height: None,
+    weight: None,
+    family: None,
+  }
+}
+
+///|
+/// 元素样式：布局属性交给布局引擎 chicle，视觉属性在绘制阶段使用。尺寸单位是逻辑像素。
+#derive(Eq, Debug)
+pub(all) struct Style {
+  mut display : Display
+  mut position : Position
+  mut inset : Sides
+  mut flex_direction : FlexDirection
+  mut flex_wrap : Bool
+  mut flex_grow : Float
+  mut flex_shrink : Float
+  mut flex_basis : Length
+  mut align_items : Align?
+  mut align_self : Align?
+  mut justify_content : Justify?
+  mut gap_x : Float
+  mut gap_y : Float
+  mut width : Length
+  mut height : Length
+  mut min_width : Length
+  mut min_height : Length
+  mut max_width : Length
+  mut max_height : Length
+  mut padding : @scene.Edges
+  mut margin : Sides
+  mut border_widths : @scene.Edges
+  mut border_color : @scene.Rgba
+  mut background : @scene.Rgba?
+  mut corner_radii : @scene.Corners
+  mut box_shadows : Array[BoxShadow]
+  mut overflow_x : Overflow
+  mut overflow_y : Overflow
+  mut text : TextRefinement
+}
+
+///|
+/// 默认样式与 GPUI 一致：块级布局，尺寸自适应，可收缩。
+pub fn Style::new() -> Style {
+  {
+    display: Block,
+    position: Relative,
+    inset: Sides::all(Auto),
+    flex_direction: Row,
+    flex_wrap: false,
+    flex_grow: 0.0,
+    flex_shrink: 1.0,
+    flex_basis: Auto,
+    align_items: None,
+    align_self: None,
+    justify_content: None,
+    gap_x: 0.0,
+    gap_y: 0.0,
+    width: Auto,
+    height: Auto,
+    min_width: Auto,
+    min_height: Auto,
+    max_width: Auto,
+    max_height: Auto,
+    padding: @scene.Edges::all(0.0),
+    margin: Sides::all(Px(0.0)),
+    border_widths: @scene.Edges::all(0.0),
+    border_color: @scene.transparent,
+    background: None,
+    corner_radii: @scene.Corners::all(0.0),
+    box_shadows: [],
+    overflow_x: Visible,
+    overflow_y: Visible,
+    text: TextRefinement::new(),
+  }
+}
+
+///|
+fn dimension(length : Length) -> @layout_style.Dimension {
+  match length {
+    Auto => DimAuto
+    Px(v) => DimLength(v.to_double())
+    Fraction(v) => DimPercent(v.to_double())
+  }
+}
+
+///|
+fn px_rect(
+  edges : @scene.Edges,
+) -> @layout_geometry.Rect[@layout_style.Dimension] {
+  {
+    top: DimLength(edges.top.to_double()),
+    right: DimLength(edges.right.to_double()),
+    bottom: DimLength(edges.bottom.to_double()),
+    left: DimLength(edges.left.to_double()),
+  }
+}
+
+///|
+fn sides_rect(sides : Sides) -> @layout_geometry.Rect[@layout_style.Dimension] {
+  {
+    top: dimension(sides.top),
+    right: dimension(sides.right),
+    bottom: dimension(sides.bottom),
+    left: dimension(sides.left),
+  }
+}
+
+///|
+fn align_items(align : Align) -> @layout_style.AlignItems {
+  match align {
+    Start => ItemsFlexStart
+    End => ItemsFlexEnd
+    Center => ItemsCenter
+    Stretch => ItemsStretch
+  }
+}
+
+///|
+fn overflow(value : Overflow) -> @layout_style.Overflow {
+  match value {
+    Visible => OverflowVisible
+    Hidden => OverflowHidden
+    Scroll => OverflowScroll
+  }
+}
+
+///|
+/// 转成 chicle 的布局样式。
+///
+/// 块级布局按“纵向 flex + 交叉轴拉伸”交给 chicle：chicle 的块级算法在测量
+/// 内容宽度时把可用宽度当成确定的 0，放在 flex 行里的块级元素会被压成最窄。
+/// 子元素不收缩由 `Window::request_layout` 负责；不支持外边距折叠。
+fn Style::to_layout(self : Style) -> @layout_style.Style {
+  {
+    ..@layout_style.Style::default(),
+    display: match self.display {
+      Block | Flex => DisplayFlex
+      None => DisplayNone
+    },
+    position: match self.position {
+      Relative => PosRelative
+      Absolute => PosAbsolute
+    },
+    inset: sides_rect(self.inset),
+    overflow: { x: overflow(self.overflow_x), y: overflow(self.overflow_y), },
+    // 滚动条由框架自己画，布局里不预留宽度
+    scrollbar_width: 0.0,
+    size: { width: dimension(self.width), height: dimension(self.height), },
+    min_size: {
+      width: dimension(self.min_width),
+      height: dimension(self.min_height),
+    },
+    max_size: {
+      width: dimension(self.max_width),
+      height: dimension(self.max_height),
+    },
+    margin: sides_rect(self.margin),
+    padding: px_rect(self.padding),
+    border: px_rect(self.border_widths),
+    align_items: self.align_items.map(align_items),
+    align_self: self.align_self.map(align_items),
+    justify_content: self.justify_content.map(justify => {
+      match justify {
+        Start => AlignFlexStart
+        End => AlignFlexEnd
+        Center => AlignCenter
+        SpaceBetween => AlignSpaceBetween
+        SpaceAround => AlignSpaceAround
+        SpaceEvenly => AlignSpaceEvenly
+      }
+    }),
+    // 不换行的 flex 容器只有主轴间距起作用；交叉轴间距交给 chicle 会被
+    // 错算进内容尺寸（纵向容器带内边距时宽度会多出列间距），所以置 0
+    gap: {
+      width: DimLength(
+        if self.cross_gap_ignored(Column) {
+          0.0
+        } else {
+          self.gap_x.to_double()
+        },
+      ),
+      height: DimLength(
+        if self.cross_gap_ignored(Row) {
+          0.0
+        } else {
+          self.gap_y.to_double()
+        },
+      ),
+    },
+    flex_direction: match self.main_axis() {
+      Row => FlexRow
+      Column => FlexColumn
+    },
+    flex_wrap: if self.flex_wrap {
+      FlexWrap
+    } else {
+      FlexNoWrap
+    },
+    flex_basis: dimension(self.flex_basis),
+    flex_grow: self.flex_grow.to_double(),
+    flex_shrink: self.flex_shrink.to_double(),
+  }
+}
+
+///|
+/// 实际的主轴方向：块级布局按纵向排列。
+fn Style::main_axis(self : Style) -> FlexDirection {
+  match self.display {
+    Block => Column
+    _ => self.flex_direction
+  }
+}
+
+///|
+/// 主轴为 `direction` 的不换行容器，交叉轴上的间距没有作用。
+fn Style::cross_gap_ignored(self : Style, direction : FlexDirection) -> Bool {
+  !self.flex_wrap && self.main_axis() == direction
+}

@@ -1,0 +1,291 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "local/gpui-mbt/ui"
+
+import {
+  "local/gpui-mbt/scene",
+  "local/gpui-mbt/text",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn[C : RenderOnce] component(C) -> AnyElement
+
+pub let default_text : ResolvedText
+
+pub fn div() -> Div
+
+pub fn text(String) -> Text
+
+pub fn[V : Render] view(V) -> AnyElement
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum Align {
+  Start
+  End
+  Center
+  Stretch
+}
+
+type AnyElement
+pub fn AnyElement::bounds(Self) -> @scene.Bounds
+pub fn[E : Element] AnyElement::new(E) -> Self
+pub fn AnyElement::paint(Self, Window) -> Unit
+pub fn AnyElement::prepaint_at(Self, Float, Float, Window) -> Unit
+pub fn AnyElement::request_layout(Self, Window) -> LayoutId
+pub impl IntoElement for AnyElement
+
+#derive(Eq, @debug.Debug)
+pub(all) enum AvailableSpace {
+  Definite(Float)
+  MinContent
+  MaxContent
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct BoxShadow {
+  color : @scene.Rgba
+  offset_x : Float
+  offset_y : Float
+  blur : Float
+  spread : Float
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Display {
+  Block
+  Flex
+  None
+}
+
+type Div
+pub fn Div::absolute(Self) -> Self
+pub fn Div::bg(Self, @scene.Rgba) -> Self
+pub fn Div::border(Self, Float) -> Self
+pub fn Div::border_b(Self, Float) -> Self
+pub fn Div::border_color(Self, @scene.Rgba) -> Self
+pub fn Div::border_r(Self, Float) -> Self
+pub fn Div::bottom(Self, Float) -> Self
+pub fn[E : IntoElement] Div::child(Self, E) -> Self
+pub fn[E : IntoElement] Div::children(Self, Array[E]) -> Self
+pub fn Div::corner_radii(Self, @scene.Corners) -> Self
+pub fn Div::flex(Self) -> Self
+pub fn Div::flex_1(Self) -> Self
+pub fn Div::flex_col(Self) -> Self
+pub fn Div::flex_grow(Self) -> Self
+pub fn Div::flex_none(Self) -> Self
+pub fn Div::flex_row(Self) -> Self
+pub fn Div::flex_wrap(Self) -> Self
+pub fn Div::font_family(Self, String) -> Self
+pub fn Div::font_weight(Self, Int32) -> Self
+pub fn Div::gap(Self, Float) -> Self
+pub fn Div::gap_x(Self, Float) -> Self
+pub fn Div::gap_y(Self, Float) -> Self
+pub fn Div::h(Self, Float) -> Self
+pub fn Div::h_full(Self) -> Self
+pub fn Div::hidden(Self) -> Self
+pub fn Div::into_any(Self) -> AnyElement
+pub fn Div::items_center(Self) -> Self
+pub fn Div::items_end(Self) -> Self
+pub fn Div::items_start(Self) -> Self
+pub fn Div::items_stretch(Self) -> Self
+pub fn Div::justify_around(Self) -> Self
+pub fn Div::justify_between(Self) -> Self
+pub fn Div::justify_center(Self) -> Self
+pub fn Div::justify_end(Self) -> Self
+pub fn Div::justify_start(Self) -> Self
+pub fn Div::left(Self, Float) -> Self
+pub fn Div::line_height(Self, Float) -> Self
+pub fn Div::m(Self, Float) -> Self
+pub fn Div::max_h(Self, Float) -> Self
+pub fn Div::max_w(Self, Float) -> Self
+pub fn Div::mb(Self, Float) -> Self
+pub fn Div::min_h(Self, Float) -> Self
+pub fn Div::min_w(Self, Float) -> Self
+pub fn Div::ml_auto(Self) -> Self
+pub fn Div::mt(Self, Float) -> Self
+pub fn Div::mx(Self, Float) -> Self
+pub fn Div::my(Self, Float) -> Self
+pub fn Div::overflow_hidden(Self) -> Self
+pub fn Div::overflow_y_scroll(Self, ScrollHandle) -> Self
+pub fn Div::p(Self, Float) -> Self
+pub fn Div::pb(Self, Float) -> Self
+pub fn Div::pl(Self, Float) -> Self
+pub fn Div::pr(Self, Float) -> Self
+pub fn Div::pt(Self, Float) -> Self
+pub fn Div::px(Self, Float) -> Self
+pub fn Div::py(Self, Float) -> Self
+pub fn Div::right(Self, Float) -> Self
+pub fn Div::rounded(Self, Float) -> Self
+pub fn Div::self_center(Self) -> Self
+pub fn Div::shadow(Self, @scene.Rgba, offset_x? : Float, offset_y? : Float, blur? : Float, spread? : Float) -> Self
+pub fn Div::shadow_lg(Self) -> Self
+pub fn Div::shadow_md(Self) -> Self
+pub fn Div::shadow_sm(Self) -> Self
+pub fn Div::size(Self, Float) -> Self
+pub fn Div::size_full(Self) -> Self
+pub fn Div::style(Self) -> Style
+pub fn Div::text_color(Self, @scene.Rgba) -> Self
+pub fn Div::text_size(Self, Float) -> Self
+pub fn Div::top(Self, Float) -> Self
+pub fn Div::w(Self, Float) -> Self
+pub fn Div::w_full(Self) -> Self
+pub impl Element for Div
+pub impl IntoElement for Div
+pub impl ParentElement for Div
+
+#derive(Eq, @debug.Debug)
+pub(all) enum FlexDirection {
+  Row
+  Column
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Justify {
+  Start
+  End
+  Center
+  SpaceBetween
+  SpaceAround
+  SpaceEvenly
+}
+
+#derive(Eq, @debug.Debug)
+pub struct LayoutId(Int32)
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Length {
+  Auto
+  Px(Float)
+  Fraction(Float)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Overflow {
+  Visible
+  Hidden
+  Scroll
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Position {
+  Relative
+  Absolute
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ResolvedText {
+  style : @text.TextStyle
+  color : @scene.Rgba
+}
+
+type ScrollHandle
+pub fn ScrollHandle::max_offset(Self) -> Float
+pub fn ScrollHandle::new() -> Self
+pub fn ScrollHandle::offset(Self) -> Float
+pub fn ScrollHandle::scroll_by(Self, Float) -> Unit
+pub fn ScrollHandle::scroll_to(Self, Float) -> Unit
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Sides {
+  top : Length
+  right : Length
+  bottom : Length
+  left : Length
+}
+pub fn Sides::all(Length) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Style {
+  mut display : Display
+  mut position : Position
+  mut inset : Sides
+  mut flex_direction : FlexDirection
+  mut flex_wrap : Bool
+  mut flex_grow : Float
+  mut flex_shrink : Float
+  mut flex_basis : Length
+  mut align_items : Align?
+  mut align_self : Align?
+  mut justify_content : Justify?
+  mut gap_x : Float
+  mut gap_y : Float
+  mut width : Length
+  mut height : Length
+  mut min_width : Length
+  mut min_height : Length
+  mut max_width : Length
+  mut max_height : Length
+  mut padding : @scene.Edges
+  mut margin : Sides
+  mut border_widths : @scene.Edges
+  mut border_color : @scene.Rgba
+  mut background : @scene.Rgba?
+  mut corner_radii : @scene.Corners
+  mut box_shadows : Array[BoxShadow]
+  mut overflow_x : Overflow
+  mut overflow_y : Overflow
+  mut text : TextRefinement
+}
+pub fn Style::new() -> Self
+
+type Text
+pub fn Text::into_any(Self) -> AnyElement
+pub impl Element for Text
+pub impl IntoElement for Text
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TextRefinement {
+  mut color : @scene.Rgba?
+  mut font_size : Float?
+  mut line_height : Float?
+  mut weight : Int32?
+  mut family : String?
+}
+pub fn TextRefinement::new() -> Self
+
+type Window
+pub fn Window::atlas(Self) -> @scene.Atlas
+pub fn Window::content_mask(Self) -> @scene.Bounds
+pub fn Window::draw(Self, AnyElement, Float, Float, Float) -> Unit
+pub fn Window::new(@text.TextSystem) -> Self
+pub fn Window::paint_quad(Self, @scene.Bounds, background? : @scene.Rgba, border_color? : @scene.Rgba, border_widths? : @scene.Edges, corner_radii? : @scene.Corners) -> Unit
+pub fn Window::paint_shadow(Self, @scene.Bounds, @scene.Corners, BoxShadow) -> Unit
+pub fn Window::paint_text(Self, @text.TextLayout, Float, Float, @scene.Rgba) -> Unit
+pub fn Window::request_layout(Self, Style, Array[LayoutId]) -> LayoutId
+pub fn Window::request_measured_layout(Self, Style, (Float?, Float?, AvailableSpace, AvailableSpace) -> (Float, Float)) -> LayoutId
+pub fn Window::scale(Self) -> Float
+pub fn Window::scene(Self) -> @scene.Scene
+pub fn Window::text_style(Self) -> ResolvedText
+pub fn Window::text_system(Self) -> @text.TextSystem
+pub fn Window::with_content_mask(Self, @scene.Bounds, () -> Unit) -> Unit
+pub fn Window::with_text_style(Self, TextRefinement, () -> Unit) -> Unit
+
+// Type aliases
+pub type MeasureFn = (Float?, Float?, AvailableSpace, AvailableSpace) -> (Float, Float)
+
+// Traits
+pub(open) trait Element {
+  fn request_layout(Self, Window) -> LayoutId
+  fn prepaint(Self, @scene.Bounds, Window) -> Unit
+  fn paint(Self, @scene.Bounds, Window) -> Unit
+}
+
+pub(open) trait IntoElement {
+  fn into_any(Self) -> AnyElement
+}
+pub impl IntoElement for String
+
+pub(open) trait ParentElement {
+  fn add_children(Self, Array[AnyElement]) -> Unit
+}
+
+pub(open) trait Render {
+  fn render(Self, Window) -> AnyElement
+}
+
+pub(open) trait RenderOnce {
+  fn render(Self, Window) -> AnyElement
+}

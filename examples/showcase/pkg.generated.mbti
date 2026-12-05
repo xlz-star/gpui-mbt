@@ -3,11 +3,11 @@ package "local/gpui-mbt/examples/showcase"
 
 import {
   "local/gpui-mbt/scene",
-  "local/gpui-mbt/text",
+  "local/gpui-mbt/ui",
 }
 
 // Values
-pub fn build(@scene.Scene, @text.TextSystem, @scene.Atlas, Float) -> Unit
+pub let background : @scene.Rgba
 
 pub let height : Float
 
@@ -16,6 +16,9 @@ pub let width : Float
 // Errors
 
 // Types and methods
+type Showcase
+pub fn Showcase::new() -> Self
+pub impl @ui.Render for Showcase
 
 // Type aliases
 

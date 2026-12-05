@@ -25,13 +25,17 @@ fn main {
   if text.load_system_fonts() == 0 {
     println("没有找到系统字体，文字不会显示")
   }
-  let atlas = @scene.Atlas::new()
-  let scene = @scene.Scene::new()
-  @showcase.build(scene, text, atlas, scale)
+  let window = @ui.Window::new(text)
+  window.draw(
+    @ui.view(@showcase.Showcase::new()),
+    @showcase.width,
+    @showcase.height,
+    scale,
+  )
   let rgba = @gpu.render_offscreen(
-    scene,
-    atlas,
-    @scene.rgb(0xF1F5F9U),
+    window.scene(),
+    window.atlas(),
+    @showcase.background,
     width,
     height,
   ) catch {

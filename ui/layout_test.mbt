@@ -1,0 +1,350 @@
+///|
+/// 用不同背景色标记元素，绘制后按颜色找回它的矩形。
+fn color(i : UInt32) -> @scene.Rgba {
+  @scene.rgb(0x100000U + i)
+}
+
+///|
+fn draw(
+  root : @ui.Div,
+  width~ : Float = 400.0,
+  height~ : Float = 300.0,
+  scale~ : Float = 1.0,
+  text_system~ : @text.TextSystem = @text.TextSystem::new(),
+) -> @ui.Window {
+  let window = @ui.Window::new(text_system)
+  window.draw(root.into_any(), width, height, scale)
+  window
+}
+
+///|
+fn quad_of(window : @ui.Window, c : @scene.Rgba) -> @scene.Quad {
+  for quad in window.scene().quads() {
+    if quad.background == c {
+      return quad
+    }
+  }
+  abort("场景里没有这个颜色的矩形")
+}
+
+///|
+fn bounds_of(window : @ui.Window, c : @scene.Rgba) -> @scene.Bounds {
+  quad_of(window, c).bounds
+}
+
+///|
+fn fonts() -> @text.TextSystem {
+  let text_system = @text.TextSystem::new()
+  guard text_system.load_system_fonts() > 0 else { abort("没有系统字体") }
+  text_system
+}
+
+///|
+test "横向 flex：固定宽度侧栏 + flex_1 内容区，内边距和间距生效" {
+  let window = draw(
+    @ui.div()
+    .size_full()
+    .flex_row()
+    .p(10.0)
+    .gap(10.0)
+    .child(@ui.div().w(100.0).bg(color(1)))
+    .child(@ui.div().flex_1().bg(color(2))),
+  )
+  assert_eq(bounds_of(window, color(1)), {
+    x: 10.0,
+    y: 10.0,
+    width: 100.0,
+    height: 280.0,
+  })
+  assert_eq(bounds_of(window, color(2)), {
+    x: 120.0,
+    y: 10.0,
+    width: 270.0,
+    height: 280.0,
+  })
+}
+
+///|
+test "纵向 flex：两端分布、交叉轴居中" {
+  let window = draw(
+    @ui.div()
+    .size_full()
+    .flex_col()
+    .justify_between()
+    .items_center()
+    .child(@ui.div().w(40.0).h(20.0).bg(color(1)))
+    .child(@ui.div().w(60.0).h(30.0).bg(color(2))),
+  )
+  assert_eq(bounds_of(window, color(1)), {
+    x: 180.0,
+    y: 0.0,
+    width: 40.0,
+    height: 20.0,
+  })
+  assert_eq(bounds_of(window, color(2)), {
+    x: 170.0,
+    y: 270.0,
+    width: 60.0,
+    height: 30.0,
+  })
+}
+
+///|
+test "三层嵌套：子元素位置累加父元素的偏移、边框和内边距" {
+  let window = draw(
+    @ui.div()
+    .flex_row()
+    .p(20.0)
+    .child(
+      @ui.div()
+      .flex_col()
+      .p(8.0)
+      .border(2.0)
+      .gap(4.0)
+      .bg(color(1))
+      .child(@ui.div().w(50.0).h(10.0).bg(color(2)))
+      .child(
+        @ui.div().flex_row().child(@ui.div().size(12.0).ml_auto().bg(color(3))),
+      ),
+    ),
+  )
+  // 外框：20 内边距；宽 = 2 + 8 + 50 + 8 + 2，高 = 2 + 8 + 10 + 4 + 12 + 8 + 2
+  assert_eq(bounds_of(window, color(1)), {
+    x: 20.0,
+    y: 20.0,
+    width: 70.0,
+    height: 46.0,
+  })
+  assert_eq(bounds_of(window, color(2)), {
+    x: 30.0,
+    y: 30.0,
+    width: 50.0,
+    height: 10.0,
+  })
+  // 第二行被拉伸到内容宽度，ml_auto 把方块推到行的最右侧
+  assert_eq(bounds_of(window, color(3)), {
+    x: 68.0,
+    y: 44.0,
+    width: 12.0,
+    height: 12.0,
+  })
+}
+
+///|
+test "绝对定位不占位，按 top / left 相对父元素放置" {
+  let window = draw(
+    @ui.div()
+    .w(200.0)
+    .h(100.0)
+    .flex_col()
+    .child(@ui.div().absolute().top(30.0).left(40.0).size(10.0).bg(color(1)))
+    .child(@ui.div().h(20.0).bg(color(2))),
+  )
+  assert_eq(bounds_of(window, color(1)), {
+    x: 40.0,
+    y: 30.0,
+    width: 10.0,
+    height: 10.0,
+  })
+  assert_eq(bounds_of(window, color(2)), {
+    x: 0.0,
+    y: 0.0,
+    width: 200.0,
+    height: 20.0,
+  })
+}
+
+///|
+test "缩放系数 2：场景中的位置、圆角和边框都换算成设备像素" {
+  let window = draw(
+    @ui.div()
+    .p(5.0)
+    .child(@ui.div().w(30.0).h(20.0).rounded(4.0).border(1.0).bg(color(1))),
+    scale=2.0,
+  )
+  let quad = quad_of(window, color(1))
+  assert_eq(quad.bounds, { x: 10.0, y: 10.0, width: 60.0, height: 40.0, })
+  assert_eq(quad.corner_radii, @scene.Corners::all(8.0))
+  assert_eq(quad.border_widths, @scene.Edges::all(2.0))
+}
+
+///|
+test "盒阴影：先按偏移平移，再按扩散量外扩，模糊半径随缩放" {
+  let window = draw(
+    @ui.div()
+    .p(20.0)
+    .child(
+      @ui.div()
+      .size(40.0)
+      .bg(color(1))
+      .shadow(@scene.rgb(0), offset_y=4.0, blur=6.0, spread=-1.0),
+    ),
+  )
+  let shadow = window.scene().shadows()[0]
+  assert_eq(shadow.bounds, { x: 21.0, y: 25.0, width: 38.0, height: 38.0, })
+  assert_eq(shadow.blur_radius, 6.0)
+}
+
+///|
+test "overflow_hidden：子元素的裁剪区域是父元素边框以内" {
+  let window = draw(
+    @ui.div()
+    .w(100.0)
+    .h(50.0)
+    .border(2.0)
+    .overflow_hidden()
+    .child(@ui.div().w(300.0).h(10.0).bg(color(1))),
+  )
+  assert_eq(quad_of(window, color(1)).content_mask, {
+    x: 2.0,
+    y: 2.0,
+    width: 96.0,
+    height: 46.0,
+  })
+}
+
+///|
+test "纵向滚动：内容不撑大容器，偏移超出范围时收回到最大值" {
+  let scroll = @ui.ScrollHandle::new()
+  scroll.scroll_to(500.0)
+  let list = @ui.div()
+    .h(100.0)
+    .flex_col()
+    .overflow_y_scroll(scroll)
+    .bg(color(20))
+  for i in 0..<10 {
+    // 列表项不能随容器收缩，否则会被挤进 100 的高度里
+    list.child(@ui.div().h(30.0).flex_none().bg(color(i.reinterpret_as_uint())))
+    |> ignore
+  }
+  let window = draw(@ui.div().w(80.0).child(list))
+  assert_eq(bounds_of(window, color(20)).height, 100.0)
+  assert_eq(scroll.max_offset(), 200.0)
+  assert_eq(scroll.offset(), 200.0)
+  // 第 i 项在 30i - 200：第 6 项一半露在顶部，裁剪区域是容器
+  let partial = quad_of(window, color(6))
+  assert_eq(partial.bounds.y, -20.0)
+  assert_eq(partial.content_mask, {
+    x: 0.0,
+    y: 0.0,
+    width: 80.0,
+    height: 100.0,
+  })
+  assert_eq(bounds_of(window, color(8)).y, 40.0)
+  // 完全滚出可视区域的第 0~5 项不进场景：容器 + 第 6~9 项
+  assert_eq(window.scene().quads().length(), 5)
+}
+
+///|
+test "块级元素放在 flex 行里，里面的文字按最大内容宽度排成一行" {
+  let text_system = fonts()
+  let window = draw(
+    @ui.div()
+    .flex_row()
+    .justify_between()
+    .line_height(20.0)
+    .child(@ui.div().bg(color(1)).child("组件演示 Components"))
+    .child(@ui.div().bg(color(2)).child("新建项目")),
+    text_system~,
+  )
+  // chicle 的块级算法会把这里压成一字一行；按纵向 flex 布局则保持单行
+  assert_eq(bounds_of(window, color(1)).height, 20.0)
+  assert_eq(bounds_of(window, color(2)).height, 20.0)
+  assert_true(bounds_of(window, color(1)).width > 100.0)
+}
+
+///|
+test "块级容器的子元素不随容器收缩，超出部分照常排在下面" {
+  let window = draw(
+    @ui.div()
+    .h(50.0)
+    .child(@ui.div().h(40.0).bg(color(1)))
+    .child(@ui.div().h(40.0).bg(color(2))),
+  )
+  assert_eq(bounds_of(window, color(1)), {
+    x: 0.0,
+    y: 0.0,
+    width: 400.0,
+    height: 40.0,
+  })
+  assert_eq(bounds_of(window, color(2)), {
+    x: 0.0,
+    y: 40.0,
+    width: 400.0,
+    height: 40.0,
+  })
+}
+
+///|
+test "文字：容器限宽时自动换行，父元素高度随行数增长" {
+  let text_system = fonts()
+  let content = "敏捷的棕色狐狸跳过了懒狗 The quick brown fox jumps over the lazy dog"
+  let window = draw(
+    @ui.div()
+    .flex_col()
+    .child(
+      @ui.div()
+      .w(120.0)
+      .bg(color(1))
+      .text_size(14.0)
+      .line_height(20.0)
+      .child(content),
+    ),
+    text_system~,
+  )
+  let lines = text_system
+    .layout(
+      content,
+      @text.TextStyle::new(font_size=14.0, line_height=20.0),
+      wrap_width=120.0,
+    )
+    .line_count()
+  assert_true(lines >= 3)
+  assert_eq(bounds_of(window, color(1)).height, Float::from_int(lines) * 20.0)
+}
+
+///|
+test "文字：flex 行里按内容宽度排开，颜色从祖先继承" {
+  let text_system = fonts()
+  let window = draw(
+    @ui.div()
+    .flex_row()
+    .text_color(@scene.rgb(0xFF0000U))
+    .child(@ui.div().bg(color(1)).child("OK"))
+    .child(@ui.div().flex_1().h(10.0).bg(color(2))),
+    text_system~,
+  )
+  let label = bounds_of(window, color(1))
+  assert_true(label.width > 0.0 && label.width < 40.0)
+  assert_eq(bounds_of(window, color(2)).x, label.width)
+  let sprites = window.scene().sprites()
+  assert_eq(sprites.length(), 2)
+  assert_eq(sprites[0].color, @scene.rgb(0xFF0000U))
+}
+
+///|
+struct Counter {
+  count : Int32
+}
+
+///|
+impl @ui.Render for Counter with fn render(self, _window) {
+  @ui.div().w(Float::from_int(self.count * 10)).h(5.0).bg(color(7)).into_any()
+}
+
+///|
+test "视图：每次绘制都调用 render，位置与普通元素一致" {
+  let window = @ui.Window::new(@text.TextSystem::new())
+  window.draw(
+    @ui.div().p(3.0).child(@ui.view({ count: 4, })).into_any(),
+    100.0,
+    100.0,
+    1.0,
+  )
+  assert_eq(bounds_of(window, color(7)), {
+    x: 3.0,
+    y: 3.0,
+    width: 40.0,
+    height: 5.0,
+  })
+}

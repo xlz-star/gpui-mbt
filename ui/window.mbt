@@ -1,0 +1,366 @@
+///|
+/// 测量叶子节点时某个方向上的可用空间。
+#derive(Eq, Debug)
+pub(all) enum AvailableSpace {
+  Definite(Float)
+  /// 尽量窄：文字在每个可断点处都换行
+  MinContent
+  /// 尽量宽：文字不换行
+  MaxContent
+}
+
+///|
+/// 叶子节点的测量函数：参数是已确定的宽、高（未确定为 `None`）和两个方向的可用空间，
+/// 返回 (宽, 高)，单位是逻辑像素。
+pub type MeasureFn = (Float?, Float?, AvailableSpace, AvailableSpace) -> (
+  Float,
+  Float,
+)
+
+///|
+/// 继承到当前元素的文字样式和颜色。
+#derive(Eq, Debug)
+pub(all) struct ResolvedText {
+  style : @text.TextStyle
+  color : @scene.Rgba
+}
+
+///|
+/// 布局结果：位置相对父元素左上角。
+priv struct NodeLayout {
+  x : Float
+  y : Float
+  width : Float
+  height : Float
+}
+
+///|
+/// 窗口：持有文字系统、字形图集和场景，负责驱动元素树完成一帧的
+/// 布局、预绘制和绘制。元素在各阶段通过它登记布局、读取继承的文字样式、
+/// 设置裁剪区域和输出图元。
+///
+/// 元素看到的坐标和尺寸都是逻辑像素；写进场景时按 `scale` 换算成设备像素。
+struct Window {
+  text_system : @text.TextSystem
+  atlas : @scene.Atlas
+  scene : @scene.Scene
+  mut scale : Float
+  mut layout_tree : @layout_tree.ChicleTree[Int32]
+  /// 本帧每个布局节点交给 chicle 的样式，块级容器登记时要改写子节点的收缩系数。
+  node_styles : @hashmap.HashMap[Int32, @layout_style.Style]
+  measures : Array[MeasureFn]
+  content_masks : Array[@scene.Bounds]
+  text_styles : Array[ResolvedText]
+}
+
+///|
+/// 元素树外层默认的文字样式。
+pub let default_text : ResolvedText = {
+  style: @text.TextStyle::new(),
+  color: @scene.rgb(0x000000U),
+}
+
+///|
+pub fn Window::new(text_system : @text.TextSystem) -> Window {
+  {
+    text_system,
+    atlas: @scene.Atlas::new(),
+    scene: @scene.Scene::new(),
+    scale: 1.0,
+    layout_tree: @layout_tree.ChicleTree::ChicleTree(),
+    node_styles: @hashmap.HashMap([]),
+    measures: [],
+    content_masks: [],
+    text_styles: [],
+  }
+}
+
+///|
+pub fn Window::scene(self : Window) -> @scene.Scene {
+  self.scene
+}
+
+///|
+pub fn Window::atlas(self : Window) -> @scene.Atlas {
+  self.atlas
+}
+
+///|
+pub fn Window::text_system(self : Window) -> @text.TextSystem {
+  self.text_system
+}
+
+///|
+/// 本帧的缩放系数（设备像素 / 逻辑像素）。
+pub fn Window::scale(self : Window) -> Float {
+  self.scale
+}
+
+///|
+/// chicle 只会在节点编号非法时出错；元素树由框架构建，出错说明框架有缺陷。
+fn[T] layout_call(f : () -> T raise) -> T {
+  f() catch {
+    e => abort("布局树内部错误：\{e}")
+  }
+}
+
+///|
+/// 画一帧：在 `width` x `height` 逻辑像素的窗口里布局并绘制 `root`，结果写入 `scene`。
+/// 根元素放在一个与窗口等大的块级容器中。
+pub fn Window::draw(
+  self : Window,
+  root : AnyElement,
+  width : Float,
+  height : Float,
+  scale : Float,
+) -> Unit {
+  self.scene.clear()
+  self.scale = scale
+  self.layout_tree = @layout_tree.ChicleTree::ChicleTree()
+  self.node_styles.clear()
+  self.measures.clear()
+  self.content_masks.clear()
+  self.content_masks.push(@scene.Bounds::new(0.0, 0.0, width, height))
+  self.text_styles.clear()
+  self.text_styles.push(default_text)
+  let child = root.request_layout(self)
+  // 根元素放在与窗口等大的块级容器里
+  let viewport = self.request_layout(
+      { ..Style::new(), width: Px(width), height: Px(height), },
+      [child],
+    ).0
+  let measures = self.measures
+  layout_call(() => {
+    self.layout_tree.compute_layout_with_measure(
+      viewport,
+      {
+        width: AvailDefinite(width.to_double()),
+        height: AvailDefinite(height.to_double()),
+      },
+      (known, available, _node, context, _style) => {
+        match context {
+          Some(index) => {
+            let (w, h) = measures[index](
+              known.width.map(Float::from_double),
+              known.height.map(Float::from_double),
+              available_space(available.width),
+              available_space(available.height),
+            )
+            { width: w.to_double(), height: h.to_double(), }
+          }
+          None => { width: 0.0, height: 0.0, }
+        }
+      },
+    )
+  })
+  root.prepaint_at(0.0, 0.0, self)
+  root.paint(self)
+  self.text_system.finish_frame()
+}
+
+///|
+fn available_space(space : @layout_geometry.AvailableSpace) -> AvailableSpace {
+  match space {
+    AvailDefinite(v) => Definite(Float::from_double(v))
+    AvailMinContent => MinContent
+    AvailMaxContent => MaxContent
+  }
+}
+
+///|
+/// 登记一个有子节点的布局节点。
+pub fn Window::request_layout(
+  self : Window,
+  style : Style,
+  children : Array[LayoutId],
+) -> LayoutId {
+  if style.display is Block {
+    // 块级容器按纵向 flex 布局（见 `Style::to_layout`），子元素不能被压缩
+    for child in children {
+      let child_style = self.node_styles.get(child.0).unwrap()
+      if child_style.flex_shrink != 0.0 {
+        let fixed = { ..child_style, flex_shrink: 0.0, }
+        layout_call(() => self.layout_tree.set_style(child.0, fixed))
+        self.node_styles.set(child.0, fixed)
+      }
+    }
+  }
+  let layout_style = style.to_layout()
+  let id = self.layout_tree.new_with_children(
+    layout_style,
+    children.map(c => c.0),
+  )
+  self.node_styles.set(id, layout_style)
+  LayoutId(id)
+}
+
+///|
+/// 登记一个叶子节点，尺寸由 `measure` 决定（文字等）。
+pub fn Window::request_measured_layout(
+  self : Window,
+  style : Style,
+  measure : MeasureFn,
+) -> LayoutId {
+  self.measures.push(measure)
+  let layout_style = style.to_layout()
+  let id = self.layout_tree.new_leaf_with_context(
+    layout_style,
+    self.measures.length() - 1,
+  )
+  self.node_styles.set(id, layout_style)
+  LayoutId(id)
+}
+
+///|
+fn Window::layout(self : Window, id : LayoutId) -> NodeLayout {
+  let layout = layout_call(() => self.layout_tree.layout(id.0))
+  {
+    x: Float::from_double(layout.location.x),
+    y: Float::from_double(layout.location.y),
+    width: Float::from_double(layout.size.width),
+    height: Float::from_double(layout.size.height),
+  }
+}
+
+///|
+/// 当前继承到的文字样式。
+pub fn Window::text_style(self : Window) -> ResolvedText {
+  self.text_styles[self.text_styles.length() - 1]
+}
+
+///|
+/// 在 `refinement` 覆盖后的文字样式下执行 `f`。
+pub fn Window::with_text_style(
+  self : Window,
+  refinement : TextRefinement,
+  f : () -> Unit,
+) -> Unit {
+  let base = self.text_style()
+  let font_size = refinement.font_size.unwrap_or(base.style.font_size)
+  let line_height = match refinement.line_height {
+    Some(h) => h
+    // 只改字号时行高跟着按比例变
+    None =>
+      if refinement.font_size is Some(_) {
+        font_size * 1.4
+      } else {
+        base.style.line_height
+      }
+  }
+  self.text_styles.push({
+    style: {
+      font_size,
+      line_height,
+      family: refinement.family.unwrap_or(base.style.family),
+      weight: refinement.weight.unwrap_or(base.style.weight),
+    },
+    color: refinement.color.unwrap_or(base.color),
+  })
+  f()
+  self.text_styles.pop() |> ignore
+}
+
+///|
+/// 当前的裁剪区域（逻辑像素）。
+pub fn Window::content_mask(self : Window) -> @scene.Bounds {
+  self.content_masks[self.content_masks.length() - 1]
+}
+
+///|
+/// 把裁剪区域缩小到与 `mask` 的交集后执行 `f`。
+pub fn Window::with_content_mask(
+  self : Window,
+  mask : @scene.Bounds,
+  f : () -> Unit,
+) -> Unit {
+  self.content_masks.push(self.content_mask().intersect(mask))
+  f()
+  self.content_masks.pop() |> ignore
+}
+
+///|
+fn Window::device(self : Window, b : @scene.Bounds) -> @scene.Bounds {
+  let s = self.scale
+  @scene.Bounds::new(b.x * s, b.y * s, b.width * s, b.height * s)
+}
+
+///|
+fn Window::device_corners(self : Window, c : @scene.Corners) -> @scene.Corners {
+  let s = self.scale
+  {
+    top_left: c.top_left * s,
+    top_right: c.top_right * s,
+    bottom_right: c.bottom_right * s,
+    bottom_left: c.bottom_left * s,
+  }
+}
+
+///|
+/// 画一个矩形（逻辑像素），受当前裁剪区域限制。
+pub fn Window::paint_quad(
+  self : Window,
+  bounds : @scene.Bounds,
+  background~ : @scene.Rgba = @scene.transparent,
+  border_color~ : @scene.Rgba = @scene.transparent,
+  border_widths~ : @scene.Edges = @scene.Edges::all(0.0),
+  corner_radii~ : @scene.Corners = @scene.Corners::all(0.0),
+) -> Unit {
+  let s = self.scale
+  self.scene.insert_quad({
+    bounds: self.device(bounds),
+    content_mask: self.device(self.content_mask()),
+    background,
+    border_color,
+    corner_radii: self.device_corners(corner_radii),
+    border_widths: {
+      top: border_widths.top * s,
+      right: border_widths.right * s,
+      bottom: border_widths.bottom * s,
+      left: border_widths.left * s,
+    },
+  })
+}
+
+///|
+/// 画元素 `bounds` 的盒阴影（逻辑像素），受当前裁剪区域限制。
+pub fn Window::paint_shadow(
+  self : Window,
+  bounds : @scene.Bounds,
+  corner_radii : @scene.Corners,
+  shadow : BoxShadow,
+) -> Unit {
+  let shadow_bounds = @scene.Bounds::new(
+    bounds.x + shadow.offset_x,
+    bounds.y + shadow.offset_y,
+    bounds.width,
+    bounds.height,
+  ).dilate(shadow.spread)
+  self.scene.insert_shadow({
+    bounds: self.device(shadow_bounds),
+    corner_radii: self.device_corners(corner_radii),
+    content_mask: self.device(self.content_mask()),
+    color: shadow.color,
+    blur_radius: shadow.blur * self.scale,
+  })
+}
+
+///|
+/// 画排好版的文字，(`x`, `y`) 是文本块左上角（逻辑像素），受当前裁剪区域限制。
+pub fn Window::paint_text(
+  self : Window,
+  layout : @text.TextLayout,
+  x : Float,
+  y : Float,
+  color : @scene.Rgba,
+) -> Unit {
+  self.text_system.paint(
+    layout,
+    self.scene,
+    self.atlas,
+    x * self.scale,
+    y * self.scale,
+    self.scale,
+    color,
+    content_mask=self.device(self.content_mask()),
+  )
+}

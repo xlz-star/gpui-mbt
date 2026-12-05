@@ -1,0 +1,156 @@
+///|
+/// 布局树中的节点编号，由 `Window::request_layout` 等分配，只在当前帧有效。
+#derive(Eq, Debug)
+pub struct LayoutId(Int32)
+
+///|
+/// 元素：每帧重新构建，按三个阶段参与绘制。
+///
+/// 1. `request_layout`：向窗口登记布局节点（子元素先登记），返回节点编号。
+/// 2. `prepaint`：布局已算好，`bounds` 是元素在窗口中的位置（逻辑像素）；
+///    在这里确定子元素位置、滚动偏移、文字折行等。
+/// 3. `paint`：往场景里写图元。
+///
+/// 元素本身是可变对象，阶段之间需要传递的状态直接存在字段里。
+pub(open) trait Element {
+  fn request_layout(Self, Window) -> LayoutId
+  fn prepaint(Self, @scene.Bounds, Window) -> Unit
+  fn paint(Self, @scene.Bounds, Window) -> Unit
+}
+
+///|
+/// 能转换成元素的值（`Div`、字符串、组件等）。
+pub(open) trait IntoElement {
+  fn into_any(Self) -> AnyElement
+}
+
+///|
+/// 有子元素的元素。
+pub(open) trait ParentElement {
+  /// 在末尾追加子元素。
+  fn add_children(Self, Array[AnyElement]) -> Unit
+}
+
+///|
+/// 类型擦除后的元素，记录本帧的布局节点和位置。
+struct AnyElement {
+  element : &Element
+  mut layout_id : LayoutId
+  mut bounds : @scene.Bounds
+}
+
+///|
+pub fn[E : Element] AnyElement::new(element : E) -> AnyElement {
+  {
+    element: element as &Element,
+    layout_id: LayoutId(-1),
+    bounds: @scene.Bounds::new(0.0, 0.0, 0.0, 0.0),
+  }
+}
+
+///|
+pub impl IntoElement for AnyElement with fn into_any(self) {
+  self
+}
+
+///|
+/// 第一阶段：登记布局节点。
+pub fn AnyElement::request_layout(
+  self : AnyElement,
+  window : Window,
+) -> LayoutId {
+  let id = self.element.request_layout(window)
+  self.layout_id = id
+  id
+}
+
+///|
+/// 第二阶段：父元素左上角在 (`x`, `y`)（窗口坐标，逻辑像素）时，
+/// 按布局结果（相对父元素左上角）算出本元素的位置并执行 `prepaint`。
+pub fn AnyElement::prepaint_at(
+  self : AnyElement,
+  x : Float,
+  y : Float,
+  window : Window,
+) -> Unit {
+  let layout = window.layout(self.layout_id)
+  self.bounds = @scene.Bounds::new(
+    x + layout.x,
+    y + layout.y,
+    layout.width,
+    layout.height,
+  )
+  self.element.prepaint(self.bounds, window)
+}
+
+///|
+/// 第三阶段：绘制。
+pub fn AnyElement::paint(self : AnyElement, window : Window) -> Unit {
+  self.element.paint(self.bounds, window)
+}
+
+///|
+/// 本帧 `prepaint` 后的位置（逻辑像素）。
+pub fn AnyElement::bounds(self : AnyElement) -> @scene.Bounds {
+  self.bounds
+}
+
+///|
+/// 有状态的视图：每帧调用 `render` 生成元素树，视图对象本身跨帧保留。
+pub(open) trait Render {
+  fn render(Self, Window) -> AnyElement
+}
+
+///|
+/// 无状态组件：用一次就丢，`render` 把自己展开成元素树。
+pub(open) trait RenderOnce {
+  fn render(Self, Window) -> AnyElement
+}
+
+///|
+/// 在布局阶段才展开的元素：视图和组件都通过它接入元素树。
+priv struct Deferred {
+  build : (Window) -> AnyElement
+  mut child : AnyElement?
+}
+
+///|
+impl Element for Deferred with fn request_layout(self, window) {
+  let child = (self.build)(window)
+  self.child = Some(child)
+  child.request_layout(window)
+}
+
+///|
+impl Element for Deferred with fn prepaint(self, bounds, window) {
+  if self.child is Some(child) {
+    // 子元素的布局节点就是本元素的节点，位置相同
+    child.bounds = bounds
+    child.element.prepaint(bounds, window)
+  }
+}
+
+///|
+impl Element for Deferred with fn paint(self, _bounds, window) {
+  if self.child is Some(child) {
+    child.paint(window)
+  }
+}
+
+///|
+/// 把视图接入元素树；每次绘制都会调用它的 `render`。
+pub fn[V : Render] view(view : V) -> AnyElement {
+  AnyElement::new({
+    build: window => Render::render(view, window),
+    child: None,
+  })
+}
+
+///|
+/// 把组件接入元素树。
+pub fn[C : RenderOnce] component(component : C) -> AnyElement {
+  AnyElement::new({
+    build: window => RenderOnce::render(component, window),
+    child: None,
+  })
+}
