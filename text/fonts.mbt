@@ -49,9 +49,12 @@ fn TextSystem::load_font_file(self : TextSystem, path : String) -> Bool {
 /// 彩色 emoji 字体只记下路径，文本里第一次出现 emoji 时再加载（不计入返回值）。
 pub fn TextSystem::load_system_fonts(self : TextSystem) -> Int32 {
   let mut loaded = 0
-  if self.load_font_file(mac_ui_font) {
+  let sf = Some(@fs.read_file_to_bytes(mac_ui_font)) catch { _ => None }
+  if sf is Some(data) {
+    self.load_font(data)
     loaded += 1
     self.default_family = Name(".SF NS")
+    self.tracking = Tracking::parse(data)
   }
   let cjk = match find_pingfang() {
     Some(path) => [path]

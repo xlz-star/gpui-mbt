@@ -2,4 +2,5 @@ members = [
   ".",
   "vendor/chicle",
   "vendor/window",
+  "vendor/moon_cosmic",
 ]

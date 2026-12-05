@@ -190,6 +190,8 @@ struct TextSystem {
   /// 彩色 emoji 字体的路径。字体很大（macOS 上约 190 MB），文本里第一次出现
   /// emoji 时才加载
   mut emoji_font : String?
+  /// 默认字体的 `trak` 字距表，见 `tracking.mbt`
+  mut tracking : Tracking?
 }
 
 ///|
@@ -202,6 +204,7 @@ pub fn TextSystem::new() -> TextSystem {
     shapes: FrameCache::new(),
     layouts: FrameCache::new(),
     emoji_font: None,
+    tracking: None,
   }
 }
 
@@ -218,13 +221,26 @@ pub fn TextSystem::font_count(self : TextSystem) -> Int32 {
 }
 
 ///|
+/// 塑形属性。光学字号取字号（macOS 上逻辑像素就是 pt），带 `opsz` 轴的字体
+/// （SF）按它选字形；默认字体带 `trak` 表时按字号加字距。两者都是 CoreText
+/// 的默认行为，缺了的话小字号会明显偏紧（12 px 时窄约 13%）。
 fn TextSystem::attrs(self : TextSystem, style : TextStyle) -> @cosmic.Attrs {
   let family : @cosmic.Family = if style.family.is_empty() {
     self.default_family
   } else {
     Name(style.family)
   }
-  @cosmic.Attrs::new().family(family).weight(@cosmic.Weight::new(style.weight))
+  let attrs = @cosmic.Attrs::new()
+    .family(family)
+    .weight(@cosmic.Weight::new(style.weight))
+    .optical_size(style.font_size)
+  match self.tracking {
+    Some(tracking) if style.family.is_empty() =>
+      attrs.letter_spacing(
+        Float::from_double(tracking.em_at(style.font_size.to_double())),
+      )
+    _ => attrs
+  }
 }
 
 ///|

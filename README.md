@@ -61,6 +61,8 @@ See [docs/TODO.md](docs/TODO.md) for the roadmap.
   docs/TODO.md).
 - `vendor/window`: patched copy of `Milky2018/window` (`unmarkText` commits
   the marked text instead of dropping it).
+- `vendor/moon_cosmic`: patched copy of `Milky2018/moon_cosmic`
+  (`Attrs::optical_size` drives the `opsz` axis in shaping and rasterization).
 - `examples/showcase`: the demo views (component showcase, counter, todo)
   shared by the examples.
 - `examples/hello_window`: shows the showcase in a window.
@@ -85,8 +87,9 @@ moon test --target native
 Requires macOS. The first build downloads the pinned `wgpu-native` static
 library through the `wgpu_mbt` prebuild hook (needs Node.js).
 
-The module is built as a workspace (`moon.work`) so that `vendor/chicle` and
-`vendor/window` replace the registry versions; built executables land under
+The module is built as a workspace (`moon.work`) so that `vendor/chicle`,
+`vendor/window` and `vendor/moon_cosmic` replace the registry versions; built
+executables land under
 `_build/native/<mode>/build/local/gpui-mbt/examples/`.
 
 Set `GPUI_MBT_TRACE_LATENCY=1` to print input-to-present latency statistics

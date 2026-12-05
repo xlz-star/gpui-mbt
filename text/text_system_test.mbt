@@ -147,3 +147,25 @@ test "彩色 emoji：字体在第一次遇到 emoji 时才加载，emoji 画成�
   let center = (b : @scene.Bounds) => b.y + b.height / 2.0
   assert_true((center(emoji) - center(han)).abs() < 8.0)
 }
+
+///|
+test "小字号按 opsz 和 trak 排版：宽度与 CoreText 一致" {
+  let text = system_text()
+  let sentence = "The quick brown fox jumps over the lazy dog"
+  // CoreText（CTLineGetTypographicBounds）对同一句话、同一字体的实测宽度
+  for
+    case in [
+      (12.0F, 252.36F),
+      (13.0F, 270.12F),
+      (17.0F, 338.95F),
+      (28.0F, 530.46F),
+    ] {
+    let (size, expected) = case
+    let style = @text.TextStyle::new(font_size=size, line_height=size * 1.2F)
+    let width = text.layout(sentence, style).width()
+    assert_true(
+      (width - expected).abs() < 0.5F,
+      msg="\{size}px: \{width} vs \{expected}",
+    )
+  }
+}
