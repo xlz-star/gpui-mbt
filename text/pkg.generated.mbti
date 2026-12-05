@@ -7,6 +7,7 @@ import {
 }
 
 // Values
+pub let monospace : String
 
 // Errors
 
@@ -17,7 +18,14 @@ pub fn TextLayout::index_for_position(Self, Float, Float) -> Int32
 pub fn TextLayout::line_count(Self) -> Int32
 pub fn TextLayout::line_height(Self) -> Float
 pub fn TextLayout::position_for_index(Self, Int32) -> (Float, Float)
+pub fn TextLayout::range_bounds(Self, Int32, Int32) -> Array[@scene.Bounds]
 pub fn TextLayout::width(Self) -> Float
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) struct TextRun {
+  len : Int32
+  style : TextStyle
+}
 
 #derive(Eq, Hash, @debug.Debug)
 pub(all) struct TextStyle {
@@ -25,19 +33,20 @@ pub(all) struct TextStyle {
   line_height : Float
   family : String
   weight : Int32
+  italic : Bool
   underline : Bool
   strikethrough : Bool
 }
-pub fn TextStyle::new(font_size? : Float, line_height? : Float, family? : String, weight? : Int32, underline? : Bool, strikethrough? : Bool) -> Self
+pub fn TextStyle::new(font_size? : Float, line_height? : Float, family? : String, weight? : Int32, italic? : Bool, underline? : Bool, strikethrough? : Bool) -> Self
 
 type TextSystem
 pub fn TextSystem::finish_frame(Self) -> Unit
 pub fn TextSystem::font_count(Self) -> Int32
-pub fn TextSystem::layout(Self, String, TextStyle, wrap_width? : Float) -> TextLayout
+pub fn TextSystem::layout(Self, String, TextStyle, wrap_width? : Float, runs? : Array[TextRun]) -> TextLayout
 pub fn TextSystem::load_font(Self, Bytes) -> Unit
 pub fn TextSystem::load_system_fonts(Self) -> Int32
 pub fn TextSystem::new() -> Self
-pub fn TextSystem::paint(Self, TextLayout, @scene.Scene, @scene.Atlas, Float, Float, Float, @scene.Rgba, content_mask? : @scene.ContentMask) -> Unit
+pub fn TextSystem::paint(Self, TextLayout, @scene.Scene, @scene.Atlas, Float, Float, Float, @scene.Rgba, content_mask? : @scene.ContentMask, run_colors? : Array[@scene.Rgba]) -> Unit
 pub fn TextSystem::retain_usage(Self, TextUsage) -> Unit
 pub fn TextSystem::usage_mark(Self) -> Int32
 pub fn TextSystem::usage_since(Self, Int32) -> TextUsage

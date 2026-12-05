@@ -433,6 +433,12 @@ pub fn Div::font_family(self : Div, family : String) -> Div {
 }
 
 ///|
+/// 斜体（由子孙元素继承）。
+pub fn Div::italic(self : Div) -> Div {
+  self.update(s => s.text.italic = Some(true))
+}
+
+///|
 /// 下划线（由子孙元素继承）。
 pub fn Div::underline(self : Div) -> Div {
   self.update(s => s.text.underline = Some(true))

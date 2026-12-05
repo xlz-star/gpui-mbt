@@ -3,6 +3,16 @@
 let mac_ui_font : String = "/System/Library/Fonts/SFNS.ttf"
 
 ///|
+/// 等宽字体（`TextStyle` 的 `family` 为 `monospace` 时用）。
+let mac_mono_font : String = "/System/Library/Fonts/SFNSMono.ttf"
+
+///|
+/// 斜体，第一次排斜体文字时才加载。
+let mac_italic_fonts : Array[String] = [
+  "/System/Library/Fonts/SFNSItalic.ttf", "/System/Library/Fonts/SFNSMonoItalic.ttf",
+]
+
+///|
 /// 苹方随系统作为可下载资源安装，路径里带哈希，需要在这个目录下搜索。
 let mac_asset_root : String = "/System/Library/AssetsV2"
 
@@ -80,10 +90,10 @@ fn TextSystem::load_font_file(self : TextSystem, path : String) -> Bool {
 }
 
 ///|
-/// 加载 macOS 系统字体：SF（拉丁文字）和苹方（中文），苹方缺失时退回
-/// 冬青黑体或华文黑体。加载到 SF 时把它设为默认字体。返回成功加载的文件数。
-/// emoji、希伯来文和阿拉伯文字体只记下路径，文本里第一次用到时再加载（不计入
-/// 返回值）。
+/// 加载 macOS 系统字体：SF（拉丁文字）、SF Mono（等宽）和苹方（中文），苹方
+/// 缺失时退回冬青黑体或华文黑体。加载到 SF 时把它设为默认字体。返回成功
+/// 加载的文件数。斜体、emoji、希伯来文和阿拉伯文字体只记下路径，第一次用到
+/// 时再加载（不计入返回值）。
 pub fn TextSystem::load_system_fonts(self : TextSystem) -> Int32 {
   let mut loaded = 0
   let sf = Some(@fs.read_file_to_bytes(mac_ui_font)) catch { _ => None }
@@ -92,6 +102,9 @@ pub fn TextSystem::load_system_fonts(self : TextSystem) -> Int32 {
     loaded += 1
     self.default_family = Name(".SF NS")
     self.tracking = Tracking::parse(data)
+  }
+  if self.load_font_file(mac_mono_font) {
+    loaded += 1
   }
   let cjk = match find_pingfang() {
     Some(path) => [path]
@@ -106,6 +119,11 @@ pub fn TextSystem::load_system_fonts(self : TextSystem) -> Int32 {
   for font in mac_pending_fonts {
     if @fs.path_exists(font.path) {
       self.pending_fonts.push(font)
+    }
+  }
+  for path in mac_italic_fonts {
+    if @fs.path_exists(path) {
+      self.pending_italic.push(path)
     }
   }
   loaded

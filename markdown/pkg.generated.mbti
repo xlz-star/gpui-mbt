@@ -1,0 +1,44 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "local/gpui-mbt/markdown"
+
+import {
+  "local/gpui-mbt/scene",
+  "local/gpui-mbt/ui",
+  "moonbitlang/core/debug",
+  "moonbitstack/moonmd",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub struct Markdown {
+  // private fields
+}
+pub fn Markdown::append(Self, String) -> Unit
+pub fn Markdown::blocks(Self) -> Array[@moonmd.Block]
+pub fn Markdown::new(String) -> Self
+pub fn Markdown::render(Self, MarkdownStyle, on_link? : (String, @ui.Window, @ui.App) -> Unit) -> @ui.Div
+pub fn Markdown::source(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MarkdownStyle {
+  text : @scene.Rgba
+  muted : @scene.Rgba
+  link : @scene.Rgba
+  code : @scene.Rgba
+  code_background : @scene.Rgba
+  block_background : @scene.Rgba
+  border : @scene.Rgba
+  font_size : Float
+  line_height : Float
+  code_font_size : Float
+  code_line_height : Float
+  block_gap : Float
+}
+pub fn MarkdownStyle::default() -> Self
+
+// Type aliases
+
+// Traits

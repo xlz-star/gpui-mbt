@@ -385,6 +385,7 @@ pub fn Window::with_text_style(
       line_height,
       family: refinement.family.unwrap_or(base.style.family),
       weight: refinement.weight.unwrap_or(base.style.weight),
+      italic: refinement.italic.unwrap_or(base.style.italic),
       underline: refinement.underline.unwrap_or(base.style.underline),
       strikethrough: refinement.strikethrough.unwrap_or(
         base.style.strikethrough,
@@ -571,12 +572,14 @@ pub fn Window::paint_shadow(
 
 ///|
 /// 画排好版的文字，(`x`, `y`) 是文本块左上角（逻辑像素），受当前裁剪区域限制。
+/// 富文本的各部分按 `run_colors` 着色，见 `@text.TextSystem::paint`。
 pub fn Window::paint_text(
   self : Window,
   layout : @text.TextLayout,
   x : Float,
   y : Float,
   color : @scene.Rgba,
+  run_colors~ : Array[@scene.Rgba] = [],
 ) -> Unit {
   self.app.text_system.paint(
     layout,
@@ -587,5 +590,6 @@ pub fn Window::paint_text(
     self.scale,
     color,
     content_mask=self.device_mask(),
+    run_colors~,
   )
 }

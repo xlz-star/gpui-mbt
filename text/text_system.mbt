@@ -4,15 +4,21 @@
 pub(all) struct TextStyle {
   font_size : Float
   line_height : Float
-  /// 字体族名；空字符串表示系统默认字体。
+  /// 字体族名；空字符串表示系统默认字体，`monospace` 表示等宽字体。
   family : String
   /// 字重，400 为常规，700 为粗体。
   weight : Int32
+  /// 斜体。
+  italic : Bool
   /// 下划线，位置和粗细取自字体（`post` 表）。
   underline : Bool
   /// 删除线，位置和粗细取自字体（`OS/2` 表）。
   strikethrough : Bool
 }
+
+///|
+/// 等宽字体的族名（macOS 上是 SF Mono），用作 `TextStyle` 的 `family`。
+pub let monospace : String = "monospace"
 
 ///|
 /// `line_height` 省略时取字号的 1.4 倍。
@@ -21,6 +27,7 @@ pub fn TextStyle::new(
   line_height? : Float,
   family~ : String = "",
   weight~ : Int32 = 400,
+  italic~ : Bool = false,
   underline~ : Bool = false,
   strikethrough~ : Bool = false,
 ) -> TextStyle {
@@ -29,9 +36,20 @@ pub fn TextStyle::new(
     line_height: line_height.unwrap_or(font_size * 1.4),
     family,
     weight,
+    italic,
     underline,
     strikethrough,
   }
+}
+
+///|
+/// 一段文字里的一部分及其样式（富文本）：从上一段的末尾开始，长 `len`
+/// （UTF-16）。`style` 里只有字体族、字重、斜体、下划线和删除线生效，字号和
+/// 行高取整段文字的样式。
+#derive(Eq, Hash, Debug)
+pub(all) struct TextRun {
+  len : Int32
+  style : TextStyle
 }
 
 ///|
@@ -40,6 +58,7 @@ pub fn TextStyle::new(
 priv struct ShapeKey {
   text : String
   style : TextStyle
+  runs : Array[TextRun]
 }
 
 ///|
@@ -48,6 +67,7 @@ priv struct ShapeKey {
 priv struct LayoutKey {
   text : String
   style : TextStyle
+  runs : Array[TextRun]
   wrap_width : Float
 }
 
@@ -194,6 +214,39 @@ pub fn TextLayout::index_for_position(
 }
 
 ///|
+/// 文本区间 [`start`, `end`)（UTF-16 偏移）在每一行上占的矩形，相对文本块
+/// 左上角，高度是行高。一行里取落在区间内的字形从最左到最右的范围；区间在
+/// 某行没有字形时不出矩形。
+pub fn TextLayout::range_bounds(
+  self : TextLayout,
+  start : Int32,
+  end : Int32,
+) -> Array[@scene.Bounds] {
+  let out = []
+  for line in self.lines {
+    let mut left = @float.infinity
+    let mut right = -@float.infinity
+    for g in line.glyphs {
+      if line.offset + g.start < end && line.offset + g.end > start {
+        left = left.min(g.x)
+        right = right.max(g.x + g.w)
+      }
+    }
+    if right > left {
+      out.push(
+        @scene.Bounds::new(
+          left - line.x,
+          line.top,
+          right - left,
+          self.line_height,
+        ),
+      )
+    }
+  }
+  out
+}
+
+///|
 /// 字形在图集里的位置，以及相对绘制原点的偏移（设备像素）。`color` 为真时
 /// 图块在图集的彩色页（emoji 等彩色字形），绘制时不着色。
 priv struct GlyphTile {
@@ -223,6 +276,8 @@ struct TextSystem {
   pending_fonts : Array[PendingFont]
   /// 默认字体的 `trak` 字距表，见 `tracking.mbt`
   mut tracking : Tracking?
+  /// 斜体字体：第一次排斜体文字时才加载
+  pending_italic : Array[String]
 }
 
 ///|
@@ -237,6 +292,7 @@ pub fn TextSystem::new() -> TextSystem {
     usage: [],
     pending_fonts: [],
     tracking: None,
+    pending_italic: [],
   }
 }
 
@@ -255,17 +311,25 @@ pub fn TextSystem::font_count(self : TextSystem) -> Int32 {
 ///|
 /// 塑形属性。光学字号取字号（macOS 上逻辑像素就是 pt），带 `opsz` 轴的字体
 /// （SF）按它选字形；默认字体带 `trak` 表时按字号加字距。两者都是 CoreText
-/// 的默认行为，缺了的话小字号会明显偏紧（12 px 时窄约 13%）。
-fn TextSystem::attrs(self : TextSystem, style : TextStyle) -> @cosmic.Attrs {
+/// 的默认行为，缺了的话小字号会明显偏紧（12 px 时窄约 13%）。`metadata` 会
+/// 原样带到字形上，绘制富文本时按它取颜色。
+fn TextSystem::attrs(
+  self : TextSystem,
+  style : TextStyle,
+  metadata~ : Int32 = 0,
+) -> @cosmic.Attrs {
   let family : @cosmic.Family = if style.family.is_empty() {
     self.default_family
+  } else if style.family == monospace {
+    Monospace
   } else {
     Name(style.family)
   }
-  let attrs = @cosmic.Attrs::new()
+  let attrs = @cosmic.Attrs::with_metadata(metadata)
     .family(family)
     .weight(@cosmic.Weight::new(style.weight))
     .optical_size(style.font_size)
+  let attrs = if style.italic { attrs.style(Italic) } else { attrs }
   let attrs = if style.underline { attrs.underline(Single) } else { attrs }
   let attrs = if style.strikethrough { attrs.strikethrough() } else { attrs }
   match self.tracking {
@@ -282,18 +346,22 @@ fn TextSystem::attrs(self : TextSystem, style : TextStyle) -> @cosmic.Attrs {
 /// 词间断开，汉字之间可以断开，避头尾由断行算法处理），一个词比整行还宽时
 /// 在字形之间断开；行尾空格不计入宽度。混排方向按 UAX #9 逐行重排。
 ///
+/// `runs` 非空时是富文本：各部分按自己的样式塑形，字形带上所在部分的序号
+/// （从 1 开始），`paint` 按序号取颜色；没覆盖到的末尾用 `style`。
+///
 /// 同一帧或上一帧排过的相同文本直接复用；只有宽度变了时复用塑形结果，只重新折行。
 pub fn TextSystem::layout(
   self : TextSystem,
   text : String,
   style : TextStyle,
   wrap_width? : Float,
+  runs~ : Array[TextRun] = [],
 ) -> TextLayout {
-  let key = { text, style, wrap_width: wrap_width.unwrap_or(-1.0), }
+  let key = { text, style, runs, wrap_width: wrap_width.unwrap_or(-1.0), }
   self.usage.push(key)
   self.layouts.get_or_insert(key, () => {
-    let shaped = self.shapes.get_or_insert({ text, style, }, () => {
-      self.shape(text, style)
+    let shaped = self.shapes.get_or_insert({ text, style, runs, }, () => {
+      self.shape(text, style, runs)
     })
     self.lay_out(shaped, text, style.line_height, wrap_width)
   })
@@ -305,12 +373,46 @@ fn TextSystem::shape(
   self : TextSystem,
   text : String,
   style : TextStyle,
+  runs : Array[TextRun],
 ) -> @cosmic.Buffer {
   self.load_pending_fonts(text)
-  @cosmic.Buffer::new(@cosmic.Metrics::new(style.font_size, style.line_height))
-  .set_wrap(WordOrGlyph)
-  .set_text(text, @cosmic.AttrsList::new(self.attrs(style)), Advanced)
-  .layout_all_with_font_system(self.font_system)
+  if style.italic || runs.iter().any(run => run.style.italic) {
+    for path in self.pending_italic {
+      self.load_font_file(path) |> ignore
+    }
+    self.pending_italic.clear()
+  }
+  let buffer = @cosmic.Buffer::new(
+    @cosmic.Metrics::new(style.font_size, style.line_height),
+  ).set_wrap(WordOrGlyph)
+  let buffer = if runs.is_empty() {
+    buffer.set_text(text, @cosmic.AttrsList::new(self.attrs(style)), Advanced)
+  } else {
+    // 多段落的富文本要用 `set_rich_text`：`set_text` 把同一份分段样式套在
+    // 每个段落上
+    let spans = []
+    let mut start = 0
+    for i, run in runs {
+      let end = (start + run.len).min(text.length())
+      let run_style = {
+        ..run.style,
+        font_size: style.font_size,
+        line_height: style.line_height,
+      }
+      spans.push(
+        (
+          text.clamped_view(start~, end~).to_owned(),
+          self.attrs(run_style, metadata=i + 1),
+        ),
+      )
+      start = end
+    }
+    if start < text.length() {
+      spans.push((text.clamped_view(start~).to_owned(), self.attrs(style)))
+    }
+    buffer.set_rich_text(spans, self.attrs(style), Advanced, None)
+  }
+  buffer.layout_all_with_font_system(self.font_system)
 }
 
 ///|
@@ -483,7 +585,7 @@ pub fn TextSystem::usage_since(self : TextSystem, mark : Int32) -> TextUsage {
 pub fn TextSystem::retain_usage(self : TextSystem, usage : TextUsage) -> Unit {
   for key in usage.keys {
     self.layouts.retain(key)
-    self.shapes.retain({ text: key.text, style: key.style, })
+    self.shapes.retain({ text: key.text, style: key.style, runs: key.runs, })
     self.usage.push(key)
   }
 }
@@ -528,6 +630,9 @@ fn TextSystem::glyph_tile(
 /// 把 `layout` 画进 `scene`：左上角位于设备像素 (`x`, `y`)，`scale` 为缩放系数。
 /// 字形按设备像素光栅化（带 1/4 像素的水平子像素定位），保证高分屏下清晰；
 /// 下划线和删除线画成矩形，竖直方向对齐到设备像素，粗细至少 1 个设备像素。
+///
+/// 富文本里第 i 部分（从 1 开始，见 `layout` 的 `runs`）的字形用
+/// `run_colors[i - 1]`，其余用 `color`。
 pub fn TextSystem::paint(
   self : TextSystem,
   layout : TextLayout,
@@ -538,7 +643,16 @@ pub fn TextSystem::paint(
   scale : Float,
   color : @scene.Rgba,
   content_mask~ : @scene.ContentMask = @scene.unmasked,
+  run_colors~ : Array[@scene.Rgba] = [],
 ) -> Unit {
+  let glyph_color = (glyph : @cosmic.LayoutGlyph) => {
+    let run = glyph.metadata
+    if run > 0 && run <= run_colors.length() {
+      run_colors[run - 1]
+    } else {
+      color
+    }
+  }
   for line in layout.lines {
     let origin = (x - line.x * scale, y + line.baseline * scale)
     for glyph in line.glyphs {
@@ -560,7 +674,12 @@ pub fn TextSystem::paint(
           opacity: 1.0,
         })
       } else {
-        scene.insert_sprite({ bounds, content_mask, color, tile: g.tile, })
+        scene.insert_sprite({
+          bounds,
+          content_mask,
+          color: glyph_color(glyph),
+          tile: g.tile,
+        })
       }
     }
     // 回退字体（英文用 SF、汉字用苹方）会把一段装饰拆成几个区段，各带各的字体
@@ -586,7 +705,11 @@ pub fn TextSystem::paint(
         x,
         y,
         scale,
-        color,
+        if first.glyph_start < line.glyphs.length() {
+          glyph_color(line.glyphs[first.glyph_start])
+        } else {
+          color
+        },
         content_mask,
       )
     }

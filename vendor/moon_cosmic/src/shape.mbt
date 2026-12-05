@@ -205,6 +205,14 @@ fn attrs_for_position(
 }
 
 ///|
+/// gpui-mbt 补丁：影响塑形的属性（去掉颜色和 metadata）。属性不同的相邻文字
+/// 要分开塑形，否则字体和字重都按片段第一个字的属性定（cosmic-text 同样在
+/// 属性变化处切开）。
+fn shape_attrs_key(attrs : Attrs) -> Attrs {
+  { ..attrs, color_opt: None, metadata: 0, }
+}
+
+///|
 fn clamp_text_index(v : Int32, text_len : Int32) -> Int32 {
   if v < 0 {
     0
@@ -860,10 +868,17 @@ pub fn ShapeLine::build_with_font_system(
   let mut cur_rtl = rtl
   let mut cur_scripts : Array[@moon_swash.Script] = []
   let mut cur_tokens : Array[@moon_swash.Token] = []
+  let has_spans = attrs_list.spans_iter().length() > 0
+  let mut cur_attrs = shape_attrs_key(attrs_list.defaults())
   for ch0 in text {
     let script0 = @moon_swash.CharInfo::from_char(ch0).properties().script()
     let len_u = utf16_len_of_char(ch0).reinterpret_as_uint()
     let i = off.reinterpret_as_int()
+    let attrs_i = if has_spans {
+      shape_attrs_key(attrs_for_position(attrs_list, i, text.length()))
+    } else {
+      cur_attrs
+    }
     let level_i = if levels.get(i) is Some(v) { v } else if rtl { 1 } else { 0 }
     let run_rtl = level_i % 2 != 0
     // Tabs are shaped as spaces (upstream behavior).
@@ -877,7 +892,9 @@ pub fn ShapeLine::build_with_font_system(
       cur_level = level_i
       cur_rtl = run_rtl
       cur_scripts = []
-    } else if shape_levels_require_new_run(cur_level, level_i) {
+      cur_attrs = attrs_i
+    } else if shape_levels_require_new_run(cur_level, level_i) ||
+      attrs_i != cur_attrs {
       runs.push((cur_primary_script, cur_scripts, cur_rtl, cur_tokens))
       cur_tokens = []
       cur_primary_script = primary.0
@@ -885,6 +902,7 @@ pub fn ShapeLine::build_with_font_system(
       cur_level = level_i
       cur_rtl = run_rtl
       cur_scripts = []
+      cur_attrs = attrs_i
     } else if cur_primary_pending &&
       !(script0 is Common || script0 is Inherited || script0 is Unknown) {
       cur_primary_script = script0

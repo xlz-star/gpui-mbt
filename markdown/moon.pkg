@@ -1,0 +1,14 @@
+import {
+  "local/gpui-mbt/icons",
+  "local/gpui-mbt/scene",
+  "local/gpui-mbt/text",
+  "local/gpui-mbt/ui",
+  "moonbitstack/moonmd",
+}
+
+import {
+  "local/gpui-mbt/markdown",
+  "local/gpui-mbt/ui",
+} for "test"
+
+supported_targets = "native"

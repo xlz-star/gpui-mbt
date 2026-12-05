@@ -8,9 +8,84 @@ fn system_text() -> @text.TextSystem {
 }
 
 ///|
-test "加载系统字体：SF 和苹方（或备用中文字体）都在" {
+test "加载系统字体：SF、SF Mono 和苹方（或备用中文字体）都在" {
   let text = @text.TextSystem::new()
-  assert_eq(text.load_system_fonts(), 2)
+  assert_eq(text.load_system_fonts(), 3)
+}
+
+///|
+test "富文本：各部分按自己的样式塑形，跨段落的部分按段落切开，绘制时按部分上色" {
+  let text = system_text()
+  let style = @text.TextStyle::new(font_size=14.0, line_height=20.0)
+  let bold = { ..style, weight: 700, }
+  let mono = { ..style, family: @text.monospace, }
+  // "plain " | "bold" | "\n" | "mono"，末尾的 " end" 没有覆盖，用整段的样式
+  let content = "plain bold\nmono end"
+  let runs : Array[@text.TextRun] = [
+    { len: 6, style, },
+    { len: 4, style: bold, },
+    { len: 1, style, },
+    { len: 4, style: mono, },
+  ]
+  let layout = text.layout(content, style, runs~)
+  assert_eq(layout.line_count(), 2)
+  let bold_rects = layout.range_bounds(6, 10)
+  assert_eq(bold_rects.length(), 1)
+  assert_eq(bold_rects[0].width, text.layout("bold", bold).width())
+  // 第二段的等宽部分在第二行；等宽字体里 i 和 m 一样宽
+  let mono_rects = layout.range_bounds(11, 15)
+  assert_eq(mono_rects.length(), 1)
+  assert_eq(mono_rects[0].y, 20.0)
+  assert_eq(
+    text.layout("iiii", mono).width(),
+    text.layout("mmmm", mono).width(),
+  )
+  // 同一段里的等宽部分也用等宽字体（片段在样式变化处切开）
+  let inline = text.layout("a iiii mmmm", style, runs=[
+    { len: 2, style, },
+    { len: 9, style: mono, },
+  ])
+  assert_eq(
+    inline.range_bounds(2, 6)[0].width,
+    inline.range_bounds(7, 11)[0].width,
+  )
+  let scene = @scene.Scene::new()
+  let colors = [
+    @scene.rgb(0x111111U),
+    @scene.rgb(0x222222U),
+    @scene.rgb(0x333333U),
+    @scene.rgb(0x444444U),
+  ]
+  let rest = @scene.rgb(0x555555U)
+  text.paint(
+    layout,
+    scene,
+    @scene.Atlas::new(),
+    0.0,
+    0.0,
+    1.0,
+    rest,
+    run_colors=colors,
+  )
+  let count = (color : @scene.Rgba) => {
+    scene.sprites().iter().filter(s => s.color == color).count()
+  }
+  // 空格和换行没有字形
+  assert_eq(
+    [count(colors[0]), count(colors[1]), count(colors[3]), count(rest)],
+    [5, 4, 4, 3],
+  )
+}
+
+///|
+test "斜体字体在第一次排斜体文字时才加载" {
+  let text = system_text()
+  let style = @text.TextStyle::new()
+  let before = text.font_count()
+  text.layout("upright", style) |> ignore
+  assert_eq(text.font_count(), before)
+  text.layout("italic", { ..style, italic: true, }) |> ignore
+  assert_true(text.font_count() > before)
 }
 
 ///|

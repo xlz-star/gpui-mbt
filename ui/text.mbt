@@ -58,7 +58,7 @@ pub impl Element for Text with fn request_layout(self, window) {
 ///|
 /// 文字的测量结果只取决于内容和文字样式（颜色不影响尺寸）。
 fn text_measure_key(content : String, style : @text.TextStyle) -> String {
-  "\{style.font_size}\u{1}\{style.line_height}\u{1}\{style.weight}\u{1}\{style.family}\u{1}\{content}"
+  "\{style.font_size}\u{1}\{style.line_height}\u{1}\{style.weight}\u{1}\{style.italic}\u{1}\{style.family}\u{1}\{content}"
 }
 
 ///|
@@ -75,4 +75,278 @@ pub impl Element for Text with fn paint(self, bounds, window) {
   if self.layout is Some(layout) {
     window.paint_text(layout, bounds.x, bounds.y, self.resolved.color)
   }
+}
+
+///|
+/// 富文本里一个区间对继承来的文字样式的覆盖；`None` 表示沿用（与 GPUI 的
+/// `HighlightStyle` 相同）。
+#derive(Eq, Debug)
+pub(all) struct HighlightStyle {
+  color : @scene.Rgba?
+  /// 文字后面的圆角底色（行内代码用），左右各多出 2 px
+  background : @scene.Rgba?
+  weight : Int32?
+  italic : Bool?
+  family : String?
+  underline : Bool?
+  strikethrough : Bool?
+}
+
+///|
+pub fn HighlightStyle::new(
+  color? : @scene.Rgba,
+  background? : @scene.Rgba,
+  weight? : Int32,
+  italic? : Bool,
+  family? : String,
+  underline? : Bool,
+  strikethrough? : Bool,
+) -> HighlightStyle {
+  { color, background, weight, italic, family, underline, strikethrough, }
+}
+
+///|
+/// 富文本元素（与 GPUI 的 `StyledText`、`InteractiveText` 相同）：一段文字，
+/// 其中若干区间按 `HighlightStyle` 覆盖继承来的样式；可以让一些区间响应点击
+/// （链接）。宽度受限时自动换行。
+struct StyledText {
+  content : String
+  /// (起点, 终点, 样式)，UTF-16 偏移，按起点排好、互不重叠
+  highlights : Array[(Int32, Int32, HighlightStyle)]
+  mut id : String?
+  click_ranges : Array[(Int32, Int32)]
+  mut on_click : ((Int32, Window, App) -> Unit)?
+  // ---- 本帧 ----
+  mut resolved : ResolvedText
+  /// 交给文本系统的分段样式和各段颜色，布局阶段按继承到的样式算出
+  runs : Array[@text.TextRun]
+  colors : Array[@scene.Rgba]
+  mut layout : @text.TextLayout?
+  mut global_id : String
+  /// 可点击区间的命中区域：(区间下标, 命中区域)，一个区间折成几行就有几个
+  hitboxes : Array[(Int32, HitboxId)]
+}
+
+///|
+pub fn styled_text(content : String) -> StyledText {
+  {
+    content,
+    highlights: [],
+    id: None,
+    click_ranges: [],
+    on_click: None,
+    resolved: default_text,
+    runs: [],
+    colors: [],
+    layout: None,
+    global_id: "",
+    hitboxes: [],
+  }
+}
+
+///|
+/// 区间 [`start`, `end`)（UTF-16 偏移）按 `style` 覆盖样式。区间要按起点从小到
+/// 大添加、互不重叠，和前一个区间重叠的部分不生效。
+pub fn StyledText::highlight(
+  self : StyledText,
+  start : Int32,
+  end : Int32,
+  style : HighlightStyle,
+) -> StyledText {
+  self.highlights.push((start, end, style))
+  self
+}
+
+///|
+/// 让 `ranges` 里的区间响应点击：左键在第 i 个区间上按下、又在同一区间上
+/// 松开时调用 `handler(i)`；鼠标在区间上时光标是手形。`id` 是跨帧稳定的元素
+/// 编号（按下和松开可能分属两帧）。
+pub fn StyledText::on_click(
+  self : StyledText,
+  id : String,
+  ranges : Array[(Int32, Int32)],
+  handler : (Int32, Window, App) -> Unit,
+) -> StyledText {
+  self.id = Some(id)
+  for range in ranges {
+    self.click_ranges.push(range)
+  }
+  self.on_click = Some(handler)
+  self
+}
+
+///|
+pub impl IntoElement for StyledText with fn into_any(self) {
+  AnyElement::new(self)
+}
+
+///|
+pub extend StyledText with IntoElement::{into_any}
+
+///|
+/// 按继承到的样式算出分段样式和颜色：区间之间的空隙用继承的样式。
+fn StyledText::resolve_runs(self : StyledText) -> Unit {
+  self.runs.clear()
+  self.colors.clear()
+  let base = self.resolved.style
+  let length = self.content.length()
+  let mut pos = 0
+  for highlight in self.highlights {
+    let (start, end, h) = highlight
+    let start = start.clamp(min=pos, max=length)
+    let end = end.clamp(min=start, max=length)
+    if start > pos {
+      self.runs.push({ len: start - pos, style: base, })
+      self.colors.push(self.resolved.color)
+    }
+    if end > start {
+      self.runs.push({
+        len: end - start,
+        style: {
+          ..base,
+          family: h.family.unwrap_or(base.family),
+          weight: h.weight.unwrap_or(base.weight),
+          italic: h.italic.unwrap_or(base.italic),
+          underline: h.underline.unwrap_or(base.underline),
+          strikethrough: h.strikethrough.unwrap_or(base.strikethrough),
+        },
+      })
+      self.colors.push(h.color.unwrap_or(self.resolved.color))
+    }
+    pos = end
+  }
+}
+
+///|
+pub impl Element for StyledText with fn request_layout(self, window) {
+  self.resolved = window.text_style()
+  self.resolve_runs()
+  let text_system = window.text_system()
+  let content = self.content
+  let style = self.resolved.style
+  let runs = self.runs
+  let key = StringBuilder()
+  key.write_string(text_measure_key(content, style))
+  for run in runs {
+    let s = run.style
+    key.write_string(
+      "\u{2}\{run.len}\u{1}\{s.weight}\u{1}\{s.italic}\u{1}\{s.family}",
+    )
+  }
+  window.request_measured_layout(
+    Style::new(),
+    (known_width, known_height, available_width, _) => {
+      let wrap_width = match known_width {
+        Some(w) => Some(w)
+        None =>
+          match available_width {
+            Definite(w) => Some(w)
+            MinContent => Some(0.0)
+            MaxContent => None
+          }
+      }
+      let layout = text_system.layout(content, style, wrap_width?, runs~)
+      (
+        known_width.unwrap_or(layout.width().ceil()),
+        known_height.unwrap_or(layout.height().ceil()),
+      )
+    },
+    key=key.to_string(),
+  )
+}
+
+///|
+pub impl Element for StyledText with fn prepaint(self, bounds, window) {
+  window.with_element_id(self.id, () => {
+    self.global_id = window.global_element_id()
+    let layout = window
+      .text_system()
+      .layout(
+        self.content,
+        self.resolved.style,
+        wrap_width=bounds.width,
+        runs=self.runs,
+      )
+    self.layout = Some(layout)
+    self.hitboxes.clear()
+    guard self.on_click is Some(_) else { return }
+    for i, range in self.click_ranges {
+      for rect in layout.range_bounds(range.0, range.1) {
+        let hitbox = window.insert_hitbox(
+          @scene.Bounds::new(
+            bounds.x + rect.x,
+            bounds.y + rect.y,
+            rect.width,
+            rect.height,
+          ),
+          cursor=Pointer,
+        )
+        self.hitboxes.push((i, hitbox))
+      }
+    }
+  })
+}
+
+///|
+pub impl Element for StyledText with fn paint(self, bounds, window) {
+  guard self.layout is Some(layout) else { return }
+  // 底色只盖住字的高度，不盖满整个行高
+  let style = self.resolved.style
+  let inset = ((style.line_height - style.font_size * 1.3) / 2.0).max(0.0)
+  for highlight in self.highlights {
+    let (start, end, h) = highlight
+    guard h.background is Some(background) else { continue }
+    for rect in layout.range_bounds(start, end) {
+      window.paint_quad(
+        @scene.Bounds::new(
+          bounds.x + rect.x - 2.0,
+          bounds.y + rect.y + inset,
+          rect.width + 4.0,
+          rect.height - inset * 2.0,
+        ),
+        background~,
+        corner_radii=@scene.Corners::all(4.0),
+      )
+    }
+  }
+  window.paint_text(
+    layout,
+    bounds.x,
+    bounds.y,
+    self.resolved.color,
+    run_colors=self.colors,
+  )
+  guard self.on_click is Some(handler) && !self.hitboxes.is_empty() else {
+    return
+  }
+  let global_id = self.global_id
+  let hitboxes = self.hitboxes.copy()
+  let hovered_range = (window : Window) => {
+    let mut found = -1
+    for entry in hitboxes {
+      if window.is_hovered(entry.1) {
+        found = entry.0
+        break
+      }
+    }
+    found
+  }
+  window.on_mouse_event((event, phase, window, app) => {
+    guard phase is Bubble else { return }
+    match event {
+      Down(e) if e.button is Left => {
+        let i = hovered_range(window)
+        if i >= 0 {
+          window.press("\{global_id}#\{i}")
+        }
+      }
+      Up(e) if e.button is Left => {
+        let i = hovered_range(window)
+        if i >= 0 && window.is_pressed("\{global_id}#\{i}") {
+          handler(i, window, app)
+        }
+      }
+      _ => ()
+    }
+  })
 }

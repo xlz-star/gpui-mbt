@@ -84,6 +84,8 @@ pub fn pulsating_between(Float, Float) -> (Float) -> Float
 
 pub fn quadratic(Float) -> Float
 
+pub fn styled_text(String) -> StyledText
+
 pub fn svg(String) -> Svg
 
 pub fn text(String) -> Text
@@ -258,6 +260,7 @@ pub fn Div::hidden(Self) -> Self
 pub fn Div::hover(Self, (StyleRefinement) -> StyleRefinement) -> Self
 pub fn Div::id(Self, String) -> Self
 pub fn Div::into_any(Self) -> AnyElement
+pub fn Div::italic(Self) -> Self
 pub fn Div::items_center(Self) -> Self
 pub fn Div::items_end(Self) -> Self
 pub fn Div::items_start(Self) -> Self
@@ -351,6 +354,18 @@ type FocusHandle
 pub fn FocusHandle::focus(Self, Window) -> Unit
 pub fn FocusHandle::is_focused(Self, Window) -> Bool
 pub fn FocusHandle::tab_stop(Self, Bool) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct HighlightStyle {
+  color : @scene.Rgba?
+  background : @scene.Rgba?
+  weight : Int32?
+  italic : Bool?
+  family : String?
+  underline : Bool?
+  strikethrough : Bool?
+}
+pub fn HighlightStyle::new(color? : @scene.Rgba, background? : @scene.Rgba, weight? : Int32, italic? : Bool, family? : String, underline? : Bool, strikethrough? : Bool) -> Self
 
 #derive(Eq, @debug.Debug)
 pub struct HitboxId(Int32)
@@ -577,6 +592,13 @@ pub fn StyleRefinement::bg(Self, @scene.Rgba) -> Self
 pub fn StyleRefinement::border_color(Self, @scene.Rgba) -> Self
 pub fn StyleRefinement::new() -> Self
 
+type StyledText
+pub fn StyledText::highlight(Self, Int32, Int32, HighlightStyle) -> Self
+pub fn StyledText::into_any(Self) -> AnyElement
+pub fn StyledText::on_click(Self, String, Array[(Int32, Int32)], (Int32, Window, App) -> Unit) -> Self
+pub impl Element for StyledText
+pub impl IntoElement for StyledText
+
 type Subscription
 pub fn Subscription::unsubscribe(Self) -> Unit
 
@@ -633,6 +655,7 @@ pub(all) struct TextRefinement {
   mut line_height : Float?
   mut weight : Int32?
   mut family : String?
+  mut italic : Bool?
   mut underline : Bool?
   mut strikethrough : Bool?
 }
@@ -680,7 +703,7 @@ pub fn Window::paint_path(Self, @vector.Path, Float, Float, @scene.Rgba, style? 
 pub fn Window::paint_quad(Self, @scene.Bounds, background? : @scene.Rgba, border_color? : @scene.Rgba, border_widths? : @scene.Edges, corner_radii? : @scene.Corners) -> Unit
 pub fn Window::paint_shadow(Self, @scene.Bounds, @scene.Corners, BoxShadow) -> Unit
 pub fn Window::paint_svg(Self, String, @scene.Bounds, @scene.Rgba) -> Unit
-pub fn Window::paint_text(Self, @text.TextLayout, Float, Float, @scene.Rgba) -> Unit
+pub fn Window::paint_text(Self, @text.TextLayout, Float, Float, @scene.Rgba, run_colors? : Array[@scene.Rgba]) -> Unit
 pub fn Window::paint_underline(Self, Float, Float, Float, @scene.Rgba, thickness? : Float, wavy? : Bool) -> Unit
 pub fn Window::refresh(Self) -> Unit
 pub fn Window::release_image(Self, ImageSource) -> Unit
