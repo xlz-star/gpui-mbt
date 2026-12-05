@@ -1,0 +1,10 @@
+import {
+  "local/gpui-mbt/examples/agent_chat/chat",
+  "local/gpui-mbt/platform",
+  "local/gpui-mbt/ui",
+  "moonbitlang/core/env",
+}
+
+supported_targets = "native"
+
+pkgtype(kind: "executable")

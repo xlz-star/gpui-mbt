@@ -1,0 +1,14 @@
+import {
+  "local/gpui-mbt/process",
+  "local/gpui-mbt/scene",
+  "local/gpui-mbt/ui",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/json",
+}
+
+import {
+  "local/gpui-mbt/examples/agent_chat/chat",
+  "moonbitlang/core/json",
+} for "test"
+
+supported_targets = "native"

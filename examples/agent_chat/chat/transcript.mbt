@@ -1,0 +1,191 @@
+///|
+/// 聊天记录里一条的类别。
+#derive(Eq, Debug)
+pub(all) enum EntryKind {
+  /// 用户发出的提示
+  User
+  /// agent 的回复正文
+  Agent
+  /// agent 的思考过程
+  Thought
+  /// 工具调用：`text` 是标题，`status` 是状态
+  Tool
+  /// agent 的计划：`text` 每行一项
+  Plan
+  /// 界面自己加的说明（出错、停止等）
+  Notice
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) struct Entry {
+  kind : EntryKind
+  /// agent 给的编号：回复和思考是 `messageId`，工具调用是 `toolCallId`
+  key : String
+  mut text : String
+  mut status : String
+}
+
+///|
+/// 一个会话的聊天记录：把 ACP 的 `session/update` 合并成一条条记录。
+struct Transcript {
+  entries : Array[Entry]
+  /// 上下文用量：（已用 token，上限，累计花费，单位美元）
+  mut usage : (Double, Double, Double?)?
+}
+
+///|
+pub fn Transcript::new() -> Transcript {
+  { entries: [], usage: None, }
+}
+
+///|
+pub fn Transcript::entries(self : Transcript) -> ArrayView[Entry] {
+  self.entries[:]
+}
+
+///|
+pub fn Transcript::usage(self : Transcript) -> (Double, Double, Double?)? {
+  self.usage
+}
+
+///|
+/// 追加一条（用户的提示、界面的说明）。
+pub fn Transcript::push(
+  self : Transcript,
+  kind : EntryKind,
+  text : String,
+) -> Unit {
+  self.entries.push({ kind, key: "", text, status: "", })
+}
+
+///|
+/// `json` 是对象时取它的字段 `key`。
+fn field(json : Json, key : String) -> Json? {
+  if json is Object(obj) {
+    obj.get(key)
+  } else {
+    None
+  }
+}
+
+///|
+/// `json` 的字段 `key`，是字符串时返回它。
+fn get_string(json : Json, key : String) -> String? {
+  if field(json, key) is Some(String(s)) {
+    Some(s)
+  } else {
+    None
+  }
+}
+
+///|
+fn get_number(json : Json, key : String) -> Double? {
+  if field(json, key) is Some(Number(n, ..)) {
+    Some(n)
+  } else {
+    None
+  }
+}
+
+///|
+/// `json` 的字段 `key`，是数组时返回它，否则返回空数组。
+fn get_array(json : Json, key : String) -> Array[Json] {
+  if field(json, key) is Some(Array(items)) {
+    items
+  } else {
+    []
+  }
+}
+
+///|
+/// 合并一条 `session/update` 通知里的 `update`。不认识的更新忽略。
+pub fn Transcript::apply(self : Transcript, update : Json) -> Unit {
+  let key = (field : String) => get_string(update, field).unwrap_or("")
+  match key("sessionUpdate") {
+    "agent_message_chunk" => self.append_chunk(Agent, key("messageId"), update)
+    "agent_thought_chunk" =>
+      self.append_chunk(Thought, key("messageId"), update)
+    "user_message_chunk" => self.append_chunk(User, key("messageId"), update)
+    "tool_call" => {
+      let entry = self.tool(key("toolCallId"))
+      entry.text = get_string(update, "title").unwrap_or(entry.text)
+      entry.status = get_string(update, "status").unwrap_or("pending")
+    }
+    "tool_call_update" => {
+      let entry = self.tool(key("toolCallId"))
+      if get_string(update, "title") is Some(title) {
+        entry.text = title
+      }
+      if get_string(update, "status") is Some(status) {
+        entry.status = status
+      }
+    }
+    "plan" => self.set_plan(update)
+    "usage_update" =>
+      if get_number(update, "used") is Some(used) &&
+        get_number(update, "size") is Some(size) {
+        let cost = match field(update, "cost") {
+          Some(cost) => get_number(cost, "amount")
+          None => None
+        }
+        self.usage = Some((used, size, cost))
+      }
+    _ => ()
+  }
+}
+
+///|
+/// 把一段文字接到同类、同编号的最后一条后面，否则另起一条。只处理文字内容。
+fn Transcript::append_chunk(
+  self : Transcript,
+  kind : EntryKind,
+  key : String,
+  update : Json,
+) -> Unit {
+  guard field(update, "content") is Some(content) &&
+    get_string(content, "type") == Some("text") &&
+    get_string(content, "text") is Some(text) else {
+    return
+  }
+  match self.entries.last() {
+    Some(last) if last.kind == kind && last.key == key =>
+      last.text = last.text + text
+    _ => self.entries.push({ kind, key, text, status: "", })
+  }
+}
+
+///|
+/// 编号为 `id` 的工具调用，没有就新建一条。
+fn Transcript::tool(self : Transcript, id : String) -> Entry {
+  for entry in self.entries {
+    if entry.kind == Tool && entry.key == id {
+      return entry
+    }
+  }
+  let entry = { kind: Tool, key: id, text: "工具调用", status: "pending", }
+  self.entries.push(entry)
+  entry
+}
+
+///|
+/// 计划每次整份发来：已有计划时原地替换，否则追加。
+fn Transcript::set_plan(self : Transcript, update : Json) -> Unit {
+  let lines = []
+  for item in get_array(update, "entries") {
+    let mark = match get_string(item, "status") {
+      Some("completed") => "✓"
+      Some("in_progress") => "▸"
+      _ => "○"
+    }
+    lines.push("\{mark} \{get_string(item, "content").unwrap_or("")}")
+  }
+  let text = lines.join("\n")
+  for entry in self.entries {
+    if entry.kind == Plan {
+      entry.text = text
+      return
+    }
+  }
+  self.entries.push({ kind: Plan, key: "plan", text, status: "", })
+}

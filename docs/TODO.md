@@ -3,6 +3,9 @@
 参考 Zed 的 GPUI 早期版本，用 MoonBit 实现跨平台桌面 UI 框架。MVP 只承诺 macOS，
 Windows / Linux / Web 留好接口，后续再接。
 
+目标应用是一个够用的、T3 Code 式的 agent 聊天客户端（`examples/agent_chat`），框架
+功能按它的需要取舍。
+
 ## 参考版本
 
 | 提交 | 日期 | 用途 |
@@ -33,6 +36,7 @@ Windows / Linux / Web 留好接口，后续再接。
 | 矢量路径 | `Milky2018/moon_zeno` 0.1.6 | zeno 移植：SVG 路径语法、填充 / 描边、变换，光栅化成覆盖率遮罩 |
 | SVG | `Milky2018/svg` 0.6.0 | SVG 解析和软件渲染；图标取 alpha 通道当遮罩 |
 | 图片解码 | Wuffs v0.4（单文件 C 库，放在 `vendor/wuffs`） | PNG、JPEG、GIF、BMP、WebP，在后台线程上解码。mooncakes 上没有图片解码的 C 绑定；纯 MoonBit 的解码器不能放到后台线程（MoonBit 的引用计数不是原子操作），所以自己绑。Wuffs 由内存安全的语言生成，解码器实例之间不共享状态。`moonbitstack/moonimage` 只在测试里用来编码测试图片 |
+| 子进程 | 自己写（`process` 包） | mooncakes 上的子进程包要么同步阻塞读，要么依赖 `moonbitlang/async` 自己的事件循环，和主线程上的 AppKit 事件循环没法共存 |
 | 无障碍 | `Milky2018/moon_accesskit` | 只有数据模型，MVP 之后再接 |
 
 ## 里程碑
@@ -264,14 +268,39 @@ Windows / Linux / Web 留好接口，后续再接。
   - frame_bench（release，改动前后的版本在同一时段交替各跑两轮）：全部重画 0.22 → 0.23 ms（连续）、1.5 → 1.5 ms（按 120 帧/秒节奏），录制开销在噪声范围内；只重画根视图 0.11 ms（连续）、约 0.26 ms（按节奏）；整树重新布局 1.25 → 0.9 ms
   - 实机窗口（同样交替各两轮）：动画展示页稳态 CPU 37% → 24%，主线程 30% → 17.5%
 
+### MVP 之后：消息流和子进程 ✅
+
+- [x] `@background.Stream`：C 线程不断推送消息，主线程按顺序取走；每条消息都唤醒主线程事件循环，`App::listen` / `Context::listen` 在事件循环空闲前交付，流结束时带上结束码
+- [x] `process` 包：`posix_spawnp` 启动子进程，标准输入、输出、错误各接一根管道；一个 C 线程用 poll 同时读输出和错误，按行推进两个消息流，子进程退出后以退出状态结束
+  - 子进程自成进程组，`kill` 连同它启动的进程一起结束；读线程先用 `waitid(WNOWAIT)` 等到退出、记下“已退出”再回收，pid 被复用后不会发错信号
+  - `Child` 被释放时只关闭标准输入，不结束子进程。MoonBit 在最后一次使用后就释放对象，调用方常常只留着输出流；一开始做成释放就结束子进程，测试里的子进程都被提前杀掉了
+- [x] 验收：消息流和子进程的单测（按行、最后一行没有换行、20 万字节的一行、标准输入 UTF-8、工作目录、启动失败、kill、释放后关闭标准输入）；`background`、`process` 的测试在 ThreadSanitizer 下没有报告
+
+### Agent 聊天（`examples/agent_chat`）
+
+agent 作为子进程运行，通过 ACP（Agent Client Protocol：标准输入输出上的 JSON-RPC 2.0，一行一条消息）对话。先接 omp（`omp --mode acp`）；opencode 也原生支持 ACP，Claude Code、Codex 要走适配器。
+
+- [x] 第 1 步：跑通 ACP
+  - initialize → session/new → session/prompt；`session/update`（回复、思考、工具调用、计划、用量）合并成聊天记录；权限请求显示选项按钮；“停止”发 session/cancel
+  - 不声明读写文件和终端的能力，agent 用自己的工具；agent 发来的其它请求回“不支持”
+  - ACP 自己写，只用到协议的一小部分，JSON 用 `moonbitlang/core/json`：mooncakes 上的 ACP 包（`moonbitstack/moonacp`、`colmugx/acp`）都依赖 `moonbitlang/async`
+  - 验收：聊天记录合并的单测；真实窗口里不碰鼠标键盘，界面随 omp 的输出逐步重绘到“就绪”；离屏渲染一轮真实对话；关掉窗口后 omp 随之退出
+  - 已知问题：一条回复是一个文字元素，每来一段都把整条重新塑形，回复很长时会变慢；第 3、4 步按段落拆开后只重排最后一段
+- [ ] 第 2 步：行高不一的虚拟列表（GPUI 的 `list`），回复流式变长时贴着底部滚动
+- [ ] 第 3 步：富文本（一段里混排粗体、斜体、行内代码、链接）
+- [ ] 第 4 步：Markdown 渲染（`moonbitstack/moonmd` 或 `moonbit-community/cmark`）
+- [ ] 第 5 步：多行输入框（随内容增高，Enter 发送、Shift+Enter 换行）
+- [ ] 第 6 步：工具调用详情、文件改动的 diff
+- [ ] 第 7 步：侧栏会话列表、深色配色
+
 ## 其余待做
 
+按 agent 聊天客户端的需要排：
+
+- Agent 聊天的第 2 到 7 步（见上）
 - 悬停、按下、滚动目前整窗刷新，缓存视图全部重画；可以改成只让受影响的视图失效
-- 行高不一的虚拟列表（GPUI 的 `list`）
-- 多窗口、菜单、托盘
-- 无障碍（AccessKit 平台适配）
-- Windows / Linux 后端（切到 `wzzc-dev/window` 或自写）、Web 后端（WebGPU）
-- 多行编辑器、富文本、主题系统
+
+暂不做（agent 聊天用不到）：多窗口、菜单、托盘；无障碍（AccessKit 平台适配）；Windows / Linux / Web 后端；完整的代码编辑器
 
 ## 风险
 
@@ -279,6 +308,8 @@ Windows / Linux / Web 留好接口，后续再接。
 - 纯 MoonBit 塑形约 5 µs/字形（1 万字形 50 ms），靠两级缓存兜住；超长文档（编辑器）需要按可见区域增量排版。
   每帧重建 element 树约 0.23 ms（约 200 个元素，release，布局没变时，连续重画），按 120 帧/秒的节奏约 1.8 ms；整树重新布局约 1.1 ms
 - 后台任务只能用 C 写；要在后台跑 MoonBit 代码（例如纯 MoonBit 的解析器），得等 MoonBit 官方的多线程方案
+- agent 按 `PATH` 查找启动：从 Finder 打开的程序拿不到 shell 里配置的 `PATH`（omp 装在 `~/.bun/bin`），以后打包成 .app 时要从登录 shell 取
+- 写子进程标准输入是阻塞的：管道缓冲区满了要等 agent 读走，一次发很大一段文字时界面会短暂卡住
 - 依赖打了补丁的 chicle、window、moon_cosmic 副本，升级注册表版本时要重新比对补丁，或等上游合并
 - 生态里已有同类项目：`wzzc-dev/moui`（window + wgpu/skia/metal）、`laplaceliu/tycho_ui`（Flutter 三棵树）；
   本项目的差异点是 GPUI 式设计（Entity、每帧重建 element、三阶段、SDF Scene）和编辑器类应用支持（action、keymap）

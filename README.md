@@ -63,9 +63,11 @@ See [docs/TODO.md](docs/TODO.md) for the roadmap.
 - `image`: decodes PNG, JPEG, GIF, BMP and WebP (via Wuffs, `vendor/wuffs`)
   into premultiplied RGBA with a mipmap chain for GPU sampling; decoding runs
   as a background job.
-- `background`: C worker thread pool for background jobs. Jobs are created by
-  C code and run only C on the workers; `App::spawn_background` delivers the
-  result on the main thread.
+- `background`: C worker thread pool for background jobs, and message streams
+  fed by C threads. Jobs and stream producers run only C; `App::spawn_background`
+  and `App::listen` deliver results and messages on the main thread.
+- `process`: child processes: writes stdin, reads stdout and stderr line by
+  line on a C thread and delivers them as message streams.
 - `gpu`: wgpu pipelines; `Renderer` draws a `Scene` to a window,
   `render_offscreen` draws it to RGBA bytes.
 - `platform`: macOS event loop: runs an `App` in a window, forwards input and
@@ -88,6 +90,8 @@ See [docs/TODO.md](docs/TODO.md) for the roadmap.
 - `examples/todo`: the M5 todo demo (text input with pinyin IME, list, buttons).
 - `examples/snapshot`: renders a view offscreen and writes a BMP.
 - `examples/frame_bench`: per-frame element tree rebuild cost.
+- `examples/agent_chat`: chat with an ACP agent (`omp --mode acp`) running as
+  a child process.
 - `examples/text_bench`: text layout and rasterization benchmark.
 
 ## Run
@@ -99,6 +103,7 @@ moon run examples/todo --target native
 moon run examples/snapshot --target native -- out.bmp 2 [showcase|counter|todo]
 moon run examples/frame_bench --target native --release
 moon run examples/text_bench --target native --release
+moon run examples/agent_chat --target native -- [dir] [--prompt text]
 moon test --target native
 ```
 

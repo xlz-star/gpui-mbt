@@ -1,0 +1,53 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "local/gpui-mbt/examples/agent_chat/chat"
+
+import {
+  "local/gpui-mbt/scene",
+  "local/gpui-mbt/ui",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+}
+
+// Values
+pub let background : @scene.Rgba
+
+pub fn bind_keys(@ui.App) -> Unit
+
+pub let send_action : @ui.Action
+
+// Errors
+
+// Types and methods
+type Chat
+pub fn Chat::new(@ui.Context[Self], Array[String], String, prompt? : String) -> Self
+pub fn Chat::transcript(Self) -> Transcript
+pub impl @ui.Render for Chat
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Entry {
+  kind : EntryKind
+  key : String
+  mut text : String
+  mut status : String
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum EntryKind {
+  User
+  Agent
+  Thought
+  Tool
+  Plan
+  Notice
+}
+
+type Transcript
+pub fn Transcript::apply(Self, @json.Json) -> Unit
+pub fn Transcript::entries(Self) -> ArrayView[Entry]
+pub fn Transcript::new() -> Self
+pub fn Transcript::push(Self, EntryKind, String) -> Unit
+pub fn Transcript::usage(Self) -> (Double, Double, Double?)?
+
+// Type aliases
+
+// Traits
