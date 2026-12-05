@@ -395,7 +395,7 @@ fn sparkline(values : Array[Float], color : @scene.Rgba) -> @ui.Canvas {
 
 ///|
 /// 活动列表的条数：虚拟列表只构建滚到可见范围里的几行。
-let activity_count : Int32 = 10000
+let activity_count : Int32 = 200
 
 ///|
 /// 活动列表的作者：头像底色、头像上的字和名字，按行号轮流用。
@@ -423,7 +423,7 @@ fn activity_card(scroll : @ui.ScrollHandle) -> @ui.Div {
       @ui.div()
       .text_size(12.0)
       .text_color(@scene.rgb(0x94A3B8U))
-      .child("共 10,000 条"),
+      .child("共 \{activity_count} 条"),
     ),
   )
   .child(
