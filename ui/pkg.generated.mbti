@@ -24,6 +24,12 @@ pub let input_cut : Action
 
 pub let input_delete : Action
 
+pub let input_delete_to_start : Action
+
+pub let input_delete_word_left : Action
+
+pub let input_delete_word_right : Action
+
 pub let input_end : Action
 
 pub let input_home : Action
@@ -31,6 +37,8 @@ pub let input_home : Action
 pub let input_left : Action
 
 pub let input_paste : Action
+
+pub let input_redo : Action
 
 pub let input_right : Action
 
@@ -43,6 +51,16 @@ pub let input_select_home : Action
 pub let input_select_left : Action
 
 pub let input_select_right : Action
+
+pub let input_select_word_left : Action
+
+pub let input_select_word_right : Action
+
+pub let input_undo : Action
+
+pub let input_word_left : Action
+
+pub let input_word_right : Action
 
 pub fn text(String) -> Text
 
@@ -78,10 +96,12 @@ pub fn[E] App::emit(Self, EventEmitter[E], E) -> Unit
 pub fn App::focus_handle(Self) -> FocusHandle
 pub fn App::new() -> Self
 pub fn[T] App::new_entity(Self, (Context[T]) -> T) -> Entity[T]
+pub fn App::now(Self) -> Double
 pub fn[T] App::observe(Self, Entity[T], (Entity[T], Self) -> Unit) -> Subscription
 pub fn App::read_clipboard(Self) -> String?
 pub fn[T] App::release(Self, Entity[T]) -> Unit
 pub fn App::set_clipboard(Self, () -> String?, (String) -> Unit) -> Unit
+pub fn App::set_clock(Self, () -> Double) -> Unit
 pub fn App::text_system(Self) -> @text.TextSystem
 pub fn[R] App::update(Self, () -> R) -> R
 pub fn App::write_clipboard(Self, String) -> Unit
@@ -459,11 +479,13 @@ type TextInput
 pub fn TextInput::focus_handle(Self) -> FocusHandle
 pub fn TextInput::marked_range(Self) -> (Int32, Int32)?
 pub fn TextInput::new(Context[Self], placeholder? : String) -> Self
+pub fn TextInput::redo(Self, Context[Self]) -> Unit
 pub fn TextInput::replace_and_mark_text_in_range(Self, (Int32, Int32)?, String, (Int32, Int32)?, Context[Self]) -> Unit
 pub fn TextInput::replace_text_in_range(Self, (Int32, Int32)?, String, Context[Self]) -> Unit
 pub fn TextInput::selected_range(Self) -> (Int32, Int32)
 pub fn TextInput::set_text(Self, String, Context[Self]) -> Unit
 pub fn TextInput::text(Self) -> String
+pub fn TextInput::undo(Self, Context[Self]) -> Unit
 pub impl Render for TextInput
 
 #derive(Eq, @debug.Debug)
@@ -481,9 +503,11 @@ pub fn[T] WeakEntity::upgrade(Self[T]) -> Entity[T]?
 
 type Window
 pub fn Window::accepts_text_input(Self) -> Bool
+pub fn Window::advance_time(Self) -> Bool
 pub fn Window::app(Self) -> App
 pub fn Window::atlas(Self) -> @scene.Atlas
 pub fn Window::blur(Self) -> Unit
+pub fn Window::click_count(Self) -> Int32
 pub fn Window::content_mask(Self) -> @scene.ContentMask
 pub fn Window::cursor_style(Self) -> CursorStyle
 pub fn Window::dispatch_action(Self, Action) -> Bool
@@ -505,6 +529,7 @@ pub fn Window::modifiers(Self) -> Modifiers
 pub fn Window::mouse_exited(Self) -> Unit
 pub fn Window::mouse_position(Self) -> Point?
 pub fn Window::new(App) -> Self
+pub fn Window::next_frame_at(Self) -> Double?
 pub fn Window::on_invalidate(Self, () -> Unit) -> Unit
 pub fn Window::on_mouse_event(Self, (MouseEvent, DispatchPhase, Self, App) -> Unit) -> Unit
 pub fn Window::paint_quad(Self, @scene.Bounds, background? : @scene.Rgba, border_color? : @scene.Rgba, border_widths? : @scene.Edges, corner_radii? : @scene.Corners) -> Unit
@@ -512,6 +537,7 @@ pub fn Window::paint_shadow(Self, @scene.Bounds, @scene.Corners, BoxShadow) -> U
 pub fn Window::paint_text(Self, @text.TextLayout, Float, Float, @scene.Rgba) -> Unit
 pub fn Window::refresh(Self) -> Unit
 pub fn Window::render_root(Self, Float, Float, Float) -> Bool
+pub fn Window::request_frame_at(Self, Double) -> Unit
 pub fn Window::request_layout(Self, Style, Array[LayoutId]) -> LayoutId
 pub fn Window::request_measured_layout(Self, Style, (Float?, Float?, AvailableSpace, AvailableSpace) -> (Float, Float), key? : String) -> LayoutId
 pub fn Window::scale(Self) -> Float

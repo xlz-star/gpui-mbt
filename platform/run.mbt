@@ -45,6 +45,8 @@ pub fn run(
   app.set_clipboard(() => @clipboard.read_text().unwrap_or(None), text => {
     @clipboard.write_text(text) |> ignore
   })
+  // 与 `ControlFlow::WaitUntil` 同一时间基，定时重绘直接用请求的时间
+  app.set_clock(macos_now_ms)
   let event_loop = @macos.EventLoop::EventLoop()
   event_loop.run_app({
     app,
@@ -237,7 +239,32 @@ fn Host::redraw(
   renderer.draw(window.scene(), window.atlas(), self.options.background) catch {
     err => self.fail(event_loop, err)
   }
+  self.schedule(event_loop, window)
 }
+
+///|
+/// 按窗口请求的下一帧时间设置事件循环的唤醒时间；已经到点时直接标脏重绘。
+fn Host::schedule(
+  _self : Host,
+  event_loop : @macos.ActiveEventLoop,
+  window : @ui.Window,
+) -> Unit {
+  match window.next_frame_at() {
+    Some(at) if !window.advance_time() =>
+      event_loop.set_control_flow(WaitUntil(at.ceil().to_int64()))
+    _ => event_loop.set_control_flow(Wait)
+  }
+}
+
+///|
+impl @macos.ApplicationHandler for Host with fn about_to_wait(self, event_loop) {
+  if self.window is Some(window) {
+    self.schedule(event_loop, window)
+  }
+}
+
+///|
+extern "C" fn macos_now_ms() -> Double = "gpui_mbt_macos_now_ms"
 
 ///|
 #borrow(ns_view)
@@ -250,7 +277,7 @@ extern "C" fn macos_configure_layer(
 ) = "gpui_mbt_macos_configure_layer"
 
 ///|
-/// 改尺寸时露出的区域显示背景色而不是黑色，见 `macos_layer.m`。
+/// 改尺寸时露出的区域显示背景色而不是黑色，见 `macos_native.m`。
 fn configure_layer(
   native : @macos.Window,
   background : @scene.Rgba,

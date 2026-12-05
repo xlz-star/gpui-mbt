@@ -12,5 +12,5 @@ import {
 supported_targets = "native"
 
 options(
-  "native-stub": [ "macos_layer.m" ],
+  "native-stub": [ "macos_native.m" ],
 )

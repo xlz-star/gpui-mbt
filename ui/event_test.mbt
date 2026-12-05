@@ -355,3 +355,26 @@ test "只有渲染过的视图通知后窗口才变脏；不脏且尺寸不变�
   assert_true(window.render_root(500.0, 300.0, 1.0))
   assert_eq(invalidations.length(), 1)
 }
+
+///|
+test "按键匹配：Shift 打出的符号按字符匹配，字母必须连 Shift 一起精确匹配" {
+  // 平台层转来的按键带 key_char：Cmd-Z 是 key "z"、key_char "z"
+  let event = (key : String, ch : String, shift : Bool) => @ui.Keystroke::{
+    modifiers: { ..@ui.Modifiers::none(), platform: true, shift, },
+    key,
+    key_char: Some(ch),
+  }
+  let cmd_z = event("z", "z", false)
+  assert_true(@ui.Keystroke::parse("cmd-z").matches(cmd_z))
+  assert_true(!@ui.Keystroke::parse("cmd-shift-z").matches(cmd_z))
+  let cmd_shift_z = event("z", "Z", true)
+  assert_true(@ui.Keystroke::parse("cmd-shift-z").matches(cmd_shift_z))
+  assert_true(!@ui.Keystroke::parse("cmd-z").matches(cmd_shift_z))
+  // `=` 键加 Shift 打出 `+`：绑定写 `+` 即可
+  let plus = @ui.Keystroke::{
+    modifiers: { ..@ui.Modifiers::none(), shift: true, },
+    key: "=",
+    key_char: Some("+"),
+  }
+  assert_true(@ui.Keystroke::parse("+").matches(plus))
+}

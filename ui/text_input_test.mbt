@@ -174,6 +174,9 @@ test "输入框：候选框位置在预编辑区起点，随内容右移" {
 ///|
 test "输入框：点击定位光标，拖动扩选（移出输入框也跟随），Shift 点击扩选" {
   let (app, window, input) = input_window()
+  // 两次按下相隔 1 秒，不算双击
+  let clock = Ref(0.0)
+  app.set_clock(() => clock.val)
   type_text(window, "hello world")
   redraw_form(window)
   mouse(window, left_down(12.0))
@@ -189,6 +192,7 @@ test "输入框：点击定位光标，拖动扩选（移出输入框也跟随�
   mouse(window, left_down(250.0, shift=true))
   assert_eq(input.read(app).selected_range(), (0, 11))
   // 从中间拖到输入框外的左侧
+  clock.val += 1000.0
   mouse(window, left_down(250.0))
   mouse(
     window,
@@ -237,4 +241,171 @@ test "输入框：内容比输入框宽时滚动，光标保持可见" {
   redraw_form(window)
   assert_eq(window.ime_cursor_bounds().unwrap().x, 11.0)
   ignore(input.read(app))
+}
+
+///|
+/// 本帧画出的光标（蓝色、2 像素宽的矩形）。
+fn caret_visible(window : @ui.Window) -> Bool {
+  window
+  .scene()
+  .quads()
+  .iter()
+  .any(q => q.background == @scene.rgb(0x2563EBU) && q.bounds.width == 2.0)
+}
+
+///|
+test "输入框：光标编辑后先亮半秒再亮灭交替，并请求在切换时重绘" {
+  let (app, window, _) = input_window()
+  let clock = Ref(1000.0)
+  app.set_clock(() => clock.val)
+  type_text(window, "a")
+  redraw_form(window)
+  assert_true(caret_visible(window))
+  assert_eq(window.next_frame_at(), Some(1500.0))
+  // 没到时间不重绘
+  clock.val = 1400.0
+  assert_true(!window.advance_time())
+  clock.val = 1500.0
+  assert_true(window.advance_time())
+  redraw_form(window)
+  assert_true(!caret_visible(window))
+  assert_eq(window.next_frame_at(), Some(2000.0))
+  clock.val = 2000.0
+  assert_true(window.advance_time())
+  redraw_form(window)
+  assert_true(caret_visible(window))
+  // 熄灭期间再键入：立即重新亮起
+  clock.val = 2600.0
+  assert_true(window.advance_time())
+  redraw_form(window)
+  assert_true(!caret_visible(window))
+  type_text(window, "b")
+  redraw_form(window)
+  assert_true(caret_visible(window))
+  assert_eq(window.next_frame_at(), Some(3100.0))
+}
+
+///|
+test "输入框：双击选词、三击全选，间隔太久或位置离得远不算连击" {
+  let (app, window, input) = input_window()
+  let clock = Ref(0.0)
+  app.set_clock(() => clock.val)
+  type_text(window, "hello world")
+  redraw_form(window)
+  let click = (x : Float) => {
+    mouse(window, left_down(x))
+    mouse(
+      window,
+      Up({
+        button: Left,
+        position: { x, y: 15.0, },
+        modifiers: @ui.Modifiers::none(),
+      }),
+    )
+  }
+  // 在开头双击选中 hello
+  click(12.0)
+  clock.val += 100.0
+  click(12.0)
+  assert_eq(input.read(app).selected_range(), (0, 5))
+  clock.val += 100.0
+  click(12.0)
+  assert_eq(input.read(app).selected_range(), (0, 11))
+  // 隔了 1 秒：重新从单击算起
+  clock.val += 1000.0
+  click(250.0)
+  assert_eq(input.read(app).selected_range(), (11, 11))
+  clock.val += 100.0
+  click(250.0)
+  assert_eq(input.read(app).selected_range(), (6, 11))
+  // 两次按下离得远：单击
+  clock.val += 100.0
+  click(12.0)
+  assert_eq(input.read(app).selected_range(), (0, 0))
+}
+
+///|
+test "输入框：Option-方向键按词移动和扩选，Option-退格删词，Cmd-退格删到开头" {
+  let (app, window, input) = input_window()
+  type_text(window, "foo bar, baz")
+  press_keys(window, "alt-left")
+  assert_eq(input.read(app).selected_range(), (9, 9))
+  press_keys(window, "alt-left")
+  assert_eq(input.read(app).selected_range(), (4, 4))
+  // 越过逗号和空格停在 baz 末尾
+  press_keys(window, "alt-right")
+  assert_eq(input.read(app).selected_range(), (7, 7))
+  press_keys(window, "alt-right")
+  assert_eq(input.read(app).selected_range(), (12, 12))
+  press_keys(window, "alt-shift-left")
+  assert_eq(input.read(app).selected_range(), (9, 12))
+  press_keys(window, "end")
+  press_keys(window, "alt-backspace")
+  assert_eq(input.read(app).text(), "foo bar, ")
+  press_keys(window, "alt-backspace")
+  assert_eq(input.read(app).text(), "foo ")
+  press_keys(window, "home")
+  press_keys(window, "alt-delete")
+  assert_eq(input.read(app).text(), " ")
+  type_text(window, "中文 word")
+  press_keys(window, "cmd-backspace")
+  assert_eq(input.read(app).text(), " ")
+}
+
+///|
+test "输入框：撤销 / 重做，连续输入、连续删除和一次输入法组字各算一步" {
+  let (app, window, input) = input_window()
+  let clock = Ref(0.0)
+  app.set_clock(() => clock.val)
+  let text = () => input.read(app).text()
+  type_text(window, "hello ")
+  clock.val += 2000.0
+  type_text(window, "world")
+  press_keys(window, "cmd-z")
+  assert_eq(text(), "hello ")
+  press_keys(window, "cmd-z")
+  assert_eq(text(), "")
+  // 没有可撤销的了
+  press_keys(window, "cmd-z")
+  assert_eq(text(), "")
+  press_keys(window, "cmd-shift-z")
+  assert_eq(text(), "hello ")
+  press_keys(window, "cmd-shift-z")
+  assert_eq(text(), "hello world")
+  // 连续退格合并
+  clock.val += 2000.0
+  for _ in 0..<3 {
+    press_keys(window, "backspace")
+  }
+  assert_eq(text(), "hello wo")
+  press_keys(window, "cmd-z")
+  assert_eq(text(), "hello world")
+  assert_eq(input.read(app).selected_range(), (11, 11))
+  // 输入法组字：预编辑的每次变化不单独记步
+  clock.val += 2000.0
+  window.dispatch_ime_preedit("ni", Some((2, 2)))
+  window.dispatch_ime_preedit("ni hao", Some((6, 6)))
+  window.dispatch_ime_commit("你好")
+  assert_eq(text(), "hello world你好")
+  press_keys(window, "cmd-z")
+  assert_eq(text(), "hello world")
+  // 撤销后再编辑，重做历史作废
+  type_text(window, "!")
+  press_keys(window, "cmd-shift-z")
+  assert_eq(text(), "hello world!")
+}
+
+///|
+test "输入框：粘贴单独算一步撤销，不和前后的连续输入合并" {
+  let (app, window, input) = input_window()
+  let clock = Ref(0.0)
+  app.set_clock(() => clock.val)
+  type_text(window, "ab")
+  app.write_clipboard("CD")
+  press_keys(window, "cmd-v")
+  type_text(window, "ef")
+  press_keys(window, "cmd-z")
+  assert_eq(input.read(app).text(), "abCD")
+  press_keys(window, "cmd-z")
+  assert_eq(input.read(app).text(), "ab")
 }

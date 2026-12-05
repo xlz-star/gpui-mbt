@@ -148,8 +148,12 @@ pub fn Keystroke::matches(self : Keystroke, event : Keystroke) -> Bool {
   if self.key == event.key && self.modifiers == event.modifiers {
     return true
   }
+  // 按输入字符匹配只用于 Shift 打出来的符号（`=` 键打出 `+`），此时忽略 Shift；
+  // 字符就是按键本身时（`cmd-z` 的 `z`）必须连 Shift 一起精确匹配，否则
+  // `cmd-z` 会被 `cmd-shift-z` 的绑定截走
   match event.key_char {
     Some(ch) =>
+      ch != event.key &&
       ch == self.key &&
       self.modifiers.control == event.modifiers.control &&
       self.modifiers.alt == event.modifiers.alt &&

@@ -7,4 +7,5 @@ import {
   "moonbitlang/core/hashmap",
   "moonbitlang/core/hashset",
   "moonbit-community/unicode-segmentation" @segmentation,
+  "moonbitlang/core/bench",
 }

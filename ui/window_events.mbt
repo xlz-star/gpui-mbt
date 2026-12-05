@@ -147,6 +147,20 @@ pub fn Window::insert_hitbox(
 }
 
 ///|
+fn Window::count_click(self : Window, e : MouseDownEvent) -> Unit {
+  let now = self.app.now()
+  self.click_count = match self.last_down {
+    Some((t, p, button)) if button == e.button &&
+      now - t <= double_click_interval &&
+      (p.x - e.position.x).abs() <= double_click_distance &&
+      (p.y - e.position.y).abs() <= double_click_distance =>
+      self.click_count + 1
+    _ => 1
+  }
+  self.last_down = Some((now, e.position, e.button))
+}
+
+///|
 /// 鼠标是否在命中区域上（没有被上层不透明区域挡住）。
 pub fn Window::is_hovered(self : Window, hitbox : HitboxId) -> Bool {
   self.hovered.contains(hitbox.0)
@@ -226,6 +240,9 @@ pub fn Window::dispatch_mouse_event(self : Window, event : MouseEvent) -> Unit {
     self.update_hover()
     self.propagate = true
     self.focus_taken = false
+    if event is Down(e) {
+      self.count_click(e)
+    }
     // 分发过程中不会重绘，监听者列表不会变；拷贝一份以防监听者自己调用 draw
     let listeners = self.mouse_listeners.copy()
     for listener in listeners {

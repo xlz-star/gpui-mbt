@@ -22,3 +22,8 @@ void gpui_mbt_macos_configure_layer(uint64_t ns_view, double r, double g,
   }
   CGColorRelease(color);
 }
+
+// 与窗口库的 `ControlFlow::WaitUntil` 同一时间基（CFAbsoluteTime，毫秒）。
+double gpui_mbt_macos_now_ms(void) {
+  return CFAbsoluteTimeGetCurrent() * 1000.0;
+}

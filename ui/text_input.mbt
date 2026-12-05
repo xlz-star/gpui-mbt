@@ -46,6 +46,33 @@ pub let input_cut : Action = action("input::cut")
 pub let input_paste : Action = action("input::paste")
 
 ///|
+pub let input_word_left : Action = action("input::word_left")
+
+///|
+pub let input_word_right : Action = action("input::word_right")
+
+///|
+pub let input_select_word_left : Action = action("input::select_word_left")
+
+///|
+pub let input_select_word_right : Action = action("input::select_word_right")
+
+///|
+pub let input_delete_word_left : Action = action("input::delete_word_left")
+
+///|
+pub let input_delete_word_right : Action = action("input::delete_word_right")
+
+///|
+pub let input_delete_to_start : Action = action("input::delete_to_start")
+
+///|
+pub let input_undo : Action = action("input::undo")
+
+///|
+pub let input_redo : Action = action("input::redo")
+
+///|
 /// 输入框的默认按键（macOS 习惯），`App::new` 自动登记；之后登记的同名绑定优先。
 fn text_input_bindings() -> Array[KeyBinding] {
   let context = "TextInput"
@@ -68,6 +95,15 @@ fn text_input_bindings() -> Array[KeyBinding] {
     ("cmd-c", input_copy),
     ("cmd-x", input_cut),
     ("cmd-v", input_paste),
+    ("alt-left", input_word_left),
+    ("alt-right", input_word_right),
+    ("alt-shift-left", input_select_word_left),
+    ("alt-shift-right", input_select_word_right),
+    ("alt-backspace", input_delete_word_left),
+    ("alt-delete", input_delete_word_right),
+    ("cmd-backspace", input_delete_to_start),
+    ("cmd-z", input_undo),
+    ("cmd-shift-z", input_redo),
   ].map(entry => KeyBinding::new(entry.0, entry.1, context~))
 }
 
@@ -93,7 +129,43 @@ struct TextInput {
   mut bounds : @scene.Bounds
   /// 内容比输入框宽时向左滚动的距离
   mut scroll_x : Float
+  // ---- 光标闪烁 ----
+  /// 闪烁的起点：最近一次编辑、移动光标或获得焦点的时间，之后先亮半个周期
+  mut blink_epoch : Double
+  mut was_focused : Bool
+  // ---- 撤销 / 重做 ----
+  undo_stack : Array[EditSnapshot]
+  redo_stack : Array[EditSnapshot]
+  /// 上一次可合并的编辑：种类、编辑后的光标、时间
+  mut last_edit : (EditKind, Int32, Double)?
 }
+
+///|
+/// 撤销栈里保存的状态。
+priv struct EditSnapshot {
+  content : String
+  selected : (Int32, Int32)
+  reversed : Bool
+}
+
+///|
+/// 连续的同类编辑合并成一步撤销（macOS 习惯：连续输入、连续删除各算一步）。
+#derive(Eq)
+priv enum EditKind {
+  Typing
+  Deleting
+}
+
+///|
+/// 两次编辑相隔超过这个时间（毫秒）就不再合并。
+let edit_coalesce_interval : Double = 1000.0
+
+///|
+let max_undo : Int32 = 200
+
+///|
+/// 光标亮、灭各持续的时间（毫秒）。
+let caret_blink_interval : Double = 500.0
 
 ///|
 pub fn TextInput::new(
@@ -111,6 +183,11 @@ pub fn TextInput::new(
     layout: None,
     bounds: @scene.Bounds::new(0.0, 0.0, 0.0, 0.0),
     scroll_x: 0.0,
+    blink_epoch: 0.0,
+    was_focused: false,
+    undo_stack: [],
+    redo_stack: [],
+    last_edit: None,
   }
 }
 
@@ -126,12 +203,13 @@ pub fn TextInput::set_text(
   text : String,
   cx : Context[TextInput],
 ) -> Unit {
+  self.record_edit(None, 0, 0, cx.app().now())
   self.content = single_line(text)
   let end = self.content.length()
   self.selected = (end, end)
   self.reversed = false
   self.marked = None
-  cx.notify()
+  self.changed(cx)
 }
 
 ///|
@@ -147,6 +225,77 @@ pub fn TextInput::selected_range(self : TextInput) -> (Int32, Int32) {
 ///|
 pub fn TextInput::marked_range(self : TextInput) -> (Int32, Int32)? {
   self.marked
+}
+
+///|
+/// 状态有变化：光标重新开始闪烁（先亮），并通知重绘。
+fn TextInput::changed(self : TextInput, cx : Context[TextInput]) -> Unit {
+  self.blink_epoch = cx.app().now()
+  cx.notify()
+}
+
+///|
+fn TextInput::snapshot(self : TextInput) -> EditSnapshot {
+  { content: self.content, selected: self.selected, reversed: self.reversed, }
+}
+
+///|
+/// 编辑 [`start`, `end`) 之前调用：需要时把当前状态压进撤销栈。`kind` 相同、
+/// 紧接着上一次编辑的位置、且间隔不长时合并进上一步。
+fn TextInput::record_edit(
+  self : TextInput,
+  kind : EditKind?,
+  start : Int32,
+  end : Int32,
+  now : Double,
+) -> Unit {
+  let coalesce = match (kind, self.last_edit) {
+    (Some(k), Some((last, at, time))) =>
+      k == last &&
+      now - time <= edit_coalesce_interval &&
+      (match k {
+        Typing => start == at
+        Deleting => end == at || start == at
+      })
+    _ => false
+  }
+  if !coalesce {
+    self.undo_stack.push(self.snapshot())
+    if self.undo_stack.length() > max_undo {
+      self.undo_stack.remove(0) |> ignore
+    }
+  }
+  self.redo_stack.clear()
+}
+
+///|
+fn TextInput::restore(
+  self : TextInput,
+  snapshot : EditSnapshot,
+  cx : Context[TextInput],
+) -> Unit {
+  self.content = snapshot.content
+  self.selected = snapshot.selected
+  self.reversed = snapshot.reversed
+  self.marked = None
+  self.last_edit = None
+  self.changed(cx)
+}
+
+///|
+/// 撤销上一步编辑；没有可撤销的编辑时不做任何事。
+pub fn TextInput::undo(self : TextInput, cx : Context[TextInput]) -> Unit {
+  guard self.undo_stack.pop() is Some(snapshot) else { return }
+  self.redo_stack.push(self.snapshot())
+  self.restore(snapshot, cx)
+}
+
+///|
+/// 重做上一步被撤销的编辑。
+pub fn TextInput::redo(self : TextInput, cx : Context[TextInput]) -> Unit {
+  guard self.redo_stack.pop() is Some(snapshot) else { return }
+  self.undo_stack.push(self.snapshot())
+  self.restore(snapshot, cx)
 }
 
 ///|
@@ -166,7 +315,7 @@ fn TextInput::move_to(
 ) -> Unit {
   self.selected = (offset, offset)
   self.reversed = false
-  cx.notify()
+  self.changed(cx)
 }
 
 ///|
@@ -187,7 +336,7 @@ fn TextInput::select_to(
     self.reversed = !self.reversed
   }
   if (self.selected, self.reversed) != before {
-    cx.notify()
+    self.changed(cx)
   }
 }
 
@@ -223,12 +372,28 @@ pub fn TextInput::replace_text_in_range(
 ) -> Unit {
   let text = single_line(text)
   let (start, end) = self.target_range(range)
+  let now = cx.app().now()
+  // 预编辑区里的修改属于同一次输入法组字，组字开始时已经记过一步
+  let kind : EditKind? = if self.marked is Some(_) {
+    None
+  } else {
+    let kind : EditKind? = if start == end && !text.is_empty() {
+      Some(Typing)
+    } else if start != end && text.is_empty() {
+      Some(Deleting)
+    } else {
+      None
+    }
+    self.record_edit(kind, start, end, now)
+    kind
+  }
   self.content = splice(self.content, start, end, text)
   let cursor = start + text.length()
   self.selected = (cursor, cursor)
   self.reversed = false
   self.marked = None
-  cx.notify()
+  self.last_edit = kind.map(k => (k, cursor, now))
+  self.changed(cx)
 }
 
 ///|
@@ -242,6 +407,11 @@ pub fn TextInput::replace_and_mark_text_in_range(
 ) -> Unit {
   let text = single_line(text)
   let (start, end) = self.target_range(range)
+  if self.marked is None {
+    // 组字开始：整段组字结果作为一步撤销
+    self.record_edit(None, start, end, cx.app().now())
+    self.last_edit = None
+  }
   self.content = splice(self.content, start, end, text)
   let len = text.length()
   self.marked = if len == 0 { None } else { Some((start, start + len)) }
@@ -253,7 +423,7 @@ pub fn TextInput::replace_and_mark_text_in_range(
     None => (start + len, start + len)
   }
   self.reversed = false
-  cx.notify()
+  self.changed(cx)
 }
 
 ///|
@@ -278,25 +448,19 @@ fn TextInput::right(self : TextInput, cx : Context[TextInput]) -> Unit {
 
 ///|
 fn TextInput::backspace(self : TextInput, cx : Context[TextInput]) -> Unit {
-  if self.selected.0 == self.selected.1 {
-    self.select_to(previous_boundary(self.content, self.cursor_offset()), cx)
-  }
-  self.replace_text_in_range(Some(self.selected), "", cx)
+  self.delete_to(previous_boundary(self.content, self.cursor_offset()), cx)
 }
 
 ///|
 fn TextInput::delete(self : TextInput, cx : Context[TextInput]) -> Unit {
-  if self.selected.0 == self.selected.1 {
-    self.select_to(next_boundary(self.content, self.cursor_offset()), cx)
-  }
-  self.replace_text_in_range(Some(self.selected), "", cx)
+  self.delete_to(next_boundary(self.content, self.cursor_offset()), cx)
 }
 
 ///|
 fn TextInput::select_all(self : TextInput, cx : Context[TextInput]) -> Unit {
   self.selected = (0, self.content.length())
   self.reversed = false
-  cx.notify()
+  self.changed(cx)
 }
 
 ///|
@@ -323,8 +487,45 @@ fn TextInput::cut(self : TextInput, cx : Context[TextInput]) -> Unit {
 ///|
 fn TextInput::paste(self : TextInput, cx : Context[TextInput]) -> Unit {
   if cx.app().read_clipboard() is Some(text) {
+    // 粘贴单独算一步撤销，不和前后的连续输入合并
+    self.last_edit = None
     self.replace_text_in_range(None, text, cx)
+    self.last_edit = None
   }
+}
+
+///|
+/// 删除光标到 `target` 之间的文字（有选区时删除选区）。直接按范围删除、不先
+/// 改选区，撤销时恢复的是删除前的光标位置。
+fn TextInput::delete_to(
+  self : TextInput,
+  target : Int32,
+  cx : Context[TextInput],
+) -> Unit {
+  let (start, end) = self.selected
+  let range = if start != end {
+    (start, end)
+  } else if target < start {
+    (target, start)
+  } else {
+    (start, target)
+  }
+  if range.0 != range.1 {
+    self.replace_text_in_range(Some(range), "", cx)
+  }
+}
+
+///|
+/// 选中 `offset` 处的词（双击）；在空白或标点上时选中那一段。
+fn TextInput::select_word_at(
+  self : TextInput,
+  offset : Int32,
+  cx : Context[TextInput],
+) -> Unit {
+  let (start, end) = word_range_at(self.content, offset)
+  self.selected = (start, end)
+  self.reversed = false
+  self.changed(cx)
 }
 
 ///|
@@ -412,6 +613,58 @@ pub impl Render for TextInput with fn render(self, _window, cx) {
     cx.handler((this, _, cx) => this.select_to(this.content.length(), cx)),
   )
   .on_action(input_select_all, cx.handler((this, _, cx) => this.select_all(cx)))
+  .on_action(
+    input_word_left,
+    cx.handler((this, _, cx) => {
+      let (start, end) = this.selected
+      if start == end {
+        this.move_to(word_start_before(this.content, start), cx)
+      } else {
+        this.move_to(start, cx)
+      }
+    }),
+  )
+  .on_action(
+    input_word_right,
+    cx.handler((this, _, cx) => {
+      let (start, end) = this.selected
+      if start == end {
+        this.move_to(word_end_after(this.content, end), cx)
+      } else {
+        this.move_to(end, cx)
+      }
+    }),
+  )
+  .on_action(
+    input_select_word_left,
+    cx.handler((this, _, cx) => {
+      this.select_to(word_start_before(this.content, this.cursor_offset()), cx)
+    }),
+  )
+  .on_action(
+    input_select_word_right,
+    cx.handler((this, _, cx) => {
+      this.select_to(word_end_after(this.content, this.cursor_offset()), cx)
+    }),
+  )
+  .on_action(
+    input_delete_word_left,
+    cx.handler((this, _, cx) => {
+      this.delete_to(word_start_before(this.content, this.cursor_offset()), cx)
+    }),
+  )
+  .on_action(
+    input_delete_word_right,
+    cx.handler((this, _, cx) => {
+      this.delete_to(word_end_after(this.content, this.cursor_offset()), cx)
+    }),
+  )
+  .on_action(
+    input_delete_to_start,
+    cx.handler((this, _, cx) => this.delete_to(0, cx)),
+  )
+  .on_action(input_undo, cx.handler((this, _, cx) => this.undo(cx)))
+  .on_action(input_redo, cx.handler((this, _, cx) => this.redo(cx)))
   .on_action(input_copy, cx.handler((this, _, cx) => this.copy(cx)))
   .on_action(input_cut, cx.handler((this, _, cx) => this.cut(cx)))
   .on_action(input_paste, cx.handler((this, _, cx) => this.paste(cx)))
@@ -526,17 +779,29 @@ impl Element for TextInputElement with fn paint(self, bounds, window) {
       )
     }
     if focused && start == end {
-      window.paint_quad(
-        @scene.Bounds::new(
-          state.x_for_index(state.cursor_offset()),
-          bounds.y,
-          cursor_width,
-          bounds.height,
-        ),
-        background=@scene.rgb(0x2563EBU),
+      // 编辑或移动光标后先亮半个周期，之后亮灭交替；到下一次切换时重绘
+      let now = app.now()
+      if !state.was_focused {
+        state.blink_epoch = now
+      }
+      let phase = ((now - state.blink_epoch) / caret_blink_interval).floor()
+      if phase.to_int() % 2 == 0 {
+        window.paint_quad(
+          @scene.Bounds::new(
+            state.x_for_index(state.cursor_offset()),
+            bounds.y,
+            cursor_width,
+            bounds.height,
+          ),
+          background=@scene.rgb(0x2563EBU),
+        )
+      }
+      window.request_frame_at(
+        state.blink_epoch + (phase + 1.0) * caret_blink_interval,
       )
     }
   })
+  state.was_focused = focused
   window.handle_input(state.focus, {
     replace_text: (range, text) => {
       input.update(app, (this, cx) => {
@@ -557,12 +822,19 @@ impl Element for TextInputElement with fn paint(self, bounds, window) {
     match event {
       Down(e) if e.button is Left && window.is_hovered(hitbox) =>
         input.update(app, (this, cx) => {
-          this.selecting = true
           let index = this.index_for_mouse(e.position)
-          if e.modifiers.shift {
-            this.select_to(index, cx)
-          } else {
-            this.move_to(index, cx)
+          match window.click_count() {
+            // 双击选词，三击全选
+            2 => this.select_word_at(index, cx)
+            n if n >= 3 => this.select_all(cx)
+            _ => {
+              this.selecting = true
+              if e.modifiers.shift {
+                this.select_to(index, cx)
+              } else {
+                this.move_to(index, cx)
+              }
+            }
           }
         })
       Move(e) if input.read(app).selecting =>
@@ -632,4 +904,76 @@ fn next_boundary(text : String, offset : Int32) -> Int32 {
     }
   }
   text.length()
+}
+
+///|
+/// 词段（UAX #29）：(起点, 终点, 是否是词)。只含空白或标点的段不算词。
+fn word_segments(text : String) -> Array[(Int32, Int32, Bool)] {
+  let segments = []
+  let mut offset = 0
+  for segment in @segmentation.word_segments(text[:]).iter() {
+    let end = offset + segment.length()
+    segments.push((offset, end, segment.iter().any(is_word_char)))
+    offset = end
+  }
+  segments
+}
+
+///|
+/// 不是空白、也不是 ASCII 或常见全角 / CJK 标点的字符。
+fn is_word_char(c : Char) -> Bool {
+  if c.is_whitespace() || c.is_ascii_punctuation() || c.is_control() {
+    return false
+  }
+  let code = c.to_int()
+  !((code >= 0x2000 && code <= 0x206F) ||
+  (code >= 0x3000 && code <= 0x303F) ||
+  (code >= 0xFF00 && code <= 0xFF0F) ||
+  (code >= 0xFF1A && code <= 0xFF20) ||
+  (code >= 0xFF3B && code <= 0xFF40) ||
+  (code >= 0xFF5B && code <= 0xFF65))
+}
+
+///|
+/// `offset` 之前最近的词的起点（Option-左方向键）；前面没有词时为 0。
+fn word_start_before(text : String, offset : Int32) -> Int32 {
+  let mut result = 0
+  for segment in word_segments(text) {
+    let (start, _, is_word) = segment
+    if start >= offset {
+      break
+    }
+    if is_word {
+      result = start
+    }
+  }
+  result
+}
+
+///|
+/// `offset` 之后最近的词的终点（Option-右方向键）；后面没有词时为文本长度。
+fn word_end_after(text : String, offset : Int32) -> Int32 {
+  for segment in word_segments(text) {
+    let (_, end, is_word) = segment
+    if is_word && end > offset {
+      return end
+    }
+  }
+  text.length()
+}
+
+///|
+/// `offset` 所在的词段；在文本末尾时取最后一段。
+fn word_range_at(text : String, offset : Int32) -> (Int32, Int32) {
+  let segments = word_segments(text)
+  for segment in segments {
+    let (start, end, _) = segment
+    if offset >= start && offset < end {
+      return (start, end)
+    }
+  }
+  match segments.last() {
+    Some((start, end, _)) => (start, end)
+    None => (0, 0)
+  }
 }

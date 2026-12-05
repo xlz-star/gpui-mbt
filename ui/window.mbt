@@ -80,11 +80,17 @@ struct Window {
   mut focused : Int32?
   mut propagate : Bool
   mut focus_taken : Bool
+  /// 上一次按下鼠标的时间、位置和按键，用来数连击
+  mut last_down : (Double, Point, MouseButton)?
+  /// 当前这次按下是连续第几次点击（双击为 2）
+  mut click_count : Int32
   // ---- 重绘调度 ----
   mut dirty : Bool
   mut on_invalidate : (() -> Unit)?
   mut root : (() -> AnyElement)?
   mut last_frame : (Float, Float, Float)
+  /// 本帧绘制时请求的下一帧时间（`App::now` 的时间基）
+  mut next_frame_at : Double?
 }
 
 ///|
@@ -126,10 +132,13 @@ pub fn Window::new(app : App) -> Window {
     focused: None,
     propagate: true,
     focus_taken: false,
+    last_down: None,
+    click_count: 0,
     dirty: true,
     on_invalidate: None,
     root: None,
     last_frame: (0.0, 0.0, 0.0),
+    next_frame_at: None,
   }
   app.windows.push(window)
   window
@@ -139,6 +148,48 @@ pub fn Window::new(app : App) -> Window {
 pub fn Window::app(self : Window) -> App {
   self.app
 }
+
+///|
+/// 请求在 `at`（`App::now` 的时间，毫秒）时重绘一次，例如光标闪烁、动画。
+/// 只在本帧有效：到时重绘后，还需要继续的元素在绘制时再次请求。
+pub fn Window::request_frame_at(self : Window, at : Double) -> Unit {
+  self.next_frame_at = match self.next_frame_at {
+    Some(t) if t <= at => Some(t)
+    _ => Some(at)
+  }
+}
+
+///|
+/// 最近一次绘制请求的下一帧时间；平台层据此定时唤醒。
+pub fn Window::next_frame_at(self : Window) -> Double? {
+  self.next_frame_at
+}
+
+///|
+/// 到了请求的时间时把窗口标脏，返回是否标脏。平台层在事件循环空闲前调用。
+pub fn Window::advance_time(self : Window) -> Bool {
+  match self.next_frame_at {
+    Some(t) if self.app.now() >= t => {
+      self.next_frame_at = None
+      self.refresh()
+      true
+    }
+    _ => false
+  }
+}
+
+///|
+/// 正在分发的鼠标按下是连续第几次点击：间隔不超过 `double_click_interval`
+/// 毫秒、位置相差不超过 `double_click_distance` 的同一按键算连击。
+pub fn Window::click_count(self : Window) -> Int32 {
+  self.click_count
+}
+
+///|
+let double_click_interval : Double = 500.0
+
+///|
+let double_click_distance : Float = 4.0
 
 ///|
 pub fn Window::scene(self : Window) -> @scene.Scene {
@@ -193,6 +244,8 @@ fn Window::draw_frame(
   // 绘制过程中再有通知，会把它重新标脏，下一帧继续重绘
   self.dirty = false
   self.last_frame = (width, height, scale)
+  // 需要定时重绘的元素在本帧绘制时重新请求
+  self.next_frame_at = None
   self.scene.clear()
   self.scale = scale
   self.begin_layout_frame()

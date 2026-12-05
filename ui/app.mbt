@@ -42,11 +42,15 @@ struct App {
   bindings : Array[KeyBinding]
   /// 剪贴板读写；默认只在进程内保存，平台层换成系统剪贴板
   mut clipboard : (() -> String?, (String) -> Unit)
+  /// 当前时间（毫秒，单调递增）；默认从创建 `App` 起算，平台层换成系统时钟，
+  /// 测试里可以换成假时钟
+  mut clock : () -> Double
 }
 
 ///|
 pub fn App::new() -> App {
   let memory : Ref[String?] = { val: None, }
+  let start = @bench.monotonic_clock_start()
   let app = {
     text_system: @text.TextSystem::new(),
     next_id: 0,
@@ -60,6 +64,7 @@ pub fn App::new() -> App {
     windows: [],
     bindings: [],
     clipboard: (() => memory.val, text => memory.val = Some(text)),
+    clock: () => @bench.monotonic_clock_end(start) / 1000.0,
   }
   app.bind_keys(text_input_bindings())
   app
@@ -73,6 +78,18 @@ pub fn App::set_clipboard(
   write : (String) -> Unit,
 ) -> Unit {
   self.clipboard = (read, write)
+}
+
+///|
+/// 当前时间（毫秒）。光标闪烁、连击判断和定时重绘都用它。
+pub fn App::now(self : App) -> Double {
+  (self.clock)()
+}
+
+///|
+/// 换掉时钟（平台层接入系统时钟，或测试里控制时间）。
+pub fn App::set_clock(self : App, clock : () -> Double) -> Unit {
+  self.clock = clock
 }
 
 ///|

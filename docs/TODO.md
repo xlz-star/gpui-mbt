@@ -138,7 +138,7 @@ Windows / Linux / Web 留好接口，后续再接。
   - chicle 不复用已删除节点的槽位：删除的节点超过 1024 且多于存活节点时整棵树重建
   - 插入元素后同一位置往后的节点都会错位，只能靠样式比较各自失效；需要按元素编号对应时再改
 
-### M5 文本输入 ✅（拼音实机输入待手动确认）
+### M5 文本输入 ✅
 
 - [x] `text`：`TextLayout::position_for_index` / `index_for_position`，光标位置和文本偏移（UTF-16）互换，支持多行和连字
 - [x] 单行 `TextInput` 实体：光标、选区（可反向）、按字形簇（`unicode-segmentation`）左右移动和删除，Home / End / Cmd-方向键，Shift 扩选，Cmd-A；内容超宽时横向滚动，光标保持可见；占位文字
@@ -149,7 +149,13 @@ Windows / Linux / Web 留好接口，后续再接。
 - [x] 输入框默认按键在 `App::new` 里登记到 `TextInput` 上下文，后登记的同名绑定优先
 - [x] 验收：待办 demo（`examples/todo`：输入框 + 添加按钮 + 可勾选、可删除的列表，回车添加）；12 个新测试覆盖偏移换算、编辑、剪贴板、预编辑与提交、候选框位置、鼠标定位与拖选、失焦、横向滚动和待办流程；离屏截图（`snapshot ... todo`）经由真实输入路径生成；真实窗口截图确认待办窗口正常显示、输入框打开即获得焦点
 - [x] 在真实窗口里用系统拼音输入法输入（computer use 后台按键）：`ni hao` 显示为带下划线的预编辑，空格选词得到“你好”，回车添加；勾选、删除、粘贴、Cmd-A / Cmd-X / Cmd-V、方向键加退格均正常
-- [ ] 光标闪烁、双击选词、按词移动（Option-方向键）、撤销 / 重做
+- [x] 定时重绘：`App` 带可替换的时钟（平台层用 CFAbsoluteTime，测试用假时钟），元素绘制时 `Window::request_frame_at` 请求下一帧，平台层按它设置 `ControlFlow::WaitUntil`
+- [x] 光标闪烁：编辑、移动或获得焦点后先亮 0.5 秒，之后亮灭交替；真实窗口里无输入时也会闪
+- [x] 双击选词、三击全选（`Window::click_count`，500 ms、4 像素内算连击）；词按 UAX #29 切分
+- [x] Option-方向键按词移动 / 扩选，Option-退格 / Option-Delete 删词，Cmd-退格删到开头
+- [x] 撤销 / 重做（Cmd-Z / Cmd-Shift-Z）：连续输入、连续删除各合并成一步（间隔 1 秒内且位置相接），一次输入法组字一步，粘贴单独一步
+- [x] 修按键匹配：按输入字符匹配原先忽略 Shift，平台层的 Cmd-Z（带 `key_char = "z"`）会被 `cmd-shift-z` 截走；现在只有 Shift 打出的符号（`=` 打出 `+`）才忽略 Shift
+- [ ] 中文按词移动：UAX #29 把每个汉字切成一段，没有词典分词
 - [ ] 输入法的 `DeleteSurrounding` 未处理；macOS 的 `unmarkText` 被窗口库转成空预编辑，会丢掉未提交的预编辑文字
 - [ ] 输入框外观写死在 `TextInput::render` 里，后续需要可定制的样式
 
