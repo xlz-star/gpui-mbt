@@ -70,12 +70,24 @@ pub(all) struct MonochromeSprite {
 }
 
 ///|
+/// 彩色精灵：直接画出图集彩色页里的 RGBA 图像（emoji 等），不着色。
+/// `bounds` 与 `tile` 尺寸一致，按 1:1 纹素对齐采样。
+#derive(Eq, Debug)
+pub(all) struct PolychromeSprite {
+  bounds : Bounds
+  content_mask : ContentMask
+  tile : AtlasTile
+}
+
+///|
 #derive(Eq, Debug)
 pub(all) enum PrimitiveKind {
   Shadow
   Quad
   /// 参数是精灵所用的图集页；不同页的精灵不能合批。
   MonochromeSprite(Int32)
+  /// 参数是所用的图集彩色页。
+  PolychromeSprite(Int32)
 }
 
 ///|
@@ -97,12 +109,13 @@ struct Scene {
   quads : Array[Quad]
   shadows : Array[Shadow]
   sprites : Array[MonochromeSprite]
+  polychrome_sprites : Array[PolychromeSprite]
   batches : Array[PrimitiveBatch]
 }
 
 ///|
 pub fn Scene::new() -> Scene {
-  { quads: [], shadows: [], sprites: [], batches: [], }
+  { quads: [], shadows: [], sprites: [], polychrome_sprites: [], batches: [], }
 }
 
 ///|
@@ -111,6 +124,7 @@ pub fn Scene::clear(self : Scene) -> Unit {
   self.quads.clear()
   self.shadows.clear()
   self.sprites.clear()
+  self.polychrome_sprites.clear()
   self.batches.clear()
 }
 
@@ -154,6 +168,22 @@ pub fn Scene::insert_sprite(self : Scene, sprite : MonochromeSprite) -> Unit {
 }
 
 ///|
+/// 追加一个彩色精灵；完全被遮罩裁掉的直接丢弃。
+pub fn Scene::insert_polychrome_sprite(
+  self : Scene,
+  sprite : PolychromeSprite,
+) -> Unit {
+  if sprite.bounds.intersect(sprite.content_mask.bounds).is_empty() {
+    return
+  }
+  self.push_batch(
+    PolychromeSprite(sprite.tile.page),
+    self.polychrome_sprites.length(),
+  )
+  self.polychrome_sprites.push(sprite)
+}
+
+///|
 pub fn Scene::quads(self : Scene) -> ArrayView[Quad] {
   self.quads[:]
 }
@@ -166,6 +196,11 @@ pub fn Scene::shadows(self : Scene) -> ArrayView[Shadow] {
 ///|
 pub fn Scene::sprites(self : Scene) -> ArrayView[MonochromeSprite] {
   self.sprites[:]
+}
+
+///|
+pub fn Scene::polychrome_sprites(self : Scene) -> ArrayView[PolychromeSprite] {
+  self.polychrome_sprites[:]
 }
 
 ///|

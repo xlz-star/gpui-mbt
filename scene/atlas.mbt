@@ -20,7 +20,7 @@ priv struct Shelf {
 
 ///|
 priv struct AtlasPage {
-  /// 单通道（覆盖率）像素，逐行紧密排列。
+  /// 像素逐行紧密排列：单通道页每像素 1 字节（覆盖率），彩色页 4 字节（RGBA）。
   pixels : FixedArray[Byte]
   shelves : Array[Shelf]
   mut next_y : Int32
@@ -29,7 +29,8 @@ priv struct AtlasPage {
 }
 
 ///|
-/// 单通道纹理图集，用来缓存字形等小图块。
+/// 纹理图集，用来缓存字形等小图块。单通道页放覆盖率（普通字形），彩色页放
+/// RGBA（sRGB 编码、非预乘，emoji 等），两组页各自编号。
 ///
 /// 每页是 `page_size` x `page_size` 的正方形，用货架算法分配；一页放满后新开一页。
 /// 图块之间留 1 纹素空隙，防止采样时串色。图集只在 CPU 侧保存像素，
@@ -37,6 +38,7 @@ priv struct AtlasPage {
 struct Atlas {
   page_size : Int32
   pages : Array[AtlasPage]
+  color_pages : Array[AtlasPage]
 }
 
 ///|
@@ -45,7 +47,7 @@ const TILE_GAP : Int32 = 1
 
 ///|
 pub fn Atlas::new(page_size~ : Int32 = 1024) -> Atlas {
-  { page_size, pages: [], }
+  { page_size, pages: [], color_pages: [], }
 }
 
 ///|
@@ -71,9 +73,26 @@ pub fn Atlas::page_pixels(self : Atlas, page : Int32) -> Bytes {
 }
 
 ///|
-fn AtlasPage::new(size : Int32) -> AtlasPage {
+pub fn Atlas::color_page_count(self : Atlas) -> Int32 {
+  self.color_pages.length()
+}
+
+///|
+/// 第 `page` 个彩色页的版本号。
+pub fn Atlas::color_page_version(self : Atlas, page : Int32) -> Int32 {
+  self.color_pages[page].version
+}
+
+///|
+/// 第 `page` 个彩色页像素（RGBA）的拷贝。
+pub fn Atlas::color_page_pixels(self : Atlas, page : Int32) -> Bytes {
+  Bytes::from_array(self.color_pages[page].pixels[:])
+}
+
+///|
+fn AtlasPage::new(size : Int32, bytes_per_pixel : Int32) -> AtlasPage {
   {
-    pixels: FixedArray::make(size * size, b'\x00'),
+    pixels: FixedArray::make(size * size * bytes_per_pixel, b'\x00'),
     shelves: [],
     next_y: 0,
     version: 0,
@@ -117,15 +136,39 @@ pub fn Atlas::insert(
   height : Int32,
   data : BytesView,
 ) -> AtlasTile? {
+  insert_into(self.pages, self.page_size, 1, width, height, data)
+}
+
+///|
+/// 放入 `width` x `height` 的 RGBA 图像（每像素 4 字节，逐行紧密排列），
+/// 返回的图块位于彩色页。
+pub fn Atlas::insert_color(
+  self : Atlas,
+  width : Int32,
+  height : Int32,
+  data : BytesView,
+) -> AtlasTile? {
+  insert_into(self.color_pages, self.page_size, 4, width, height, data)
+}
+
+///|
+fn insert_into(
+  pages : Array[AtlasPage],
+  page_size : Int32,
+  bytes_per_pixel : Int32,
+  width : Int32,
+  height : Int32,
+  data : BytesView,
+) -> AtlasTile? {
   if width <= 0 ||
     height <= 0 ||
-    width + TILE_GAP > self.page_size ||
-    height + TILE_GAP > self.page_size {
+    width + TILE_GAP > page_size ||
+    height + TILE_GAP > page_size {
     return None
   }
   let mut found : (Int32, Int32, Int32)? = None
-  for i, page in self.pages {
-    if page.allocate(self.page_size, width, height) is Some((x, y)) {
+  for i, page in pages {
+    if page.allocate(page_size, width, height) is Some((x, y)) {
       found = Some((i, x, y))
       break
     }
@@ -133,20 +176,21 @@ pub fn Atlas::insert(
   let (index, x, y) = match found {
     Some(slot) => slot
     None => {
-      let page = AtlasPage::new(self.page_size)
-      self.pages.push(page)
+      let page = AtlasPage::new(page_size, bytes_per_pixel)
+      pages.push(page)
       // 新页一定放得下：尺寸已在开头检查过
-      guard page.allocate(self.page_size, width, height) is Some((x, y)) else {
+      guard page.allocate(page_size, width, height) is Some((x, y)) else {
         return None
       }
-      (self.pages.length() - 1, x, y)
+      (pages.length() - 1, x, y)
     }
   }
-  let page = self.pages[index]
+  let page = pages[index]
+  let row_bytes = width * bytes_per_pixel
   for row in 0..<height {
-    let dst = (y + row) * self.page_size + x
-    let src = row * width
-    for col in 0..<width {
+    let dst = ((y + row) * page_size + x) * bytes_per_pixel
+    let src = row * row_bytes
+    for col in 0..<row_bytes {
       page.pixels[dst + col] = data[src + col]
     }
   }

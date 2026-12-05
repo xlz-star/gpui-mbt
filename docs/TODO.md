@@ -79,7 +79,8 @@ Windows / Linux / Web 留好接口，后续再接。
 | 首次绘制（光栅化进图集） | 约 8 ms |
 | 再次绘制（字形已在图集中） | 约 0.9 ms |
 
-- [ ] 彩色字形（emoji）：需要 PolychromeSprite 管线和 RGBA 图集，目前跳过不画
+- [x] 彩色 emoji：`PolychromeSprite` 图元 + 彩色精灵管线，图集增加 RGBA 页（sRGB 编码、非预乘）；Apple Color Emoji（sbix，约 190 MB）在文本里第一次出现 emoji 时才加载（debug 约 90 ms）；肤色修饰、国旗、ZWJ 序列由塑形合成；真实窗口粘贴验证
+  - moon_swash 把 sbix 位图左下角原点的 `originOffsetY` 当成了顶边，emoji 会画到基线下面；文字层对彩色位图按 `top + height` 换算（应提给上游）
 - [ ] 从右到左文字：自己的折行只处理从左到右的字形顺序
 - [ ] 小字号偏紧：截图里 12px 英文字距看起来偏小，怀疑是 SF 可变字体没有按字号设置 `opsz` 轴（未核实）
 

@@ -58,3 +58,21 @@ test "不同图集页的精灵不合批" {
     { kind: MonochromeSprite(1), start: 2, len: 1, },
   ])
 }
+
+///|
+test "图集彩色页：RGBA 图块按 4 字节像素写入，和单通道页各自编号" {
+  let atlas = @scene.Atlas::new(page_size=8)
+  let mono = atlas.insert(1, 1, b"\x7F"[:]).unwrap()
+  let color = atlas
+    .insert_color(2, 1, b"\x01\x02\x03\x04\x05\x06\x07\x08"[:])
+    .unwrap()
+  assert_eq(mono.page, 0)
+  assert_eq(color.page, 0)
+  assert_eq(atlas.page_count(), 1)
+  assert_eq(atlas.color_page_count(), 1)
+  let pixels = atlas.color_page_pixels(0)
+  assert_eq(pixels.length(), 8 * 8 * 4)
+  let at = (color.y * 8 + color.x) * 4
+  assert_eq(pixels[at:at + 8].to_owned(), b"\x01\x02\x03\x04\x05\x06\x07\x08")
+  assert_eq(atlas.color_page_version(0), 1)
+}

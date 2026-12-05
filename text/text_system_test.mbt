@@ -122,3 +122,28 @@ test "光标位置：换行符后的偏移在下一行行首，按 y 选行" {
   assert_eq(layout.index_for_position(1000.0, 25.0), 6)
   assert_eq(layout.index_for_position(-1.0, 25.0), 4)
 }
+
+///|
+test "彩色 emoji：字体在第一次遇到 emoji 时才加载，emoji 画成彩色精灵、文字仍是单色精灵" {
+  let text = system_text()
+  let fonts_before = text.font_count()
+  let style = @text.TextStyle::new(font_size=20.0, line_height=24.0)
+  text.layout("没有表情 plain", style) |> ignore
+  assert_eq(text.font_count(), fonts_before)
+  let layout = text.layout("好👍", style)
+  assert_true(text.font_count() > fonts_before)
+  let scene = @scene.Scene::new()
+  let atlas = @scene.Atlas::new()
+  text.paint(layout, scene, atlas, 0.0, 0.0, 2.0, @scene.rgb(0x000000U))
+  assert_eq(scene.sprites().length(), 1)
+  assert_eq(scene.polychrome_sprites().length(), 1)
+  assert_eq(atlas.page_count(), 1)
+  assert_eq(atlas.color_page_count(), 1)
+  // emoji 和汉字差不多高，按设备像素光栅化
+  let emoji = scene.polychrome_sprites()[0].bounds
+  assert_true(emoji.height >= 30.0 && emoji.height <= 50.0)
+  // 和同一行的汉字上下对齐：竖直中心相差不到 8 个设备像素
+  let han = scene.sprites()[0].bounds
+  let center = (b : @scene.Bounds) => b.y + b.height / 2.0
+  assert_true((center(emoji) - center(han)).abs() < 8.0)
+}

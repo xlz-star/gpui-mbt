@@ -150,3 +150,37 @@ test "离屏渲染：圆角内容遮罩裁掉角上的像素，圆弧处按覆�
   let (r, _, _) = pixel(rgba, 32, 3, 3)
   assert_true(r > 0 && r < 0xFF)
 }
+
+///|
+test "离屏渲染：彩色精灵按非预乘 RGBA 原样混合，受内容遮罩限制" {
+  let atlas = @scene.Atlas::new(page_size=64)
+  // 2x1 图块：左边纯红不透明，右边 50% 透明的绿
+  let tile = atlas
+    .insert_color(2, 1, b"\xFF\x00\x00\xFF\x00\xFF\x00\x80"[:])
+    .unwrap()
+  let scene = @scene.Scene::new()
+  scene.insert_polychrome_sprite({
+    bounds: @scene.Bounds::new(4.0, 4.0, 2.0, 1.0),
+    content_mask: @scene.unmasked,
+    tile,
+  })
+  // 同一图块再画一次，但遮罩只露出左边一个像素
+  scene.insert_polychrome_sprite({
+    bounds: @scene.Bounds::new(4.0, 8.0, 2.0, 1.0),
+    content_mask: @scene.ContentMask::new(
+      @scene.Bounds::new(0.0, 0.0, 5.0, 16.0),
+    ),
+    tile,
+  })
+  let rgba = @gpu.render_offscreen(
+    scene,
+    atlas,
+    @scene.rgb(0x000000U),
+    16U,
+    16U,
+  )
+  assert_true(near(pixel(rgba, 16, 4, 4), (0xFF, 0, 0)))
+  assert_true(near(pixel(rgba, 16, 5, 4), (0, 0x80, 0)))
+  assert_true(near(pixel(rgba, 16, 4, 8), (0xFF, 0, 0)))
+  assert_true(near(pixel(rgba, 16, 5, 8), (0, 0, 0)))
+}

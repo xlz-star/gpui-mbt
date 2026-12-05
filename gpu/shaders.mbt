@@ -46,11 +46,20 @@ let shaders_wgsl : String =
   #|  tile: vec4<f32>,
   #|}
   #|
+  #|struct PolySprite {
+  #|  bounds: vec4<f32>,
+  #|  content_mask: vec4<f32>,
+  #|  mask_radii: vec4<f32>,
+  #|  tile: vec4<f32>,
+  #|}
+  #|
   #|@group(0) @binding(1) var<storage, read> b_quads: array<Quad>;
   #|@group(0) @binding(2) var<storage, read> b_shadows: array<Shadow>;
   #|@group(0) @binding(3) var<storage, read> b_sprites: array<Sprite>;
+  #|@group(0) @binding(4) var<storage, read> b_poly_sprites: array<PolySprite>;
   #|
-  #|// 单色精灵的图集页：单通道覆盖率纹理。精灵与纹素 1:1 对齐，用 textureLoad 直接取值
+  #|// 精灵的图集页：单色精灵用单通道覆盖率纹理，彩色精灵用 RGBA 纹理（sRGB 编码、
+  #|// 非预乘）。精灵与纹素 1:1 对齐，用 textureLoad 直接取值
   #|@group(1) @binding(0) var t_atlas: texture_2d<f32>;
   #|
   #|const PI: f32 = 3.1415926;
@@ -261,4 +270,28 @@ let shaders_wgsl : String =
   #|  }
   #|  let coverage = textureLoad(t_atlas, vec2<i32>(floor(input.texel)), 0).r;
   #|  return vec4<f32>(sprite.color.rgb, sprite.color.a * coverage * mask);
+  #|}
+  #|
+  #|// ---- Polychrome sprite ----
+  #|
+  #|@vertex
+  #|fn vs_poly_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) instance_id: u32) -> SpriteVarying {
+  #|  let unit = unit_vertex(vertex_id);
+  #|  let sprite = b_poly_sprites[instance_id];
+  #|  var out: SpriteVarying;
+  #|  out.position = to_device_position(unit, sprite.bounds);
+  #|  out.sprite_id = instance_id;
+  #|  out.texel = sprite.tile.xy + unit * sprite.tile.zw;
+  #|  return out;
+  #|}
+  #|
+  #|@fragment
+  #|fn fs_poly_sprite(input: SpriteVarying) -> @location(0) vec4<f32> {
+  #|  let sprite = b_poly_sprites[input.sprite_id];
+  #|  let mask = mask_coverage(input.position.xy, sprite.content_mask, sprite.mask_radii);
+  #|  if (mask <= 0.0) {
+  #|    return vec4<f32>(0.0);
+  #|  }
+  #|  let color = textureLoad(t_atlas, vec2<i32>(floor(input.texel)), 0);
+  #|  return vec4<f32>(color.rgb, color.a * mask);
   #|}

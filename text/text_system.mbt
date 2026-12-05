@@ -165,11 +165,13 @@ pub fn TextLayout::index_for_position(
 }
 
 ///|
-/// 字形在图集里的位置，以及相对绘制原点的偏移（设备像素）。
+/// 字形在图集里的位置，以及相对绘制原点的偏移（设备像素）。`color` 为真时
+/// 图块在图集的彩色页（emoji 等彩色字形），绘制时不着色。
 priv struct GlyphTile {
   tile : @scene.AtlasTile
   left : Int32
   top : Int32
+  color : Bool
 }
 
 ///|
@@ -185,6 +187,9 @@ struct TextSystem {
   glyphs : @hashmap.HashMap[@cosmic.CacheKey, GlyphTile?]
   shapes : FrameCache[ShapeKey, Array[ShapedLine]]
   layouts : FrameCache[LayoutKey, TextLayout]
+  /// 彩色 emoji 字体的路径。字体很大（macOS 上约 190 MB），文本里第一次出现
+  /// emoji 时才加载
+  mut emoji_font : String?
 }
 
 ///|
@@ -196,6 +201,7 @@ pub fn TextSystem::new() -> TextSystem {
     glyphs: @hashmap.HashMap([]),
     shapes: FrameCache::new(),
     layouts: FrameCache::new(),
+    emoji_font: None,
   }
 }
 
@@ -250,6 +256,10 @@ fn TextSystem::shape(
   text : String,
   style : TextStyle,
 ) -> Array[ShapedLine] {
+  if self.emoji_font is Some(path) && contains_emoji(text) {
+    self.emoji_font = None
+    self.load_font_file(path) |> ignore
+  }
   let buffer = @cosmic.Buffer::new(
       @cosmic.Metrics::new(style.font_size, style.line_height),
     )
@@ -359,16 +369,26 @@ fn TextSystem::glyph_tile(
     return cached
   }
   let tile = match self.scaler.get_image_uncached(self.font_system, key) {
-    // 彩色字形（emoji 等）要走彩色精灵管线，目前不绘制
-    Some(image) if image.content() is Mask => {
+    Some(image) => {
       let placement = image.placement()
       let width = placement.width.reinterpret_as_int()
       let height = placement.height.reinterpret_as_int()
-      atlas
-      .insert(width, height, image.data()[:])
-      .map(tile => { tile, left: placement.left, top: placement.top, })
+      let (tile, color) = match image.content() {
+        Mask => (atlas.insert(width, height, image.data()[:]), false)
+        // emoji 等彩色字形：RGBA（sRGB 编码、非预乘）放进彩色页
+        Color => (atlas.insert_color(width, height, image.data()[:]), true)
+        SubpixelMask => (None, false)
+      }
+      // sbix 位图的原点在左下角（originOffsetY 是位图底边相对基线的偏移），
+      // moon_swash 直接把它当成了顶边，位图会整个画到基线下面；换算成顶边
+      // 到基线的距离。macOS 上的彩色位图字体只有 sbix（Apple Color Emoji）
+      let top = match image.source() {
+        ColorBitmap(_) => placement.top + height
+        _ => placement.top
+      }
+      tile.map(tile => { tile, left: placement.left, top, color, })
     }
-    _ => None
+    None => None
   }
   self.glyphs.set(key, tile)
   tile
@@ -395,17 +415,32 @@ pub fn TextSystem::paint(
       guard self.glyph_tile(atlas, physical.cache_key) is Some(g) else {
         continue
       }
-      scene.insert_sprite({
-        bounds: @scene.Bounds::new(
-          Float::from_int(physical.x + g.left),
-          Float::from_int(physical.y - g.top),
-          Float::from_int(g.tile.width),
-          Float::from_int(g.tile.height),
-        ),
-        content_mask,
-        color,
-        tile: g.tile,
-      })
+      let bounds = @scene.Bounds::new(
+        Float::from_int(physical.x + g.left),
+        Float::from_int(physical.y - g.top),
+        Float::from_int(g.tile.width),
+        Float::from_int(g.tile.height),
+      )
+      if g.color {
+        scene.insert_polychrome_sprite({ bounds, content_mask, tile: g.tile, })
+      } else {
+        scene.insert_sprite({ bounds, content_mask, color, tile: g.tile, })
+      }
     }
   }
+}
+
+///|
+/// 文本里有没有通常按 emoji 显示的字符（表情、符号、旗帜、肤色、ZWJ 序列等）。
+fn contains_emoji(text : String) -> Bool {
+  text
+  .iter()
+  .any(c => {
+    let code = c.to_int()
+    (code >= 0x1F000 && code <= 0x1FAFF) ||
+    (code >= 0x2600 && code <= 0x27BF) ||
+    (code >= 0x2B00 && code <= 0x2BFF) ||
+    (code >= 0x2300 && code <= 0x23FF) ||
+    code == 0xFE0F
+  })
 }

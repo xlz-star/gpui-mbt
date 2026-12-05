@@ -137,11 +137,15 @@ priv struct SceneRenderer {
   quad_pipeline : @wgpu.RenderPipeline
   shadow_pipeline : @wgpu.RenderPipeline
   sprite_pipeline : @wgpu.RenderPipeline
+  poly_sprite_pipeline : @wgpu.RenderPipeline
   quads : InstanceBuffer
   shadows : InstanceBuffer
   sprites : InstanceBuffer
+  poly_sprites : InstanceBuffer
   atlas_layout : @wgpu.BindGroupLayout
   atlas_textures : Array[AtlasTexture]
+  color_atlas_layout : @wgpu.BindGroupLayout
+  color_atlas_textures : Array[AtlasTexture]
   /// 编码实例数据的暂存区，跨帧复用。
   staging : @buffer.Buffer
 }
@@ -163,6 +167,9 @@ fn SceneRenderer::new(
   let sprite_pipeline = create_pipeline(
     device, shader, format, "vs_sprite", "fs_sprite",
   )
+  let poly_sprite_pipeline = create_pipeline(
+    device, shader, format, "vs_poly_sprite", "fs_poly_sprite",
+  )
   let globals = device.create_buffer(
     size=16UL,
     usage=@wgpu.BufferUsage::from_u64(
@@ -176,6 +183,7 @@ fn SceneRenderer::new(
     quad_pipeline,
     shadow_pipeline,
     sprite_pipeline,
+    poly_sprite_pipeline,
     // 管线用自动布局，各自的第 0 组布局只包含该着色器用到的绑定
     quads: InstanceBuffer::new(
       device,
@@ -198,8 +206,17 @@ fn SceneRenderer::new(
       3U,
       SPRITE_STRIDE,
     ),
+    poly_sprites: InstanceBuffer::new(
+      device,
+      globals,
+      poly_sprite_pipeline.get_bind_group_layout(0U),
+      4U,
+      POLY_SPRITE_STRIDE,
+    ),
     atlas_layout: sprite_pipeline.get_bind_group_layout(1U),
     atlas_textures: [],
+    color_atlas_layout: poly_sprite_pipeline.get_bind_group_layout(1U),
+    color_atlas_textures: [],
     staging: Buffer(capacity=INITIAL_INSTANCE_CAPACITY * QUAD_STRIDE),
   }
 }
@@ -224,13 +241,47 @@ fn SceneRenderer::set_viewport(
 }
 
 ///|
-/// 为图集新增的页创建纹理，并重新上传内容变化过的页。
+/// 为图集新增的页创建纹理，并重新上传内容变化过的页；单通道页和彩色页分开。
 fn SceneRenderer::sync_atlas(
   self : SceneRenderer,
   atlas : @scene.Atlas,
 ) -> Unit {
-  let size = atlas.page_size().reinterpret_as_uint()
-  for _ in self.atlas_textures.length()..<atlas.page_count() {
+  self.sync_pages(
+    self.atlas_textures,
+    self.atlas_layout,
+    atlas.page_size(),
+    atlas.page_count(),
+    page => atlas.page_version(page),
+    page => atlas.page_pixels(page),
+    @wgpu.TEXTURE_FORMAT_R8_UNORM,
+    1U,
+  )
+  self.sync_pages(
+    self.color_atlas_textures,
+    self.color_atlas_layout,
+    atlas.page_size(),
+    atlas.color_page_count(),
+    page => atlas.color_page_version(page),
+    page => atlas.color_page_pixels(page),
+    @wgpu.TEXTURE_FORMAT_RGBA8_UNORM,
+    4U,
+  )
+}
+
+///|
+fn SceneRenderer::sync_pages(
+  self : SceneRenderer,
+  textures : Array[AtlasTexture],
+  layout : @wgpu.BindGroupLayout,
+  page_size : Int32,
+  page_count : Int32,
+  version : (Int32) -> Int32,
+  pixels : (Int32) -> Bytes,
+  format : UInt32,
+  bytes_per_pixel : UInt32,
+) -> Unit {
+  let size = page_size.reinterpret_as_uint()
+  for _ in textures.length()..<page_count {
     let texture = self.device.create_texture_u32(
       size,
       size,
@@ -239,26 +290,26 @@ fn SceneRenderer::sync_atlas(
         @wgpu.TEXTURE_USAGE_TEXTURE_BINDING | @wgpu.TEXTURE_USAGE_COPY_DST,
       ),
       @wgpu.TextureDimension::from_u32(@wgpu.TEXTURE_DIMENSION_2D),
-      @wgpu.TextureFormat::from_u32(@wgpu.TEXTURE_FORMAT_R8_UNORM),
+      @wgpu.TextureFormat::from_u32(format),
     )
     let view = texture.create_view()
     let builder = @wgpu.BindGroupBuilder::new(max_entries=1UL)
     builder.add_texture_view(0U, view) |> ignore
-    let bind_group = builder.finish(self.device, self.atlas_layout)
+    let bind_group = builder.finish(self.device, layout)
     // 版本 -1 保证新页在下面的循环里一定会上传
-    self.atlas_textures.push({ texture, view, bind_group, version: -1, })
+    textures.push({ texture, view, bind_group, version: -1, })
   }
-  for page, gpu in self.atlas_textures {
-    let version = atlas.page_version(page)
-    if gpu.version != version {
+  for page, gpu in textures {
+    let current = version(page)
+    if gpu.version != current {
       self.queue.write_texture_2d_bytes_per_pixel(
         gpu.texture,
         size,
         size,
-        1U,
-        atlas.page_pixels(page),
+        bytes_per_pixel,
+        pixels(page),
       )
-      gpu.version = version
+      gpu.version = current
     }
   }
 }
@@ -304,6 +355,16 @@ fn SceneRenderer::encode(
     self.staging.to_bytes(),
     sprites.length(),
   )
+  let poly_sprites = scene.polychrome_sprites()
+  self.staging.reset()
+  encode_poly_sprites(self.staging, poly_sprites)
+  self.poly_sprites.upload(
+    self.device,
+    self.queue,
+    self.globals,
+    self.staging.to_bytes(),
+    poly_sprites.length(),
+  )
   self.sync_atlas(atlas)
   let pass = encoder.begin_render_pass_color_clear(
     target,
@@ -327,6 +388,11 @@ fn SceneRenderer::encode(
         pass.set_bind_group(0U, self.sprites.bind_group, [])
         pass.set_bind_group(1U, self.atlas_textures[page].bind_group, [])
       }
+      PolychromeSprite(page) => {
+        pass.set_pipeline(self.poly_sprite_pipeline)
+        pass.set_bind_group(0U, self.poly_sprites.bind_group, [])
+        pass.set_bind_group(1U, self.color_atlas_textures[page].bind_group, [])
+      }
     }
     pass.draw(
       4U,
@@ -344,13 +410,19 @@ fn SceneRenderer::release(self : SceneRenderer) -> Unit {
   for texture in self.atlas_textures {
     texture.release()
   }
+  for texture in self.color_atlas_textures {
+    texture.release()
+  }
   self.atlas_layout.release()
+  self.color_atlas_layout.release()
   self.quads.release()
   self.shadows.release()
   self.sprites.release()
+  self.poly_sprites.release()
   self.quad_pipeline.release()
   self.shadow_pipeline.release()
   self.sprite_pipeline.release()
+  self.poly_sprite_pipeline.release()
   self.globals.release()
   self.queue.release()
 }

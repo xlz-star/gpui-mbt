@@ -13,6 +13,10 @@ let mac_cjk_fallbacks : Array[String] = [
 ]
 
 ///|
+/// macOS 的彩色 emoji 字体（sbix 位图）。
+let mac_emoji_font : String = "/System/Library/Fonts/Apple Color Emoji.ttc"
+
+///|
 /// 在 `AssetsV2/com_apple_MobileAsset_Font*/<哈希>.asset/AssetData/` 下找苹方。
 fn find_pingfang() -> String? {
   let roots = @fs.read_dir(mac_asset_root) catch { _ => return None }
@@ -42,6 +46,7 @@ fn TextSystem::load_font_file(self : TextSystem, path : String) -> Bool {
 ///|
 /// 加载 macOS 系统字体：SF（拉丁文字）和苹方（中文），苹方缺失时退回
 /// 冬青黑体或华文黑体。加载到 SF 时把它设为默认字体。返回成功加载的文件数。
+/// 彩色 emoji 字体只记下路径，文本里第一次出现 emoji 时再加载（不计入返回值）。
 pub fn TextSystem::load_system_fonts(self : TextSystem) -> Int32 {
   let mut loaded = 0
   if self.load_font_file(mac_ui_font) {
@@ -57,6 +62,9 @@ pub fn TextSystem::load_system_fonts(self : TextSystem) -> Int32 {
       loaded += 1
       break
     }
+  }
+  if @fs.path_exists(mac_emoji_font) {
+    self.emoji_font = Some(mac_emoji_font)
   }
   loaded
 }
