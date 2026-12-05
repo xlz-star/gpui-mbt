@@ -3,6 +3,10 @@
 /// 分别测完整一帧（构建元素树 + 布局 + 预绘制 + 绘制）、每帧改窗口宽度（整树
 /// 重新布局）和没有变化时跳过的情况。
 ///
+/// 连续重画时缓存一直是热的，CPU 也跑在高频；真实窗口每画一帧要等到下一次
+/// 刷新，醒来时缓存和频率都是冷的，同样的一帧要慢好几倍。所以另测一项每帧前
+/// 先睡 8 ms（120 帧/秒的节奏）的耗时，它更接近窗口里的实际开销。
+///
 /// 用法：`moon run examples/frame_bench --target native --release`
 fn main {
   let app = @ui.App::new()
@@ -34,6 +38,19 @@ fn main {
     "重建一帧（文字命中缓存）",
     @bench.monotonic_clock_end(t) / frames.to_double(),
   )
+  let mut paced = 0.0
+  for _ in 0..<frames {
+    // 睡眠要让出 CPU，忙等会让缓存和频率一直保持热
+    sleep_us(8000)
+    showcase.notify(app)
+    let t = @bench.monotonic_clock_start()
+    window.render_root(width, height, scale) |> ignore
+    paced += @bench.monotonic_clock_end(t)
+  }
+  report(
+    "按 120 帧/秒的节奏重建一帧（每帧前睡 8 ms）",
+    paced / frames.to_double(),
+  )
   let t = @bench.monotonic_clock_start()
   for i in 0..<frames {
     // 每帧宽度都不同，尺寸缓存无法命中
@@ -58,3 +75,6 @@ fn main {
 fn report(label : String, us : Double) -> Unit {
   println("\{label}: \{((us / 10.0).round() / 100.0).to_string()} ms")
 }
+
+///|
+extern "C" fn sleep_us(us : Int32) = "gpui_frame_bench_sleep_us"
