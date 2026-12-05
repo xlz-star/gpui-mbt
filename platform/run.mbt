@@ -112,6 +112,9 @@ impl @macos.ApplicationHandler for Host with fn can_create_surfaces(
   ) catch {
     err => return self.fail(event_loop, err)
   }
+  configure_layer(native, self.options.background) catch {
+    err => return self.fail(event_loop, err)
+  }
   let window = @ui.Window::new(self.app)
   window.on_invalidate(() => native.request_redraw())
   self.native = Some(native)
@@ -146,21 +149,12 @@ impl @macos.ApplicationHandler for Host with fn window_event(
       renderer.resize(physical_u32(size.width()), physical_u32(size.height())) catch {
         err => return self.fail(event_loop, err)
       }
-      native.request_redraw()
+      // 当场画出新尺寸的一帧：AppKit 在改尺寸的回调里等绘制完成，等到下一轮
+      // 事件循环再画，窗口会先以新尺寸显示旧画面
+      window.refresh()
+      self.redraw(event_loop, native, window, renderer)
     }
-    RedrawRequested => {
-      let size = native.surface_size()
-      window.render_root(
-        Float::from_int(size.width()) / scale,
-        Float::from_int(size.height()) / scale,
-        scale,
-      )
-      |> ignore
-      native.pre_present_notify()
-      renderer.draw(window.scene(), window.atlas(), self.options.background) catch {
-        err => self.fail(event_loop, err)
-      }
-    }
+    RedrawRequested => self.redraw(event_loop, native, window, renderer)
     ModifiersChanged(m) =>
       window.set_modifiers({
         control: m.control_key(),
@@ -220,6 +214,57 @@ impl @macos.ApplicationHandler for Host with fn window_event(
   }
   self.sync_cursor(native, window)
   self.sync_ime(native, window)
+}
+
+///|
+/// 按窗口当前尺寸画出根视图并呈现。
+fn Host::redraw(
+  self : Host,
+  event_loop : @macos.ActiveEventLoop,
+  native : @macos.Window,
+  window : @ui.Window,
+  renderer : @gpu.Renderer,
+) -> Unit {
+  let scale = Float::from_double(native.scale_factor())
+  let size = native.surface_size()
+  window.render_root(
+    Float::from_int(size.width()) / scale,
+    Float::from_int(size.height()) / scale,
+    scale,
+  )
+  |> ignore
+  native.pre_present_notify()
+  renderer.draw(window.scene(), window.atlas(), self.options.background) catch {
+    err => self.fail(event_loop, err)
+  }
+}
+
+///|
+#borrow(ns_view)
+extern "C" fn macos_configure_layer(
+  ns_view : UInt64,
+  r : Double,
+  g : Double,
+  b : Double,
+  a : Double,
+) = "gpui_mbt_macos_configure_layer"
+
+///|
+/// 改尺寸时露出的区域显示背景色而不是黑色，见 `macos_layer.m`。
+fn configure_layer(
+  native : @macos.Window,
+  background : @scene.Rgba,
+) -> Unit raise {
+  if @windowing.HasWindowHandle::window_handle(native).as_raw()
+    is AppKit(handle) {
+    macos_configure_layer(
+      handle.ns_view(),
+      background.r.to_double(),
+      background.g.to_double(),
+      background.b.to_double(),
+      background.a.to_double(),
+    )
+  }
 }
 
 ///|

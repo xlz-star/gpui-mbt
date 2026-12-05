@@ -6,6 +6,11 @@ import {
   "Milky2018/window/dpi",
   "Milky2018/window/macos",
   "moonbit-community/clipboard",
+  "Milky2018/windowing",
 }
 
 supported_targets = "native"
+
+options(
+  "native-stub": [ "macos_layer.m" ],
+)
