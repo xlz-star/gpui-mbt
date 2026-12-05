@@ -334,6 +334,11 @@ pub fn Div::border_r(self : Div, width : Float) -> Div {
 }
 
 ///|
+pub fn Div::border_l(self : Div, width : Float) -> Div {
+  self.update(s => s.border_widths = { ..s.border_widths, left: width, })
+}
+
+///|
 pub fn Div::border_color(self : Div, color : @scene.Rgba) -> Div {
   self.update(s => s.border_color = color)
 }

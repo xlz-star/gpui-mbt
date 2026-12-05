@@ -1,0 +1,64 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "local/gpui-mbt/icons"
+
+import {
+  "local/gpui-mbt/ui",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn icon(IconName) -> @ui.Svg
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum IconName {
+  Archive
+  ArrowUp
+  Brain
+  Check
+  ChevronDown
+  ChevronRight
+  ChevronUp
+  Circle
+  CircleCheck
+  CircleExclamationPoint
+  Clock
+  Copy
+  Cpu
+  Ellipsis
+  Eye
+  File
+  FileDiff
+  FileText
+  Folder
+  FolderOpen
+  GitBranch
+  GitCommitHorizontal
+  ListTodo
+  LoaderCircle
+  MessageSquare
+  PanelLeft
+  PanelRight
+  Paperclip
+  Pencil
+  Plus
+  Search
+  Settings
+  Shield
+  ShieldCheck
+  ShieldExclamationPoint
+  Sparkles
+  Square
+  Terminal
+  Trash
+  Undo2
+  Wrench
+  X
+}
+pub fn IconName::svg(Self) -> String
+
+// Type aliases
+
+// Traits

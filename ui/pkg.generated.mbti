@@ -22,6 +22,8 @@ pub fn[C : RenderOnce] component(C) -> AnyElement
 
 pub let default_text : ResolvedText
 
+pub fn[E : IntoElement] deferred(E) -> Deferred
+
 pub fn div() -> Div
 
 pub fn ease_in_out(Float) -> Float
@@ -200,7 +202,13 @@ pub(all) enum CursorStyle {
   Arrow
   Pointer
   Text
+  ResizeColumn
+  ResizeRow
 }
+
+type Deferred
+pub impl Element for Deferred
+pub impl IntoElement for Deferred
 
 #derive(Eq, @debug.Debug)
 pub(all) enum DispatchPhase {
@@ -222,6 +230,7 @@ pub fn Div::bg(Self, @scene.Rgba) -> Self
 pub fn Div::border(Self, Float) -> Self
 pub fn Div::border_b(Self, Float) -> Self
 pub fn Div::border_color(Self, @scene.Rgba) -> Self
+pub fn Div::border_l(Self, Float) -> Self
 pub fn Div::border_r(Self, Float) -> Self
 pub fn Div::border_t(Self, Float) -> Self
 pub fn Div::bottom(Self, Float) -> Self
@@ -275,8 +284,10 @@ pub fn Div::my(Self, Float) -> Self
 pub fn Div::occlude(Self) -> Self
 pub fn Div::on_action(Self, Action, (Window, App) -> Unit) -> Self
 pub fn Div::on_click(Self, (ClickEvent, Window, App) -> Unit) -> Self
+pub fn Div::on_drag(Self, (DragEvent, Window, App) -> Unit) -> Self
 pub fn Div::on_key_down(Self, (KeyDownEvent, Window, App) -> Unit) -> Self
 pub fn Div::on_mouse_down(Self, MouseButton, (MouseDownEvent, Window, App) -> Unit) -> Self
+pub fn Div::on_mouse_down_out(Self, (MouseDownEvent, Window, App) -> Unit) -> Self
 pub fn Div::on_mouse_move(Self, (MouseMoveEvent, Window, App) -> Unit) -> Self
 pub fn Div::on_mouse_up(Self, MouseButton, (MouseUpEvent, Window, App) -> Unit) -> Self
 pub fn Div::on_scroll_wheel(Self, (ScrollWheelEvent, Window, App) -> Unit) -> Self
@@ -310,6 +321,13 @@ pub fn Div::w_full(Self) -> Self
 pub impl Element for Div
 pub impl IntoElement for Div
 pub impl ParentElement for Div
+
+#derive(Eq, @debug.Debug)
+pub(all) enum DragEvent {
+  Start(Point)
+  Move(start~ : Point, position~ : Point)
+  End
+}
 
 type Entity[T]
 pub fn[T] Entity::downgrade(Self[T]) -> WeakEntity[T]

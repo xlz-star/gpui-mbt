@@ -110,20 +110,20 @@ pub(open) trait RenderOnce {
 
 ///|
 /// 在布局阶段才展开的元素：视图和组件都通过它接入元素树。
-priv struct Deferred {
+priv struct Lazy {
   build : (Window) -> AnyElement
   mut child : AnyElement?
 }
 
 ///|
-impl Element for Deferred with fn request_layout(self, window) {
+impl Element for Lazy with fn request_layout(self, window) {
   let child = (self.build)(window)
   self.child = Some(child)
   child.request_layout(window)
 }
 
 ///|
-impl Element for Deferred with fn prepaint(self, bounds, window) {
+impl Element for Lazy with fn prepaint(self, bounds, window) {
   if self.child is Some(child) {
     // 子元素的布局节点就是本元素的节点，位置相同
     child.bounds = bounds
@@ -132,7 +132,7 @@ impl Element for Deferred with fn prepaint(self, bounds, window) {
 }
 
 ///|
-impl Element for Deferred with fn paint(self, _bounds, window) {
+impl Element for Lazy with fn paint(self, _bounds, window) {
   if self.child is Some(child) {
     child.paint(window)
   }
@@ -141,7 +141,7 @@ impl Element for Deferred with fn paint(self, _bounds, window) {
 ///|
 /// 把视图实体接入元素树；每次绘制都会调用它的 `render`。
 pub fn[V : Render] view(entity : Entity[V]) -> AnyElement {
-  AnyElement::new({
+  AnyElement::new(Lazy::{
     build: window => {
       window.record_view(entity.id)
       entity.update(window.app, (state, cx) => Render::render(state, window, cx))
@@ -158,7 +158,7 @@ pub impl[V : Render] IntoElement for Entity[V] with fn into_any(self) {
 ///|
 /// 把组件接入元素树。
 pub fn[C : RenderOnce] component(component : C) -> AnyElement {
-  AnyElement::new({
+  AnyElement::new(Lazy::{
     build: window => RenderOnce::render(component, window, window.app),
     child: None,
   })

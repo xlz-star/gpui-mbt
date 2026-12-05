@@ -208,4 +208,20 @@ pub(all) enum CursorStyle {
   Arrow
   Pointer
   Text
+  /// 左右拖动改宽度（竖直分隔条）
+  ResizeColumn
+  /// 上下拖动改高度（水平分隔条）
+  ResizeRow
+}
+
+///|
+/// 拖动事件，见 `Div::on_drag`。
+#derive(Eq, Debug)
+pub(all) enum DragEvent {
+  /// 左键在元素上按下，参数是按下的位置
+  Start(Point)
+  /// 按住左键移动（移出元素也算）
+  Move(start~ : Point, position~ : Point)
+  /// 松开左键
+  End
 }

@@ -58,6 +58,30 @@ pub fn Div::on_click(
 }
 
 ///|
+/// 鼠标在本元素外按下时调用（捕获阶段，任意按键），用来在点外面时关闭弹出
+/// 层。处理里调用 `window.stop_propagation()` 的话，这次按下只用来关闭，不
+/// 再传给下面的元素（点打开它的按钮时不会关了又打开）。
+pub fn Div::on_mouse_down_out(
+  self : Div,
+  handler : (MouseDownEvent, Window, App) -> Unit,
+) -> Div {
+  self.interactivity.mouse_down_out.push(handler)
+  self
+}
+
+///|
+/// 拖动：左键在本元素上按下时收到 `Start`，按住移动时收到 `Move`（鼠标移出
+/// 元素也会收到），松开时收到 `End`。拖动期间的鼠标事件不再传给其它元素，
+/// 光标保持本元素的 `cursor`。元素必须先用 `id` 命名。
+pub fn Div::on_drag(
+  self : Div,
+  handler : (DragEvent, Window, App) -> Unit,
+) -> Div {
+  self.interactivity.drag.push(handler)
+  self
+}
+
+///|
 /// 鼠标悬停时的外观。
 pub fn Div::hover(self : Div, f : (StyleRefinement) -> StyleRefinement) -> Div {
   self.interactivity.hover = Some(f(StyleRefinement::new()))

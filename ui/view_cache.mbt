@@ -28,6 +28,7 @@ priv struct PhaseMark {
   frame_requests : Int32
   text : Int32
   hitboxes : Int32
+  deferred : Int32
 }
 
 ///|
@@ -41,6 +42,8 @@ priv struct PhaseRecord {
   frame_at : Double?
   text : @text.TextUsage
   hitboxes : Array[Hitbox]
+  /// 登记过推迟绘制的元素：它们在整棵树之后才画，录不进来，所以不能沿用
+  deferred : Bool
 }
 
 ///|
@@ -148,7 +151,7 @@ fn ViewCaches::store(
 
 ///|
 /// 录下的缓存视图本帧能否沿用：没有整窗刷新，外部条件相同，里面的视图都没
-/// 有 `notify`，请求的定时重绘也还没到时间。
+/// 有 `notify`，请求的定时重绘也还没到时间，里面也没有推迟绘制的元素。
 fn ViewCaches::reusable(
   self : ViewCaches,
   entry : ViewCacheEntry,
@@ -162,7 +165,7 @@ fn ViewCaches::reusable(
 
 ///|
 fn ViewCaches::still_valid(self : ViewCaches, record : PhaseRecord) -> Bool {
-  if record.frame_at is Some(at) && at <= self.frame_time {
+  if record.deferred || (record.frame_at is Some(at) && at <= self.frame_time) {
     return false
   }
   for id in record.views {
@@ -194,6 +197,7 @@ fn Window::phase_mark(self : Window) -> PhaseMark {
     frame_requests: self.caches.frame_requests.length(),
     text: self.app.text_system.usage_mark(),
     hitboxes: self.hitboxes.length(),
+    deferred: self.deferred_draws.length(),
   }
 }
 
@@ -214,6 +218,7 @@ fn Window::record_phase(self : Window, mark : PhaseMark) -> PhaseRecord {
     frame_at,
     text: self.app.text_system.usage_since(mark.text),
     hitboxes: self.hitboxes[mark.hitboxes:].to_owned(),
+    deferred: self.deferred_draws.length() > mark.deferred,
   }
 }
 

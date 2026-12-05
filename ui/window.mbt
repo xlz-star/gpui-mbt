@@ -63,6 +63,8 @@ struct Window {
   mut dispatch_current : Int32
   tab_stops : Array[Int32]
   element_ids : Array[String]
+  /// 本帧推迟到整棵树之后预绘制和绘制的元素，见 `deferred.mbt`
+  deferred_draws : Array[DeferredDraw]
   /// 本帧渲染过的视图实体；它们 `notify` 时窗口需要重绘
   mut rendered_views : @hashset.HashSet[Int32]
   mut next_rendered_views : @hashset.HashSet[Int32]
@@ -76,6 +78,8 @@ struct Window {
   mut modifiers : Modifiers
   /// 按下了左键、还没松开的元素（全局元素编号）
   pressed : @hashset.HashSet[String]
+  /// 正在拖动的元素，见 `Div::on_drag`
+  mut dragging : Dragging?
   mut focused : Int32?
   mut propagate : Bool
   mut focus_taken : Bool
@@ -127,6 +131,7 @@ pub fn Window::new(app : App) -> Window {
     dispatch_current: 0,
     tab_stops: [],
     element_ids: [],
+    deferred_draws: [],
     rendered_views: @hashset.HashSet([]),
     next_rendered_views: @hashset.HashSet([]),
     input_handler: None,
@@ -135,6 +140,7 @@ pub fn Window::new(app : App) -> Window {
     hovered: [],
     modifiers: Modifiers::none(),
     pressed: @hashset.HashSet([]),
+    dragging: None,
     focused: None,
     propagate: true,
     focus_taken: false,
@@ -292,6 +298,7 @@ fn Window::draw_frame(
   self.text_styles.clear()
   self.text_styles.push(default_text)
   self.begin_interaction_frame()
+  self.deferred_draws.clear()
   let child = root.request_layout(self)
   // 根元素放在与窗口等大的块级容器里
   let viewport = self.request_layout(
@@ -301,6 +308,7 @@ fn Window::draw_frame(
   self.commit_layout()
   self.compute_layout(viewport, width, height)
   root.prepaint_at(0.0, 0.0, self)
+  self.prepaint_deferred()
   // 命中区域已登记完，绘制阶段据此判断悬停
   let hovered = self.hit_test(self.mouse_position)
   if self.caches.stale_hover(self.hovered, hovered) {
@@ -309,6 +317,7 @@ fn Window::draw_frame(
   }
   self.hovered = hovered
   root.paint(self)
+  self.paint_deferred()
   self.end_interaction_frame()
   self.app.text_system.finish_frame()
 }

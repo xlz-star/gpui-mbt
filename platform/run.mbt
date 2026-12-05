@@ -439,6 +439,8 @@ fn Host::sync_cursor(
         Arrow => Default
         Pointer => Pointer
         Text => Text
+        ResizeColumn => ColResize
+        ResizeRow => RowResize
       },
     )
   }

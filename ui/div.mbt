@@ -89,6 +89,8 @@ priv struct Interactivity {
   mouse_move : Array[(MouseMoveEvent, Window, App) -> Unit]
   scroll_wheel : Array[(ScrollWheelEvent, Window, App) -> Unit]
   click : Array[(ClickEvent, Window, App) -> Unit]
+  mouse_down_out : Array[(MouseDownEvent, Window, App) -> Unit]
+  drag : Array[(DragEvent, Window, App) -> Unit]
   key_down : Array[(KeyDownEvent, Window, App) -> Unit]
   actions : Array[(Action, (Window, App) -> Unit)]
   mut key_context : String?
@@ -111,6 +113,8 @@ fn Interactivity::new() -> Interactivity {
     mouse_move: [],
     scroll_wheel: [],
     click: [],
+    mouse_down_out: [],
+    drag: [],
     key_down: [],
     actions: [],
     key_context: None,
@@ -190,7 +194,9 @@ fn Div::needs_hitbox(self : Div) -> Bool {
   !ia.mouse_up.is_empty() ||
   !ia.mouse_move.is_empty() ||
   !ia.scroll_wheel.is_empty() ||
-  !ia.click.is_empty()
+  !ia.click.is_empty() ||
+  !ia.mouse_down_out.is_empty() ||
+  !ia.drag.is_empty()
 }
 
 ///|
@@ -246,9 +252,10 @@ fn with_optional_mask(
 
 ///|
 pub impl Element for Div with fn request_layout(self, window) {
-  if !self.interactivity.click.is_empty() && self.interactivity.id is None {
+  let ia = self.interactivity
+  if (!ia.click.is_empty() || !ia.drag.is_empty()) && ia.id is None {
     // 按下和松开可能分属两帧，需要跨帧稳定的编号把它们对上
-    abort("on_click 需要先用 id() 给元素一个编号")
+    abort("on_click、on_drag 需要先用 id() 给元素一个编号")
   }
   let ids = []
   // 子元素在布局阶段也要拿到完整的编号路径（动画按它记住状态）
@@ -489,6 +496,17 @@ fn Div::register_mouse_listeners(
       }
     })
   }
+  // 点到外面：捕获阶段，鼠标不在本元素上
+  for handler in ia.mouse_down_out {
+    window.on_mouse_event((event, phase, window, app) => {
+      if phase is Capture && event is Down(e) && !window.is_hovered(hitbox) {
+        handler(e, window, app)
+      }
+    })
+  }
+  if !ia.drag.is_empty() {
+    register_drag(ia, hitbox, window)
+  }
   // 点击：按下时记住本元素，松开时还在本元素上才算一次点击
   if !ia.click.is_empty() {
     let global_id = ia.global_id
@@ -544,6 +562,40 @@ fn Div::register_mouse_listeners(
       }
     })
   }
+}
+
+///|
+/// 拖动：在元素上按下左键开始（冒泡阶段，内层优先，按下的事件不再往外传），
+/// 之后的移动和松开在捕获阶段交给本元素，不再传给其它元素。
+fn register_drag(
+  ia : Interactivity,
+  hitbox : HitboxId,
+  window : Window,
+) -> Unit {
+  let global_id = ia.global_id
+  let handlers = ia.drag
+  let cursor = ia.cursor
+  let emit = (event : DragEvent, window : Window, app : App) => {
+    window.stop_propagation()
+    for handler in handlers {
+      handler(event, window, app)
+    }
+  }
+  window.on_mouse_event((event, phase, window, app) => {
+    match (phase, event, window.dragging) {
+      (Bubble, Down(e), None) if e.button is Left && window.is_hovered(hitbox) => {
+        window.dragging = Some({ id: global_id, start: e.position, cursor, })
+        emit(Start(e.position), window, app)
+      }
+      (Capture, Move(e), Some(drag)) if drag.id == global_id =>
+        emit(Move(start=drag.start, position=e.position), window, app)
+      (Capture, Up(e), Some(drag)) if e.button is Left && drag.id == global_id => {
+        window.dragging = None
+        emit(End, window, app)
+      }
+      _ => ()
+    }
+  })
 }
 
 ///|

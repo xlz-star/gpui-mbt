@@ -29,6 +29,17 @@ priv struct DispatchNode {
 }
 
 ///|
+/// 正在拖动的元素，见 `Div::on_drag`。
+priv struct Dragging {
+  /// 全局元素编号
+  id : String
+  /// 按下的位置
+  start : Point
+  /// 拖动期间一直显示的光标（鼠标可能移出元素）
+  cursor : CursorStyle?
+}
+
+///|
 fn Window::begin_interaction_frame(self : Window) -> Unit {
   self.hitboxes.clear()
   self.mouse_listeners.clear()
@@ -215,8 +226,12 @@ fn Window::update_hover(self : Window) -> Unit {
 }
 
 ///|
-/// 鼠标下应显示的光标：最上层设置了光标样式的命中区域决定。
+/// 鼠标下应显示的光标：拖动期间是被拖动元素的光标，否则由最上层设置了
+/// 光标样式的命中区域决定。
 pub fn Window::cursor_style(self : Window) -> CursorStyle {
+  if self.dragging is Some({ cursor: Some(cursor), .. }) {
+    return cursor
+  }
   for i = self.hitboxes.length() - 1; i >= 0; i = i - 1 {
     let hitbox = self.hitboxes[i]
     if hitbox.cursor is Some(cursor) && self.hovered.contains(hitbox.id) {
@@ -280,11 +295,16 @@ pub fn Window::dispatch_mouse_event(self : Window, event : MouseEvent) -> Unit {
     match event {
       // 有元素进入或离开按下状态，需要重绘按下样式
       Down(_) => if !self.pressed.is_empty() { self.refresh() }
-      Up(_) =>
+      Up(e) => {
+        // 被拖动的元素这一帧没画出来时，松开后也要结束拖动
+        if e.button is Left {
+          self.dragging = None
+        }
         if !self.pressed.is_empty() {
           self.pressed.clear()
           self.refresh()
         }
+      }
       _ => ()
     }
   })
