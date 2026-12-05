@@ -40,6 +40,8 @@ fn bare_input_style() -> @ui.TextInputStyle {
 
 ///|
 priv enum Phase {
+  /// 正在建 worktree，建好后再启动 agent
+  Preparing
   /// 子进程已启动，正在初始化、建立会话
   Starting
   /// 会话已建立，可以发消息
@@ -82,10 +84,22 @@ priv struct Permission {
 }
 
 ///|
+/// 线程发给工作区的事件。
+priv enum ChatEvent {
+  /// 要在右面板看改动（点了改动卡）
+  OpenChanges
+}
+
+///|
 /// 聊天视图：和一个 agent 子进程的会话、聊天记录和输入框。
 struct Chat {
+  /// 线程编号，分支名、临时 index 的文件名里用
+  thread_id : String
+  /// agent 的程序和参数
+  command : Array[String]
   mut child : @process.Child?
-  cwd : String
+  /// 会话的工作目录；开在 worktree 里时建好后才定
+  mut cwd : String
   /// agent 的名字和版本（initialize 的回复里带）
   mut agent : String
   mut phase : Phase
@@ -137,23 +151,43 @@ struct Chat {
   expanded : Map[Int32, Bool]
   /// 刚复制的回复（下标）和复制的时间
   mut copied : (Int32, Double)?
+  // ---- git ----
+  mut repo : Repo
+  /// 排队的 git 任务，一次执行一个
+  git_jobs : Array[(Chat, @ui.Context[Chat]) -> Unit]
+  mut git_busy : Bool
+  /// 每轮的快照和改动，和 `transcript.turns()` 一一对应
+  turn_git : Array[TurnGit]
+  /// 等发出前快照的那条提示（`session/prompt` 的参数）
+  mut sending : Json?
+  /// 右面板“改动”页的状态
+  diff : DiffView
+  events : @ui.EventEmitter[ChatEvent]
 }
 
 ///|
-/// 启动 agent（`command` 是程序和参数），在 `cwd`（绝对路径）下建立会话。给了
-/// `prompt` 时，会话建立后自动发出它。设置项和权限档位沿用 `prefs` 里的选择。
+/// 启动 agent（`command` 是程序和参数），在 `cwd`（项目目录，绝对路径）下建立
+/// 会话；`worktree` 为真时先在新 worktree 里建好工作目录。给了 `prompt` 时，
+/// 会话建立后自动发出它。设置项和权限档位沿用 `prefs` 里的选择。
 fn Chat::new(
   cx : @ui.Context[Chat],
   command : Array[String],
   cwd : String,
   prefs : Preferences,
   prompt? : String,
+  worktree~ : Bool = false,
 ) -> Chat {
   let chat = {
+    thread_id: new_thread_id(),
+    command,
     child: None,
     cwd,
     agent: command[0],
-    phase: Starting,
+    phase: if worktree {
+      Preparing
+    } else {
+      Starting
+    },
     session: None,
     next_id: 0,
     pending: Map([]),
@@ -199,14 +233,41 @@ fn Chat::new(
     },
     expanded: Map([]),
     copied: None,
+    repo: Checking,
+    git_jobs: [],
+    git_busy: false,
+    turn_git: [],
+    sending: None,
+    diff: DiffView::new(),
+    events: @ui.EventEmitter::new(),
   }
-  let child = @process.spawn(command[0], command[1:].to_owned(), cwd~) catch {
+  // 输入框的文字和光标变了就看要不要补全；模型搜索框变了就重新筛
+  cx.observe(chat.input, (this, _, cx) => this.update_completion(cx)) |> ignore
+  cx.observe(chat.model_search, (this, _, cx) => this.update_model_query(cx))
+  |> ignore
+  chat.model_search.update(cx.app(), (search, cx) => {
+    search.set_key_context("ChatMenu", cx)
+  })
+  if worktree {
+    chat.create_worktree(cwd, cx)
+  } else {
+    chat.start_agent(cx)
+    chat.detect_repo(cx)
+  }
+  chat
+}
+
+///|
+/// 在 `cwd` 里启动 agent 子进程，开始初始化。
+fn Chat::start_agent(self : Chat, cx : @ui.Context[Chat]) -> Unit {
+  let command = self.command
+  let child = @process.spawn(command[0], command[1:].to_owned(), cwd=self.cwd) catch {
     @process.ProcessError(message) => {
-      chat.fail(message)
-      return chat
+      self.fail(message)
+      return
     }
   }
-  chat.child = Some(child)
+  self.child = Some(child)
   cx.listen(
     child.stdout(),
     (this, bytes, cx) => this.on_line(@utf8.decode_lossy(bytes), cx),
@@ -218,7 +279,7 @@ fn Chat::new(
       this.stderr_tail.remove(0) |> ignore
     }
   })
-  chat.request(Initialize, "initialize", {
+  self.request(Initialize, "initialize", {
     "protocolVersion": 1,
     "clientCapabilities": {
       "fs": { "readTextFile": false, "writeTextFile": false },
@@ -226,14 +287,6 @@ fn Chat::new(
     },
     "clientInfo": { "name": "gpui-mbt agent_chat", "version": "0.1.0" },
   })
-  // 输入框的文字和光标变了就看要不要补全；模型搜索框变了就重新筛
-  cx.observe(chat.input, (this, _, cx) => this.update_completion(cx)) |> ignore
-  cx.observe(chat.model_search, (this, _, cx) => this.update_model_query(cx))
-  |> ignore
-  chat.model_search.update(cx.app(), (search, cx) => {
-    search.set_key_context("ChatMenu", cx)
-  })
-  chat
 }
 
 ///|
@@ -277,6 +330,7 @@ fn Chat::respond(self : Chat, id : Json, result : Json) -> Unit {
 ///|
 fn Chat::fail(self : Chat, message : String) -> Unit {
   self.phase = Failed
+  self.sending = None
   self.transcript.finish_turn((self.clock)())
   self.transcript.push(Notice, message)
 }
@@ -301,9 +355,9 @@ fn Chat::on_line(self : Chat, line : String, cx : @ui.Context[Chat]) -> Unit {
     (Some(name), Some(id)) => self.on_request(id, name, params)
     (Some("session/update"), None) =>
       if field(params, "update") is Some(update) {
-        self.on_update(update)
+        self.on_update(update, cx)
       }
-    (None, Some(id)) => self.on_response(id, message)
+    (None, Some(id)) => self.on_response(id, message, cx)
     _ => ()
   }
   if stick {
@@ -314,14 +368,19 @@ fn Chat::on_line(self : Chat, line : String, cx : @ui.Context[Chat]) -> Unit {
 
 ///|
 /// `session/update` 通知：设置项和命令列表自己记下，其余并进聊天记录。
-fn Chat::on_update(self : Chat, update : Json) -> Unit {
+fn Chat::on_update(self : Chat, update : Json, cx : @ui.Context[Chat]) -> Unit {
   match get_string(update, "sessionUpdate") {
     Some("config_option_update") => self.config = parse_config_options(update)
     Some("available_commands_update") => self.commands = parse_commands(update)
-    Some("tool_call") | Some("tool_call_update") =>
+    Some("tool_call") | Some("tool_call_update") => {
       if get_string(update, "toolCallId") is Some(id) {
         self.tool_meta(id).merge(update)
       }
+      // 工具调用做完了，文件可能变了：面板正看着实时的改动时重新取
+      if get_string(update, "status") == Some("completed") {
+        self.refresh_diff(cx)
+      }
+    }
     _ => ()
   }
   self.transcript.apply(update)
@@ -340,7 +399,12 @@ fn Chat::tool_meta(self : Chat, id : String) -> ToolMeta {
 }
 
 ///|
-fn Chat::on_response(self : Chat, id : Json, message : Json) -> Unit {
+fn Chat::on_response(
+  self : Chat,
+  id : Json,
+  message : Json,
+  cx : @ui.Context[Chat],
+) -> Unit {
   guard id is Number(number, ..) &&
     self.pending.get(number.to_int()) is Some(kind) else {
     return
@@ -351,7 +415,7 @@ fn Chat::on_response(self : Chat, id : Json, message : Json) -> Unit {
     match kind {
       Prompt => {
         self.phase = Ready
-        self.transcript.finish_turn((self.clock)())
+        self.finish_turn(cx)
         self.transcript.push(Notice, "agent 返回错误：\{text}")
       }
       SetConfig(id, previous, quiet) => {
@@ -389,7 +453,7 @@ fn Chat::on_response(self : Chat, id : Json, message : Json) -> Unit {
       self.apply_preferences()
       if self.queued is Some(text) {
         self.queued = None
-        self.prompt(text)
+        self.prompt(text, cx)
       }
     }
     // 回复里是完整的设置，模型变了时思考强度的可选值也可能跟着变
@@ -401,7 +465,7 @@ fn Chat::on_response(self : Chat, id : Json, message : Json) -> Unit {
     }
     Prompt => {
       self.phase = Ready
-      self.transcript.finish_turn((self.clock)())
+      self.finish_turn(cx)
       match get_string(result, "stopReason") {
         Some("end_turn") => ()
         Some("cancelled") => {
@@ -412,7 +476,7 @@ fn Chat::on_response(self : Chat, id : Json, message : Json) -> Unit {
         None => ()
       }
       if !self.queue_paused && !self.queue.is_empty() {
-        self.prompt(self.queue.remove(0))
+        self.prompt(self.queue.remove(0), cx)
       }
     }
   }
@@ -461,8 +525,12 @@ fn Chat::on_request(
 
 ///|
 fn Chat::on_exit(self : Chat, code : Int32, cx : @ui.Context[Chat]) -> Unit {
+  let prompting = self.phase is Prompting
   self.phase = Exited(code)
-  self.transcript.finish_turn((self.clock)())
+  self.sending = None
+  if prompting {
+    self.finish_turn(cx)
+  }
   self.pending.clear()
   self.permission = None
   let message = if code == 0 {
@@ -480,19 +548,48 @@ fn Chat::on_exit(self : Chat, code : Int32, cx : @ui.Context[Chat]) -> Unit {
 // ---- 用户操作 ----
 
 ///|
-fn Chat::prompt(self : Chat, text : String) -> Unit {
+/// 一轮结束：记下用时，拍结束后的快照算出这一轮的改动。
+fn Chat::finish_turn(self : Chat, cx : @ui.Context[Chat]) -> Unit {
+  self.transcript.finish_turn((self.clock)())
+  self.finish_turn_git(cx)
+}
+
+///|
+/// 发出一条提示，开始新的一轮。工作目录是 git 仓库时先拍快照再发（这一轮的
+/// 改动从这里算起）。
+fn Chat::prompt(self : Chat, text : String, cx : @ui.Context[Chat]) -> Unit {
   guard self.session is Some(session) else { return }
   self.transcript.start_turn(text, (self.clock)())
+  self.turn_git.push(TurnGit::new())
+  let turn = self.turn_git.length() - 1
   let content : Array[Json] = [{ "type": "text", "text": Json::string(text) }]
   for link in self.files.links(text, self.cwd) {
     content.push(link)
   }
-  self.request(Prompt, "session/prompt", {
+  let params : Json = {
     "sessionId": Json::string(session),
     "prompt": Json::array(content),
-  })
+  }
   self.phase = Prompting
   self.scroll.scroll_to(1.0e9)
+  if self.repo is NotRepo {
+    self.request(Prompt, "session/prompt", params)
+    return
+  }
+  self.sending = Some(params)
+  self.snapshot(
+    (this, tree, cx) => {
+      this.turn_git[turn].before = tree
+      // 快照期间点了停止或者 agent 退出了：不发了
+      if this.sending is Some(params) {
+        this.sending = None
+        this.request(Prompt, "session/prompt", params)
+      }
+      this.ensure_diff(cx)
+      cx.notify()
+    },
+    cx,
+  )
 }
 
 ///|
@@ -507,7 +604,7 @@ fn Chat::send(self : Chat, cx : @ui.Context[Chat]) -> Unit {
   if self.phase is Ready {
     // 停止后暂停的队列，发了新消息就接着发
     self.queue_paused = false
-    self.prompt(text)
+    self.prompt(text, cx)
   } else {
     self.queue.push(text)
   }
@@ -523,7 +620,7 @@ fn Chat::send_queued(
 ) -> Unit {
   guard self.phase is Ready && index < self.queue.length() else { return }
   self.queue_paused = false
-  self.prompt(self.queue.remove(index))
+  self.prompt(self.queue.remove(index), cx)
   cx.notify()
 }
 
@@ -531,6 +628,16 @@ fn Chat::send_queued(
 /// 停止当前回复：通知 agent 取消，等着的权限请求按取消回复。
 fn Chat::cancel(self : Chat, cx : @ui.Context[Chat]) -> Unit {
   guard self.phase is Prompting && self.session is Some(session) else { return }
+  // 提示还在等快照、没发出去：直接结束这一轮
+  if self.sending is Some(_) {
+    self.sending = None
+    self.phase = Ready
+    self.queue_paused = true
+    self.finish_turn(cx)
+    self.transcript.push(Notice, "已停止")
+    cx.notify()
+    return
+  }
   if self.permission is Some(permission) {
     self.respond(permission.id, { "outcome": { "outcome": "cancelled" } })
     self.permission = None
@@ -658,6 +765,7 @@ fn Chat::apply_preferences(self : Chat) -> Unit {
 /// 对话区的状态文字和颜色。
 fn Chat::status(self : Chat) -> (String, @scene.Rgba) {
   match self.phase {
+    Preparing => ("正在创建 worktree…", text_subtle)
     Starting => ("正在连接…", text_subtle)
     Ready => ("就绪", success)
     Prompting => ("回复中…", accent)
@@ -684,6 +792,7 @@ fn Chat::thread_state(self : Chat) -> (@icons.IconName, @scene.Rgba, String) {
     return (ShieldExclamationPoint, warning, "要审批")
   }
   match self.phase {
+    Preparing => (LoaderCircle, text_subtle, "准备中")
     Starting => (LoaderCircle, text_subtle, "连接中")
     Prompting => (LoaderCircle, accent, "运行中")
     Ready =>
@@ -694,6 +803,15 @@ fn Chat::thread_state(self : Chat) -> (@icons.IconName, @scene.Rgba, String) {
       }
     Exited(0) => (Circle, text_subtle, "已退出")
     Exited(_) | Failed => (CircleExclamationPoint, danger, "出错")
+  }
+}
+
+///|
+/// 线程开在 worktree 里时的分支名。
+fn Chat::branch(self : Chat) -> String? {
+  match self.repo {
+    Repo({ worktree: Some(worktree), .. }) => Some(worktree.branch)
+    _ => None
   }
 }
 

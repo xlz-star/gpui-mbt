@@ -101,9 +101,11 @@ See [docs/TODO.md](docs/TODO.md) for the roadmap.
 - `examples/snapshot`: renders a view offscreen and writes a BMP.
 - `examples/frame_bench`: per-frame element tree rebuild cost.
 - `examples/agent_chat`: chat with ACP agents (`omp --mode acp`) running as
-  child processes: dark three-column layout, one agent session per thread,
-  collapsible work log per turn, changed-files card, model / mode / permission
-  pickers, `/` commands and `@` file mentions, queued messages.
+  child processes: dark three-column layout, threads grouped by project
+  folder, optional git worktree per thread, collapsible work log per turn,
+  changed-files card and a diff panel (turn / uncommitted / branch changes
+  from git snapshots), model / mode / permission pickers, `/` commands and
+  `@` file mentions, queued messages.
 - `examples/text_bench`: text layout and rasterization benchmark.
 
 ## Run
@@ -115,7 +117,7 @@ moon run examples/todo --target native
 moon run examples/snapshot --target native -- out.bmp 2 [showcase|counter|todo]
 moon run examples/frame_bench --target native --release
 moon run examples/text_bench --target native --release
-moon run examples/agent_chat --target native -- [dir] [--prompt text]
+moon run examples/agent_chat --target native -- [dir...] [--prompt text]
 moon test --target native
 ```
 

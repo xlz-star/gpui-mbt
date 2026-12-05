@@ -73,12 +73,13 @@ fn parse_diffs(content : Array[Json]) -> Array[FileDiff] {
 ///|
 /// 一轮里对一个文件的改动，几次改动的行数加在一起。
 priv struct FileChange {
-  /// 绝对路径
+  /// 取自 agent 报的改动时是绝对路径，取自 git 时相对仓库根目录
   path : String
   mut added : Int32
   mut removed : Int32
   mut created : Bool
   mut deleted : Bool
+  renamed : Bool
   /// 有没有行数：工具调用没给改动内容、只从 `locations` 知道改了哪个文件时没有
   mut counted : Bool
 }
@@ -96,10 +97,46 @@ fn change_for(changes : Array[FileChange], path : String) -> FileChange {
     removed: 0,
     created: false,
     deleted: false,
+    renamed: false,
     counted: false,
   }
   changes.push(change)
   change
+}
+
+///|
+/// git 算出的一轮改动换成卡片用的格式。
+fn git_changes(files : Array[DiffFile]) -> Array[FileChange] {
+  files.map(file => {
+    path: file.path,
+    added: file.added,
+    removed: file.removed,
+    created: file.status is Added,
+    deleted: file.status is Deleted,
+    renamed: file.status is Renamed,
+    counted: !file.binary,
+  })
+}
+
+///|
+/// 第 `turn` 轮（记录是 `entries`）的改动：git 仓库里取两次快照之间的改动，
+/// 包括 agent 用命令改的文件；不是仓库、或者还没算完时取 agent 报的改动。第二
+/// 项为真表示取自 git。
+fn Chat::turn_changes(
+  self : Chat,
+  turn : Int32,
+  entries : ArrayView[Entry],
+) -> (Array[FileChange], Bool) {
+  guard turn < self.turn_git.length() else {
+    return (collect_changes(entries, self.tools), false)
+  }
+  let git = self.turn_git[turn]
+  match git.files {
+    Some(files) => (git_changes(files), true)
+    // 还在算：等算好再显示，免得先按 agent 报的改动显示一下又变
+    None if git.pending() => ([], true)
+    None => (collect_changes(entries, self.tools), false)
+  }
 }
 
 ///|
@@ -167,8 +204,14 @@ fn line_stats(added : Int32, removed : Int32) -> @ui.Div {
 }
 
 ///|
-/// 一轮的改动汇总卡：文件数和总行数，下面一个文件一行。
-fn Chat::changes_card(self : Chat, changes : Array[FileChange]) -> @ui.Div {
+/// 一轮的改动汇总卡：文件数和总行数，下面一个文件一行。改动取自 git 时
+/// （`turn` 不是 `None`）点卡片在右面板看这一轮的 diff，点文件滚到这个文件。
+fn Chat::changes_card(
+  self : Chat,
+  changes : Array[FileChange],
+  turn : Int32?,
+  cx : @ui.Context[Chat],
+) -> @ui.Div {
   let mut added = 0
   let mut removed = 0
   for change in changes {
@@ -182,24 +225,39 @@ fn Chat::changes_card(self : Chat, changes : Array[FileChange]) -> @ui.Div {
     .border(1.0)
     .border_color(border)
     .text_size(13.0)
+  let header = @ui.div()
+    .flex_row()
+    .items_center()
+    .gap(8.0)
+    .px(12.0)
+    .py(8.0)
+    .border_b(1.0)
+    .border_color(border)
+    .child(@icons.icon(FileDiff).size(14.0).text_color(text_muted))
     .child(
       @ui.div()
-      .flex_row()
-      .items_center()
-      .gap(8.0)
-      .px(12.0)
-      .py(8.0)
-      .border_b(1.0)
-      .border_color(border)
-      .child(@icons.icon(FileDiff).size(14.0).text_color(text_muted))
-      .child(
-        @ui.div()
-        .flex_1()
-        .font_weight(600)
-        .child("改了 \{changes.length()} 个文件"),
-      )
-      .child(line_stats(added, removed)),
+      .flex_1()
+      .font_weight(600)
+      .child("改了 \{changes.length()} 个文件"),
     )
+    .child(line_stats(added, removed))
+  if turn is Some(t) {
+    header
+    .id("changes-\{t}")
+    .rounded(10.0)
+    .cursor_pointer()
+    .hover(s => s.bg(surface_hover))
+    .on_click(cx.listener((this, _, _, cx) => this.open_changes(t, None, cx)))
+    .child(
+      @ui.div()
+      .flex_none()
+      .text_size(12.0)
+      .text_color(accent)
+      .child("查看 diff"),
+    )
+    |> ignore
+  }
+  card.child(header) |> ignore
   for i, change in changes {
     if i == max_change_rows {
       card.child(
@@ -213,6 +271,7 @@ fn Chat::changes_card(self : Chat, changes : Array[FileChange]) -> @ui.Div {
       |> ignore
       break
     }
+    let path = change.path
     let row = @ui.div()
       .flex_row()
       .items_center()
@@ -220,11 +279,35 @@ fn Chat::changes_card(self : Chat, changes : Array[FileChange]) -> @ui.Div {
       .px(12.0)
       .py(5.0)
       .text_color(text_muted)
-      .child(@ui.div().flex_1().child(display_path(self.cwd, change.path)))
+      .child(
+        @ui.div()
+        .flex_1()
+        .min_w(0.0)
+        .truncate()
+        .child(
+          if turn is Some(_) {
+            path
+          } else {
+            display_path(self.cwd, path)
+          },
+        ),
+      )
+    if turn is Some(t) {
+      row
+      .id("changes-\{t}-\{i}")
+      .cursor_pointer()
+      .hover(s => s.bg(surface_hover))
+      .on_click(
+        cx.listener((this, _, _, cx) => this.open_changes(t, Some(path), cx)),
+      )
+      |> ignore
+    }
     let tag = if change.deleted {
       Some("删除")
     } else if change.created {
       Some("新建")
+    } else if change.renamed {
+      Some("改名")
     } else {
       None
     }

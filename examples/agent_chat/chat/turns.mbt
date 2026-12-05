@@ -76,7 +76,8 @@ fn Chat::render_entries(
     if work > 0 {
       column.child(worked_row(t, duration, tools, expanded, cx)) |> ignore
     }
-    let changes = collect_changes(entries[start:end], self.tools)
+    let (changes, from_git) = self.turn_changes(t, entries[start:end])
+    let card_turn = if from_git { Some(t) } else { None }
     for i in start..<end {
       if !expanded && transcript.is_work(i, answer) {
         continue
@@ -91,14 +92,14 @@ fn Chat::render_entries(
         )
         |> ignore
         if !changes.is_empty() {
-          column.child(self.changes_card(changes)) |> ignore
+          column.child(self.changes_card(changes, card_turn, cx)) |> ignore
         }
       } else {
         column.child(self.entry_view(i, entries[i])) |> ignore
       }
     }
     if answer is None && !changes.is_empty() {
-      column.child(self.changes_card(changes)) |> ignore
+      column.child(self.changes_card(changes, card_turn, cx)) |> ignore
     }
   }
 }

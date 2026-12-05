@@ -1,0 +1,869 @@
+// 右面板的“改动”页（参考 T3 Code 的 Diff 面板和 Orca 的合并 diff）：顶部切换
+// 来源（本轮 / 未提交 / 分支）和轮次，下面是文件列表和所有文件连在一起的统一
+// diff，两侧行号，增删行带底色，文件可以折叠。diff 用等高行的虚拟列表画，再长
+// 也只画看得见的行；长行不折行，截短。
+
+///|
+priv enum DiffSource {
+  /// 某一轮的改动（两次快照之间）
+  Turn
+  /// 工作区相对 HEAD 的改动，包括未跟踪的文件
+  Uncommitted
+  /// worktree 相对起点的改动，包括已经提交的
+  Branch
+}
+
+///|
+/// 现取的改动（回复中的这一轮、未提交、分支），`key` 说明是哪一份。
+priv struct LiveDiff {
+  key : String
+  files : Array[DiffFile]
+  truncated : Bool
+  error : String?
+}
+
+///|
+priv struct DiffView {
+  mut source : DiffSource
+  /// 看第几轮；`None` 时跟着最新的一轮
+  mut turn : Int32?
+  /// 面板正显示着这个线程的改动页：只有这时才去取改动
+  mut visible : Bool
+  mut live : LiveDiff?
+  /// 正在取的那一份的 `key`
+  mut loading : String?
+  /// 取的过程中又要求刷新：取完再取一次
+  mut stale : Bool
+  /// 折叠起来的文件（路径）
+  collapsed : Map[String, Bool]
+  /// 展开成的各行，和展开时用的文件、折叠状态的版本
+  mut rows : Array[DiffRow]
+  mut rows_files : Array[DiffFile]
+  mut rows_version : Int32
+  mut version : Int32
+  /// 这些文件里最大的行号有几位，定行号栏的宽度
+  mut digits : Int32
+  scroll : @ui.ScrollHandle
+  file_scroll : @ui.ScrollHandle
+  mut files_open : Bool
+}
+
+///|
+fn DiffView::new() -> DiffView {
+  {
+    source: Turn,
+    turn: None,
+    visible: false,
+    live: None,
+    loading: None,
+    stale: false,
+    collapsed: Map([]),
+    rows: [],
+    rows_files: [],
+    rows_version: -1,
+    version: 0,
+    digits: 3,
+    scroll: @ui.ScrollHandle::new(),
+    file_scroll: @ui.ScrollHandle::new(),
+    files_open: true,
+  }
+}
+
+///|
+/// diff 每行的高度。
+let diff_row_height : Float = 22.0
+
+///|
+/// 文件列表最多显示几行，再多就在列表里滚动。
+let max_file_rows : Int32 = 8
+
+///|
+/// 改动页看的那一轮；还没有对话时是 `None`。
+fn Chat::diff_turn(self : Chat) -> Int32? {
+  let count = self.turn_git.length()
+  guard count > 0 else { return None }
+  match self.diff.turn {
+    Some(t) if t < count => Some(t)
+    _ => Some(count - 1)
+  }
+}
+
+///|
+/// 要现取的那一份：（键，比较的起点）。已经算好（结束的轮次）或者没法算时是
+/// `None`。
+fn Chat::live_diff_target(self : Chat) -> (String, String)? {
+  guard self.repo is Repo(info) else { return None }
+  match self.diff.source {
+    Turn =>
+      match self.diff_turn() {
+        Some(t) => {
+          let git = self.turn_git[t]
+          match (git.files, git.before) {
+            (None, Some(before)) => Some(("turn:\{t}", before))
+            _ => None
+          }
+        }
+        None => None
+      }
+    Uncommitted => Some(("uncommitted", "head"))
+    Branch =>
+      match info.worktree {
+        Some(worktree) => Some(("branch", worktree.base))
+        None => None
+      }
+  }
+}
+
+///|
+/// 面板显示的改动和它的状态：（文件，截断了没有，出错的说明）；没有可显示的
+/// 时文件是 `None`。
+fn Chat::diff_files(self : Chat) -> (Array[DiffFile]?, Bool, String?) {
+  if self.diff.source is Turn &&
+    self.diff_turn() is Some(t) &&
+    self.turn_git[t].files is Some(files) {
+    return (Some(files), false, None)
+  }
+  match (self.live_diff_target(), self.diff.live) {
+    (Some((key, _)), Some(live)) if live.key == key =>
+      (Some(live.files), live.truncated, live.error)
+    _ => (None, false, None)
+  }
+}
+
+///|
+/// 现取的那一份还没取过时去取。
+fn Chat::ensure_diff(self : Chat, cx : @ui.Context[Chat]) -> Unit {
+  guard self.diff.visible && self.live_diff_target() is Some((key, from)) else {
+    return
+  }
+  let fresh = match self.diff.live {
+    Some(live) => live.key == key
+    None => false
+  }
+  if !fresh && self.diff.loading != Some(key) {
+    self.fetch_diff(key, from, cx)
+  }
+}
+
+///|
+/// 重新取正在看的那一份（工作区可能变了）。
+fn Chat::refresh_diff(self : Chat, cx : @ui.Context[Chat]) -> Unit {
+  guard self.diff.visible && self.live_diff_target() is Some((key, from)) else {
+    return
+  }
+  if self.diff.loading is Some(_) {
+    self.diff.stale = true
+  } else {
+    self.fetch_diff(key, from, cx)
+  }
+}
+
+///|
+/// 拍一次快照，取 `from` 和快照之间的改动。
+fn Chat::fetch_diff(
+  self : Chat,
+  key : String,
+  from : String,
+  cx : @ui.Context[Chat],
+) -> Unit {
+  self.diff.loading = Some(key)
+  self.git_queue(
+    (this, cx) => {
+      guard this.repo is Repo(info) else {
+        this.diff.loading = None
+        this.git_next(cx)
+        return
+      }
+      run_command(
+        this,
+        cx,
+        "/bin/sh",
+        ["-c", snapshot_script, "sh", info.index, from],
+        info.root,
+        (this, result, cx) => {
+          this.diff.live = Some(
+            if result.code == 0 || result.truncated {
+              {
+                key,
+                files: parse_diff(result.out[1:]),
+                truncated: result.truncated,
+                error: None,
+              }
+            } else {
+              {
+                key,
+                files: [],
+                truncated: false,
+                error: Some(result.message()),
+              }
+            },
+          )
+          this.diff.loading = None
+          this.git_next(cx)
+          if this.diff.stale {
+            this.diff.stale = false
+            this.refresh_diff(cx)
+          }
+          cx.notify()
+        },
+      )
+    },
+    cx,
+  )
+}
+
+///|
+/// 面板开始或不再显示这个线程的改动页。
+fn Chat::set_diff_visible(
+  self : Chat,
+  visible : Bool,
+  cx : @ui.Context[Chat],
+) -> Unit {
+  guard self.diff.visible != visible else { return }
+  self.diff.visible = visible
+  if visible {
+    // 隐藏期间工作区可能变了：现取的结果作废
+    self.diff.live = None
+    self.ensure_diff(cx)
+  }
+}
+
+///|
+fn Chat::select_diff_source(
+  self : Chat,
+  source : DiffSource,
+  cx : @ui.Context[Chat],
+) -> Unit {
+  self.diff.source = source
+  self.diff.scroll.scroll_to(0.0)
+  self.ensure_diff(cx)
+  cx.notify()
+}
+
+///|
+/// 看第 `turn` 轮，`None` 时跟着最新的一轮。
+fn Chat::select_diff_turn(
+  self : Chat,
+  turn : Int32?,
+  cx : @ui.Context[Chat],
+) -> Unit {
+  self.diff.source = Turn
+  self.diff.turn = match turn {
+    Some(t) if t + 1 >= self.turn_git.length() => None
+    other => other
+  }
+  self.diff.scroll.scroll_to(0.0)
+  self.ensure_diff(cx)
+  cx.notify()
+}
+
+///|
+/// 改动卡上点了：打开面板看第 `turn` 轮，给了文件时滚到它。
+fn Chat::open_changes(
+  self : Chat,
+  turn : Int32,
+  path : String?,
+  cx : @ui.Context[Chat],
+) -> Unit {
+  self.select_diff_turn(Some(turn), cx)
+  cx.emit(self.events, OpenChanges)
+  if path is Some(path) {
+    self.scroll_diff_to(path)
+  }
+}
+
+///|
+fn Chat::toggle_diff_file(
+  self : Chat,
+  path : String,
+  cx : @ui.Context[Chat],
+) -> Unit {
+  if self.diff.collapsed.contains(path) {
+    self.diff.collapsed.remove(path)
+  } else {
+    self.diff.collapsed.set(path, true)
+  }
+  self.diff.version += 1
+  cx.notify()
+}
+
+///|
+/// diff 滚到文件 `path` 的标题（折叠着时展开）。
+fn Chat::scroll_diff_to(self : Chat, path : String) -> Unit {
+  if self.diff.collapsed.contains(path) {
+    self.diff.collapsed.remove(path)
+    self.diff.version += 1
+  }
+  guard self.diff_files() is (Some(files), _, _) else { return }
+  let rows = self.diff_rows_for(files)
+  for i, row in rows {
+    if row is FileHeader(f) && files[f].path == path {
+      self.diff.scroll.scroll_to(Float::from_int(i) * diff_row_height)
+      return
+    }
+  }
+}
+
+///|
+/// `files` 展开成的行；文件和折叠状态都没变时沿用上次的结果。
+fn Chat::diff_rows_for(self : Chat, files : Array[DiffFile]) -> Array[DiffRow] {
+  let view = self.diff
+  if !physical_equal(view.rows_files, files) {
+    let mut max_no = 0
+    for file in files {
+      for line in file.lines {
+        max_no = max_no.max(line.old_no).max(line.new_no)
+      }
+    }
+    view.digits = max_no.to_string().length().max(3)
+  }
+  if !physical_equal(view.rows_files, files) ||
+    view.rows_version != view.version {
+    view.rows = diff_rows(files[:], view.collapsed)
+    view.rows_files = files
+    view.rows_version = view.version
+  }
+  view.rows
+}
+
+// ---- 界面 ----
+
+///|
+/// 来源切换里的一个按钮。
+fn segment(
+  id : String,
+  label : String,
+  active : Bool,
+  on_click : (@ui.ClickEvent, @ui.Window, @ui.App) -> Unit,
+) -> @ui.Div {
+  let button = @ui.div()
+    .id(id)
+    .flex_none()
+    .px(10.0)
+    .h(24.0)
+    .line_height(24.0)
+    .rounded(6.0)
+    .text_size(12.0)
+    .cursor_pointer()
+    .on_click(on_click)
+    .child(label)
+  if active {
+    button.bg(surface_hover).text_color(text_primary)
+  } else {
+    button.text_color(text_muted).hover(s => s.bg(surface))
+  }
+}
+
+///|
+/// 文件状态的字母和颜色。
+fn status_badge(file : DiffFile) -> (String, @scene.Rgba) {
+  match file.status {
+    Added => ("A", success)
+    Deleted => ("D", danger)
+    Renamed => ("R", accent)
+    Modified => ("M", warning)
+  }
+}
+
+///|
+/// 路径拆成目录（带结尾的 `/`）和文件名。
+fn split_path(path : String) -> (String, String) {
+  match path.rev_find("/") {
+    Some(i) =>
+      (
+        path.clamped_view(end=i + 1).to_owned(),
+        path.clamped_view(start=i + 1).to_owned(),
+      )
+    None => ("", path)
+  }
+}
+
+///|
+/// 目录淡一些、文件名正常颜色的路径；太长时截短目录，文件名保持完整。
+fn path_label(path : String) -> @ui.Div {
+  let (dir, name) = split_path(path)
+  let label = @ui.div().flex_1().min_w(0.0).flex_row().overflow_hidden()
+  if !dir.is_empty() {
+    label.child(
+      @ui.div().min_w(0.0).truncate().text_color(text_subtle).child(dir),
+    )
+    |> ignore
+  }
+  label.child(@ui.div().flex_none().child(name))
+}
+
+///|
+/// 改动页：Workspace 的右面板里调用，事件交给线程 `entity` 处理。
+fn diff_panel(entity : @ui.Entity[Chat], chat : Chat) -> @ui.Div {
+  let update = (f : (Chat, @ui.Context[Chat]) -> Unit) => {
+    (_ : @ui.ClickEvent, _ : @ui.Window, app : @ui.App) => entity.update(app, f)
+  }
+  let page = @ui.div().flex_1().min_h(0.0).flex_col()
+  guard chat.repo is Repo(info) else {
+    let text = if chat.repo is Checking {
+      "正在检查工作目录…"
+    } else {
+      "工作目录不是 git 仓库，看不了改动"
+    }
+    return page.child(panel_message(text))
+  }
+  // 来源切换和刷新
+  let sources = @ui.div()
+    .flex_none()
+    .flex_row()
+    .items_center()
+    .gap(2.0)
+    .px(12.0)
+    .pt(10.0)
+    .child(
+      segment(
+        "diff-turn",
+        "本轮",
+        chat.diff.source is Turn,
+        update((c, cx) => c.select_diff_source(Turn, cx)),
+      ),
+    )
+    .child(
+      segment(
+        "diff-uncommitted",
+        "未提交",
+        chat.diff.source is Uncommitted,
+        update((c, cx) => c.select_diff_source(Uncommitted, cx)),
+      ),
+    )
+  if info.worktree is Some(_) {
+    sources.child(
+      segment(
+        "diff-branch",
+        "分支",
+        chat.diff.source is Branch,
+        update((c, cx) => c.select_diff_source(Branch, cx)),
+      ),
+    )
+    |> ignore
+  }
+  sources.child(@ui.div().flex_1()) |> ignore
+  if chat.live_diff_target() is Some(_) {
+    sources.child(
+      small_button(
+        "diff-refresh",
+        if chat.diff.loading is Some(_) {
+          LoaderCircle
+        } else {
+          RefreshCw
+        },
+      ).on_click(update((c, cx) => c.refresh_diff(cx))),
+    )
+    |> ignore
+  }
+  page.child(sources).child(chat.diff_scope_row(update)) |> ignore
+  let (files, truncated, error) = chat.diff_files()
+  guard error is None else {
+    return page.child(panel_message("读取改动失败：\{error.unwrap()}"))
+  }
+  guard files is Some(files) else {
+    let text = match chat.diff.source {
+      Turn =>
+        match chat.diff_turn() {
+          None => "还没有对话"
+          Some(t) =>
+            if chat.turn_git[t].before is None {
+              "这一轮没有快照（发出时还不知道工作目录是不是仓库）"
+            } else {
+              "正在读取改动…"
+            }
+        }
+      _ => "正在读取改动…"
+    }
+    return page.child(panel_message(text))
+  }
+  guard !files.is_empty() else {
+    return page.child(panel_message("没有改动"))
+  }
+  if truncated {
+    page.child(
+      @ui.div()
+      .flex_none()
+      .px(12.0)
+      .py(4.0)
+      .text_size(12.0)
+      .text_color(warning)
+      .child("改动太多，只显示了前面一部分"),
+    )
+    |> ignore
+  }
+  page
+  .child(file_list(chat, files, update))
+  .child(chat.diff_body(files, update))
+}
+
+///|
+/// 来源下面一行：本轮时是轮次切换和这一轮的状态，分支时是分支名；右边是合计。
+fn Chat::diff_scope_row(
+  self : Chat,
+  update : ((Chat, @ui.Context[Chat]) -> Unit) -> (
+    @ui.ClickEvent,
+    @ui.Window,
+    @ui.App,
+  ) -> Unit,
+) -> @ui.Div {
+  let row = @ui.div()
+    .flex_none()
+    .flex_row()
+    .items_center()
+    .gap(6.0)
+    .h(36.0)
+    .px(12.0)
+    .text_size(12.0)
+    .text_color(text_muted)
+  match self.diff.source {
+    Turn =>
+      if self.diff_turn() is Some(t) {
+        let turns = self.transcript.turns()
+        let last = self.turn_git.length() - 1
+        let state = match turns.get(t) {
+          Some({ duration: Some(d), .. }) => duration_text(d)
+          Some(_) => "进行中"
+          None => ""
+        }
+        let prev = small_button("diff-prev", ChevronLeft)
+        let next = small_button("diff-next", ChevronRight)
+        if t > 0 {
+          prev.on_click(update((c, cx) => c.select_diff_turn(Some(t - 1), cx)))
+          |> ignore
+        } else {
+          prev.text_color(border_strong) |> ignore
+        }
+        if t < last {
+          next.on_click(update((c, cx) => c.select_diff_turn(Some(t + 1), cx)))
+          |> ignore
+        } else {
+          next.text_color(border_strong) |> ignore
+        }
+        row
+        .child(prev)
+        .child(
+          @ui.div()
+          .flex_none()
+          .text_color(text_primary)
+          .child("第 \{t + 1} / \{last + 1} 轮"),
+        )
+        .child(next)
+        .child(@ui.div().flex_none().text_color(text_subtle).child(state))
+        |> ignore
+      }
+    Uncommitted =>
+      row.child(
+        @ui.div().flex_none().child("相对 HEAD，包括未跟踪的文件"),
+      )
+      |> ignore
+    Branch =>
+      if self.repo is Repo({ worktree: Some(worktree), .. }) {
+        row
+        .child(@icons.icon(GitBranch).size(13.0))
+        .child(@ui.div().min_w(0.0).truncate().child(worktree.branch))
+        .child(
+          @ui.div()
+          .flex_none()
+          .text_color(text_subtle)
+          .child("起点 \{worktree.base.clamped_view(end=7)}"),
+        )
+        |> ignore
+      }
+  }
+  row.child(@ui.div().flex_1()) |> ignore
+  if self.diff_files() is (Some(files), _, _) && !files.is_empty() {
+    let (count, added, removed) = diff_totals(files[:])
+    row
+    .child(@ui.div().flex_none().child("\{count} 个文件"))
+    .child(line_stats(added, removed))
+    |> ignore
+  }
+  row
+}
+
+///|
+/// 文件列表：点一个文件，diff 滚到它。
+fn file_list(
+  chat : Chat,
+  files : Array[DiffFile],
+  update : ((Chat, @ui.Context[Chat]) -> Unit) -> (
+    @ui.ClickEvent,
+    @ui.Window,
+    @ui.App,
+  ) -> Unit,
+) -> @ui.Div {
+  let open = chat.diff.files_open
+  let section = @ui.div()
+    .flex_none()
+    .flex_col()
+    .border_t(1.0)
+    .border_b(1.0)
+    .border_color(border)
+    .child(
+      @ui.div()
+      .id("diff-files-toggle")
+      .flex_row()
+      .items_center()
+      .gap(6.0)
+      .h(28.0)
+      .px(12.0)
+      .text_size(12.0)
+      .text_color(text_subtle)
+      .cursor_pointer()
+      .hover(s => s.bg(surface))
+      .on_click(
+        update((c, cx) => {
+          c.diff.files_open = !c.diff.files_open
+          cx.notify()
+        }),
+      )
+      .child(
+        @icons.icon(if open { ChevronDown } else { ChevronRight }).size(13.0),
+      )
+      .child("文件"),
+    )
+  guard open else { return section }
+  let height = Float::from_int(files.length().min(max_file_rows)) * 24.0
+  section.child(
+    @ui.div().flex_none().h(height)
+    |> @ui.uniform_list(chat.diff.file_scroll, files.length(), 24.0, (
+      start,
+      end,
+    ) => {
+      Array::makei(end - start, k => {
+        file_row(start + k, files[start + k], update)
+      })
+    }),
+  )
+}
+
+///|
+fn file_row(
+  index : Int32,
+  file : DiffFile,
+  update : ((Chat, @ui.Context[Chat]) -> Unit) -> (
+    @ui.ClickEvent,
+    @ui.Window,
+    @ui.App,
+  ) -> Unit,
+) -> @ui.Div {
+  let (letter, color) = status_badge(file)
+  let path = file.path
+  @ui.div()
+  .id("diff-file-\{index}")
+  .flex_row()
+  .items_center()
+  .gap(8.0)
+  .h_full()
+  .px(12.0)
+  .text_size(12.0)
+  .cursor_pointer()
+  .hover(s => s.bg(surface))
+  .on_click(
+    update((c, cx) => {
+      c.scroll_diff_to(path)
+      cx.notify()
+    }),
+  )
+  .child(
+    @ui.div()
+    .flex_none()
+    .w(12.0)
+    .font_weight(600)
+    .text_color(color)
+    .child(letter),
+  )
+  .child(path_label(path))
+  .child(line_stats(file.added, file.removed))
+}
+
+///|
+/// 所有文件连在一起的 diff，等高行的虚拟列表。
+fn Chat::diff_body(
+  self : Chat,
+  files : Array[DiffFile],
+  update : ((Chat, @ui.Context[Chat]) -> Unit) -> (
+    @ui.ClickEvent,
+    @ui.Window,
+    @ui.App,
+  ) -> Unit,
+) -> @ui.AnyElement {
+  let rows = self.diff_rows_for(files)
+  let gutter = Float::from_int(self.diff.digits) * 7.3 + 12.0
+  let collapsed = self.diff.collapsed
+  @ui.div().flex_1().min_h(0.0).font_family("monospace").text_size(12.0)
+  |> @ui.uniform_list(self.diff.scroll, rows.length(), diff_row_height, (
+    start,
+    end,
+  ) => {
+    Array::makei(end - start, k => {
+      match rows[start + k] {
+        FileHeader(f) =>
+          file_header_row(
+            f,
+            files[f],
+            collapsed.contains(files[f].path),
+            update,
+          )
+        Line(f, l) => line_row(files[f].lines[l], gutter)
+        NoContent(f) => no_content_row(files[f], gutter)
+      }
+    })
+  })
+}
+
+///|
+fn file_header_row(
+  index : Int32,
+  file : DiffFile,
+  collapsed : Bool,
+  update : ((Chat, @ui.Context[Chat]) -> Unit) -> (
+    @ui.ClickEvent,
+    @ui.Window,
+    @ui.App,
+  ) -> Unit,
+) -> @ui.Div {
+  let (letter, color) = status_badge(file)
+  let path = file.path
+  let label = if file.status is Renamed {
+    "\{file.old_path} → \{file.path}"
+  } else {
+    file.path
+  }
+  @ui.div()
+  .id("diff-header-\{index}")
+  .flex_row()
+  .items_center()
+  .gap(6.0)
+  .h_full()
+  .px(8.0)
+  .bg(surface)
+  .border_t(1.0)
+  .border_color(border)
+  .font_family("")
+  .cursor_pointer()
+  .hover(s => s.bg(surface_hover))
+  .on_click(update((c, cx) => c.toggle_diff_file(path, cx)))
+  .child(
+    @icons.icon(if collapsed { ChevronRight } else { ChevronDown })
+    .size(13.0)
+    .text_color(text_subtle),
+  )
+  .child(
+    @ui.div()
+    .flex_none()
+    .w(12.0)
+    .font_weight(600)
+    .text_color(color)
+    .child(letter),
+  )
+  .child(path_label(label))
+  .child(line_stats(file.added, file.removed))
+}
+
+///|
+fn line_row(line : DiffLine, gutter : Float) -> @ui.Div {
+  let number = (n : Int32) => {
+    @ui.div()
+    .flex_none()
+    .w(gutter)
+    .pr(8.0)
+    .flex_row()
+    .justify_end()
+    .text_color(text_subtle)
+    .child(if n > 0 { n.to_string() } else { "" })
+  }
+  let row = @ui.div().flex_row().items_center().h_full()
+  match line.kind {
+    Hunk =>
+      row
+      .bg(accent.opacity(0.08))
+      .text_color(text_subtle)
+      .child(@ui.div().flex_none().w(gutter * 2.0 + 16.0))
+      .child(@ui.div().flex_1().min_w(0.0).truncate().child(line.text))
+    NoNewline =>
+      row
+      .text_color(text_subtle)
+      .child(@ui.div().flex_none().w(gutter * 2.0 + 16.0))
+      .child(
+        @ui.div().flex_1().font_family("").child("文件末尾没有换行"),
+      )
+    Context | Added | Removed => {
+      let (sign, background, sign_color) = match line.kind {
+        Added => ("+", Some(success.opacity(0.12)), success)
+        Removed => ("-", Some(danger.opacity(0.12)), danger)
+        _ => (" ", None, text_subtle)
+      }
+      if background is Some(background) {
+        row.bg(background) |> ignore
+      }
+      row
+      .child(number(line.old_no))
+      .child(number(line.new_no))
+      .child(@ui.div().flex_none().w(16.0).text_color(sign_color).child(sign))
+      .child(
+        @ui.div()
+        .flex_1()
+        .min_w(0.0)
+        .pr(8.0)
+        .truncate()
+        .text_color(text_primary)
+        .child(line.text),
+      )
+    }
+  }
+}
+
+///|
+/// 二进制文件、只改了名字或权限的文件：没有内容可显示。
+fn no_content_row(file : DiffFile, gutter : Float) -> @ui.Div {
+  let text = if file.binary {
+    "二进制文件"
+  } else if file.status is Renamed {
+    "只改了名字"
+  } else if file.status is Added {
+    "空文件"
+  } else if file.status is Deleted {
+    "删除了空文件"
+  } else {
+    "只改了文件权限"
+  }
+  @ui.div()
+  .flex_row()
+  .items_center()
+  .h_full()
+  .font_family("")
+  .text_color(text_subtle)
+  .child(@ui.div().flex_none().w(gutter * 2.0 + 16.0))
+  .child(text)
+}
+
+///|
+fn panel_message(text : String) -> @ui.Div {
+  @ui.div()
+  .flex_none()
+  .px(16.0)
+  .py(24.0)
+  .text_size(13.0)
+  .line_height(20.0)
+  .text_color(text_subtle)
+  .child(text)
+}
+
+///|
+/// 小的图标按钮（面板里用）。
+fn small_button(id : String, icon : @icons.IconName) -> @ui.Div {
+  @ui.div()
+  .id(id)
+  .flex_none()
+  .flex_row()
+  .items_center()
+  .justify_center()
+  .size(24.0)
+  .rounded(6.0)
+  .text_color(text_muted)
+  .cursor_pointer()
+  .hover(s => s.bg(surface_hover))
+  .child(@icons.icon(icon).size(14.0))
+}

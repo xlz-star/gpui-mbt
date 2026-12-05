@@ -624,7 +624,7 @@ fn pill(
 ) -> @ui.Div {
   let pill = @ui.div()
     .id(id)
-    .flex_none()
+    .min_w(0.0)
     .flex_row()
     .items_center()
     .gap(5.0)
@@ -657,24 +657,31 @@ fn pill(
 
 ///|
 /// 胶囊和它的弹出菜单：菜单置顶绘制，底边贴着胶囊上方 6 px，点外面关闭（这次
-/// 按下不再传下去，点胶囊本身就是关掉）。
+/// 按下不再传下去，点胶囊本身就是关掉）。`shrink` 为真时一行放不下就先缩这个
+/// 胶囊（文字截短）。
 fn Chat::with_popover(
   self : Chat,
   button : @ui.Div,
   popover : Popover,
   menu : () -> @ui.Div,
   align_right~ : Bool = false,
+  shrink~ : Bool = false,
   cx : @ui.Context[Chat],
 ) -> @ui.Div {
-  let wrapper = @ui.div()
-    .flex_none()
-    .child(
-      button.on_click(
-        cx.listener((this, _, window, cx) => {
-          this.toggle_popover(popover, window, cx)
-        }),
-      ),
-    )
+  let wrapper = @ui.div().flex_row()
+  if shrink {
+    wrapper.min_w(0.0) |> ignore
+  } else {
+    wrapper.flex_none() |> ignore
+  }
+  wrapper.child(
+    button.on_click(
+      cx.listener((this, _, window, cx) => {
+        this.toggle_popover(popover, window, cx)
+      }),
+    ),
+  )
+  |> ignore
   if self.popover == Some(popover) {
     let anchor = @ui.div().absolute().bottom_full().pb(6.0)
     if align_right {
@@ -879,6 +886,7 @@ fn Chat::composer_toolbar(self : Chat, cx : @ui.Context[Chat]) -> @ui.Div {
           Model,
           () => self.model_menu(cx),
           align_right=true,
+          shrink=true,
           cx,
         ),
       )

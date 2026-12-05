@@ -1,0 +1,394 @@
+// 线程和 git 打交道的部分（与 T3 Code 的做法相同）：
+//
+// - 新线程可以开在独立的 worktree 里：`git worktree add -b agent-chat/<编号>`，
+//   放在 `~/.agent-chat/worktrees/<项目>/<编号>`，起点是项目当前的 HEAD
+// - 每轮开始前、结束后把工作区快照成 tree：用线程自己的临时 index
+//   （`~/.agent-chat/indexes/<编号>`）`git add -A` 再 `git write-tree`，包含未
+//   跟踪的文件、遵守 `.gitignore`，不碰仓库自己的 index，也不写 ref。临时 index
+//   留着各文件的 stat 信息，之后的快照只重新读改过的文件
+// - 本轮改动是两次快照的比较；未提交的改动是 HEAD 和当前快照的比较；分支改动
+//   是 worktree 的起点和当前快照的比较
+//
+// 同一个线程的 git 命令排队依次执行：快照共用一个临时 index。
+
+///|
+/// 应用自己的数据目录：`~/.agent-chat`。
+fn data_dir() -> String {
+  let home = @env.get_env_var("HOME").unwrap_or("/tmp")
+  "\{home}/.agent-chat"
+}
+
+///|
+let thread_counter : Ref[Int32] = Ref(0)
+
+///|
+/// 线程编号：毫秒时间戳的 36 进制加一个序号，用在分支名、目录名里。
+fn new_thread_id() -> String {
+  let digits = "0123456789abcdefghijklmnopqrstuvwxyz"
+  let mut n = @env.now()
+  let out = StringBuilder()
+  let chars = []
+  while n > 0 {
+    chars.push(digits[(n % 36).to_int()].to_int().unsafe_to_char())
+    n = n / 36
+  }
+  for i = chars.length() - 1; i >= 0; i = i - 1 {
+    out.write_char(chars[i])
+  }
+  thread_counter.val += 1
+  "\{out}\{thread_counter.val}"
+}
+
+///|
+/// 一次命令的结果：退出状态，标准输出和标准错误的各行；输出太多时只留前面的
+/// 部分，`truncated` 为真。
+priv struct CommandResult {
+  code : Int32
+  out : Array[String]
+  err : Array[String]
+  truncated : Bool
+}
+
+///|
+/// 标准错误里的说明，没有时用退出状态。
+fn CommandResult::message(self : CommandResult) -> String {
+  let lines = self.err.filter(line => !line.trim().is_empty())
+  if lines.is_empty() {
+    "退出状态 \{self.code}"
+  } else {
+    lines.join("\n")
+  }
+}
+
+///|
+/// 在 `cwd` 里运行命令，结束后在 `state` 的更新里把结果交给 `on_done`。输出
+/// 超过 `max_lines` 行时停止收集并结束子进程。不等待；启动失败时直接回调。
+fn[T] run_command(
+  state : T,
+  cx : @ui.Context[T],
+  program : String,
+  args : Array[String],
+  cwd : String,
+  on_done : (T, CommandResult, @ui.Context[T]) -> Unit,
+  max_lines~ : Int32 = 200000,
+) -> Unit {
+  let child = @process.spawn(program, args, cwd~) catch {
+    @process.ProcessError(message) => {
+      on_done(
+        state,
+        { code: -1, out: [], err: [message], truncated: false, },
+        cx,
+      )
+      return
+    }
+  }
+  child.close_stdin()
+  let out = []
+  let err = []
+  let mut truncated = false
+  // 标准错误先登记：两个流同时结束，同一轮投递里它的消息先送到
+  cx.listen(child.stderr(), (_, bytes, _) => {
+    if err.length() < 200 {
+      err.push(@utf8.decode_lossy(bytes))
+    }
+  })
+  cx.listen(
+    child.stdout(),
+    (_, bytes, _) => {
+      if out.length() < max_lines {
+        out.push(@utf8.decode_lossy(bytes))
+      } else if !truncated {
+        truncated = true
+        child.kill()
+      }
+    },
+    on_finished=(this, code, cx) => {
+      on_done(this, { code, out, err, truncated, }, cx)
+    },
+  )
+}
+
+///|
+/// 线程的工作目录是不是 git 仓库。
+priv enum Repo {
+  /// 还在查（或者 worktree 还在建）
+  Checking
+  NotRepo
+  Repo(GitInfo)
+}
+
+///|
+priv struct GitInfo {
+  /// 仓库（或 worktree）的根目录
+  root : String
+  /// 快照用的临时 index
+  index : String
+  /// 线程自己的 worktree；开在项目目录里的线程是 `None`
+  worktree : Worktree?
+}
+
+///|
+priv struct Worktree {
+  branch : String
+  /// 建 worktree 时项目 HEAD 所在的 commit：分支改动和它比
+  base : String
+}
+
+///|
+/// 一轮的快照和改动。
+priv struct TurnGit {
+  /// 发出提示前的快照（tree 的对象名）
+  mut before : String?
+  /// 两次快照之间的改动，算完之前是 `None`
+  mut files : Array[DiffFile]?
+  /// 快照或 diff 失败了，算不出这一轮的改动
+  mut failed : Bool
+}
+
+///|
+fn TurnGit::new() -> TurnGit {
+  { before: None, files: None, failed: false, }
+}
+
+///|
+/// 这一轮的改动还在算（结束后的快照和 diff 排着队）。
+fn TurnGit::pending(self : TurnGit) -> Bool {
+  self.before is Some(_) && self.files is None && !self.failed
+}
+
+///|
+/// 统一的 git 参数：路径不转义非 ASCII 字符，diff 的路径相对仓库根目录。
+let git_config : Array[String] = [
+  "-c", "core.quotePath=false", "-c", "core.splitIndex=false", "-c", "diff.relative=false",
+]
+
+///|
+/// `git diff` 的参数：不用外部 diff 和 textconv，检测改名，前缀固定。
+let diff_args : Array[String] = [
+  "diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "--src-prefix=a/",
+  "--dst-prefix=b/",
+]
+
+///|
+/// 快照脚本：`sh -c 脚本 sh <临时 index> [比较的起点]`。先输出快照的 tree；给了
+/// 起点时接着输出起点和快照之间的 diff，起点是 `head` 时取 HEAD（还没有提交
+/// 时取空树）。临时 index 不存在时从 HEAD 建。
+let snapshot_script : String =
+  #|set -e
+  #|export GIT_INDEX_FILE="$1"
+  #|g() { git -c core.quotePath=false -c core.splitIndex=false -c diff.relative=false "$@"; }
+  #|if [ ! -f "$GIT_INDEX_FILE" ]; then
+  #|  mkdir -p "$(dirname "$GIT_INDEX_FILE")"
+  #|  g read-tree HEAD 2>/dev/null || g read-tree --empty
+  #|fi
+  #|g add -A
+  #|tree=$(g write-tree)
+  #|echo "$tree"
+  #|case "$2" in
+  #|  "") exit 0 ;;
+  #|  head) from=$(g rev-parse -q --verify 'HEAD^{tree}' || g hash-object -t tree /dev/null) ;;
+  #|  *) from="$2" ;;
+  #|esac
+  #|g diff --no-color --no-ext-diff --no-textconv -M --src-prefix=a/ --dst-prefix=b/ "$from" "$tree"
+
+///|
+/// 建 worktree：`sh -c 脚本 sh <项目目录> <worktree 目录> <分支>`。输出起点
+/// commit 和项目目录在仓库里的相对位置（`git rev-parse --show-prefix`）。
+let worktree_script : String =
+  #|set -e
+  #|cd "$1"
+  #|base=$(git rev-parse --verify -q HEAD) || { echo "仓库还没有提交，不能建 worktree" >&2; exit 1; }
+  #|prefix=$(git rev-parse --show-prefix)
+  #|mkdir -p "$(dirname "$2")"
+  #|git worktree add -q -b "$3" "$2" "$base" >&2
+  #|echo "$base"
+  #|echo "$prefix"
+
+///|
+/// 新 worktree 的目录和分支名。
+fn worktree_location(project : String, id : String) -> (String, String) {
+  ("\{data_dir()}/worktrees/\{basename(project)}/\{id}", "agent-chat/\{id}")
+}
+
+///|
+/// 排一个 git 任务：前面的任务结束后执行。任务做完后要调用 `git_next`。
+fn Chat::git_queue(
+  self : Chat,
+  job : (Chat, @ui.Context[Chat]) -> Unit,
+  cx : @ui.Context[Chat],
+) -> Unit {
+  self.git_jobs.push(job)
+  if !self.git_busy {
+    self.git_next(cx)
+  }
+}
+
+///|
+/// 当前任务做完了，开始下一个。
+fn Chat::git_next(self : Chat, cx : @ui.Context[Chat]) -> Unit {
+  if self.git_jobs.is_empty() {
+    self.git_busy = false
+    return
+  }
+  self.git_busy = true
+  let job = self.git_jobs.remove(0)
+  job(self, cx)
+}
+
+///|
+/// 排一个命令：在仓库根目录（还不知道时在工作目录）运行，结束后回调并开始
+/// 下一个任务。
+fn Chat::git_command(
+  self : Chat,
+  program : String,
+  args : Array[String],
+  on_done : (Chat, CommandResult, @ui.Context[Chat]) -> Unit,
+  cx : @ui.Context[Chat],
+) -> Unit {
+  self.git_queue(
+    (this, cx) => {
+      let cwd = match this.repo {
+        Repo(info) => info.root
+        _ => this.cwd
+      }
+      run_command(this, cx, program, args, cwd, (this, result, cx) => {
+        on_done(this, result, cx)
+        this.git_next(cx)
+      })
+    },
+    cx,
+  )
+}
+
+///|
+/// 查工作目录是不是 git 仓库；是的话先拍一次快照，把临时 index 建好。
+fn Chat::detect_repo(self : Chat, cx : @ui.Context[Chat]) -> Unit {
+  self.git_command(
+    "git",
+    ["rev-parse", "--show-toplevel"],
+    (this, result, cx) => {
+      if result.code == 0 && result.out.length() > 0 {
+        this.repo = Repo({
+          root: result.out[0],
+          index: "\{data_dir()}/indexes/\{this.thread_id}",
+          worktree: None,
+        })
+        this.snapshot((_, _, _) => (), cx)
+      } else {
+        this.repo = NotRepo
+      }
+      cx.notify()
+    },
+    cx,
+  )
+}
+
+///|
+/// 在新 worktree 里开线程：建好后切到 worktree 里的对应目录，再启动 agent。
+fn Chat::create_worktree(
+  self : Chat,
+  project : String,
+  cx : @ui.Context[Chat],
+) -> Unit {
+  let (dir, branch) = worktree_location(project, self.thread_id)
+  self.git_command(
+    "/bin/sh",
+    ["-c", worktree_script, "sh", project, dir, branch],
+    (this, result, cx) => {
+      if result.code != 0 || result.out.is_empty() {
+        this.repo = NotRepo
+        this.fail("创建 worktree 失败：\{result.message()}")
+        cx.notify()
+        return
+      }
+      let prefix = if result.out.length() > 1 {
+        result.out[1].trim_end(chars="/").to_owned()
+      } else {
+        ""
+      }
+      this.cwd = if prefix.is_empty() { dir } else { "\{dir}/\{prefix}" }
+      this.repo = Repo({
+        root: dir,
+        index: "\{data_dir()}/indexes/\{this.thread_id}",
+        worktree: Some({ branch, base: result.out[0], }),
+      })
+      this.phase = Starting
+      this.start_agent(cx)
+      this.snapshot((_, _, _) => (), cx)
+      cx.notify()
+    },
+    cx,
+  )
+}
+
+///|
+/// 排一次快照，回调拿到 tree 的对象名；不是仓库或者失败时是 `None`。
+fn Chat::snapshot(
+  self : Chat,
+  on_done : (Chat, String?, @ui.Context[Chat]) -> Unit,
+  cx : @ui.Context[Chat],
+) -> Unit {
+  self.git_queue(
+    (this, cx) => {
+      guard this.repo is Repo(info) else {
+        on_done(this, None, cx)
+        this.git_next(cx)
+        return
+      }
+      run_command(
+        this,
+        cx,
+        "/bin/sh",
+        ["-c", snapshot_script, "sh", info.index],
+        info.root,
+        (this, result, cx) => {
+          let tree = if result.code == 0 && result.out.length() > 0 {
+            Some(result.out[0])
+          } else {
+            None
+          }
+          on_done(this, tree, cx)
+          this.git_next(cx)
+        },
+      )
+    },
+    cx,
+  )
+}
+
+///|
+/// 一轮结束：拍结束后的快照，算出这一轮的改动。
+fn Chat::finish_turn_git(self : Chat, cx : @ui.Context[Chat]) -> Unit {
+  let turn = self.turn_git.length() - 1
+  guard turn >= 0 && !(self.repo is NotRepo) else { return }
+  self.snapshot(
+    (this, tree, cx) => {
+      let git = this.turn_git[turn]
+      match (git.before, tree) {
+        (Some(before), Some(after)) if before == after => git.files = Some([])
+        (Some(before), Some(after)) =>
+          this.git_command(
+            "git",
+            [..git_config, ..diff_args, before, after],
+            (this, result, cx) => {
+              let git = this.turn_git[turn]
+              if result.code == 0 {
+                git.files = Some(parse_diff(result.out[:]))
+              } else {
+                git.failed = true
+              }
+              cx.notify()
+            },
+            cx,
+          )
+        _ => git.failed = true
+      }
+      // 未提交、分支改动也变了；看这一轮的话等上面算好
+      if !(this.diff.source is Turn) {
+        this.refresh_diff(cx)
+      }
+      cx.notify()
+    },
+    cx,
+  )
+}
