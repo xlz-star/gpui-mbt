@@ -362,6 +362,7 @@ pub fn Window::dispatch_mouse_event(self : Window, event : MouseEvent) -> Unit {
     self.focus_taken = false
     if event is Down(e) {
       self.count_click(e)
+      self.set_input_modality(false)
     }
     // 分发过程中不会重绘，监听者列表不会变；拷贝一份以防监听者自己调用 draw
     let listeners = self.mouse_listeners.copy()
@@ -689,6 +690,7 @@ pub fn Window::dispatch_action(self : Window, action : Action) -> Bool {
 /// `on_key_down` 监听者；仍未停止传递的 Tab 用来切换焦点。返回事件是否被处理。
 pub fn Window::dispatch_key_down(self : Window, event : KeyDownEvent) -> Bool {
   self.app.update(() => {
+    self.set_input_modality(true)
     let path = self.focus_path()
     for action in self.matching_actions(event.keystroke, path) {
       if self.dispatch_action_on_path(action, path) {

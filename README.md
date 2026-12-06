@@ -56,6 +56,7 @@ impl @ui.Render for Counter with fn render(self, _window, cx) {
 - **系统集成**：
   - 子进程，输出在后台线程逐行读取，交回主线程处理。
   - 系统剪贴板（文字、图片、文件）、系统通知、Dock 角标。
+- **组件库**：`kit` 包移植自 [gpui-kit](https://github.com/longbridge/gpui-kit) 的主题和基础组件，有浅色、深色两套主题（可以跟随系统）。组件包括按钮、复选框、单选组、开关、滑块、标签栏、弹出框、提示气泡、折叠面板、提示条、角标、标签、进度条等，都支持键盘操作。
 - **可测试**：不开窗口也能完整地布局、绘制、分发事件，离屏渲染出像素。
 
 目前只支持 macOS。
@@ -79,6 +80,7 @@ impl @ui.Render for Counter with fn render(self, _window, cx) {
   12. [Markdown 与代码高亮](#12-markdown-与代码高亮)
   13. [自定义元素](#13-自定义元素)
   14. [测试与离屏渲染](#14-测试与离屏渲染)
+  15. [组件库：kit](#15-组件库kit)
 - [性能](#性能)
 - [包一览](#包一览)
 - [示例](#示例)
@@ -392,13 +394,13 @@ fn member_card(
 | 布局方式 | `flex_row`、`flex_col`、`flex_wrap`；`hidden()` 既不参与布局也不绘制 |
 | 对齐 | `items_start` / `items_center` / `items_end` / `items_stretch`，`justify_start` / `justify_center` / `justify_end` / `justify_between` / `justify_around`，`self_center` |
 | 伸缩 | `flex_1`、`flex_grow`、`flex_none` |
-| 尺寸 | `w`、`h`、`size`、`w_full`、`h_full`、`size_full`、`min_w`、`min_h`、`max_w`、`max_h` |
+| 尺寸 | `w`、`h`、`size`、`w_full`、`h_full`、`size_full`、`w_relative` / `h_relative`（父元素的比例），`min_w`、`min_h`、`max_w`、`max_h` |
 | 间距 | `p`、`px`、`py`、`pt`、`pr`、`pb`、`pl`，`m`、`mx`、`my`、`mt`、`mb`、`ml_auto`，`gap`、`gap_x`、`gap_y` |
-| 定位 | `absolute()` 加上 `top`、`right`、`bottom`、`left`、`bottom_full`，相对父元素定位 |
-| 外观 | `bg`，`border`、`border_t` / `border_r` / `border_b` / `border_l`，`border_color`，`rounded`、`corner_radii`，`shadow_sm` / `shadow_md` / `shadow_lg`、`shadow`，`opacity` |
+| 定位 | `absolute()` 加上 `top`、`right`、`bottom`、`left`、`left_relative` / `right_relative`、`top_full` / `bottom_full`，相对父元素定位 |
+| 外观 | `bg`，`border`、`border_t` / `border_r` / `border_b` / `border_l`，`border_color`，`rounded`、`corner_radii`（超过短边一半时按一半画，给很大的值得到胶囊或正圆），`shadow_sm` / `shadow_md` / `shadow_lg`、`shadow`，`opacity` |
 | 文字（子元素继承） | `text_size`、`text_color`、`font_weight`、`font_family`、`line_height`、`italic`、`underline`、`line_through`、`truncate` |
 | 溢出 | `overflow_hidden`、`overflow_y_scroll(scroll)` |
-| 交互状态 | `hover`、`active`、`focus`、`drag_over`：只能改 `bg` 和 `border_color` |
+| 交互状态 | `hover`、`active`、`focus`、`drag_over`：可以改 `bg`、`border_color` 和 `text_color`（文字颜色传给里面没自己设颜色的文字和图标）；`group(名字)` 加 `group_hover` / `group_active`，鼠标在组里任何位置都算；`on_hover` 在鼠标进出时回调 |
 | 光标 | `cursor_pointer`、`cursor(...)` |
 
 几个容易踩的地方：
@@ -1519,6 +1521,142 @@ test "提示条两秒后消失" {
 
 离屏渲染的完整例子见 `examples/snapshot`：渲染一个视图，并写成 BMP 文件。这个仓库里的界面改动都是这样截图核对的，不需要打开窗口。
 
+### 15. 组件库：kit
+
+`kit` 包移植自 [gpui-kit](https://github.com/longbridge/gpui-kit)（Longbridge 的 GPUI 组件库，shadcn/ui 风格）的主题和基础组件，外观、配色和各状态下的颜色都与它一致。组件都是 `RenderOnce`：在 `render` 里按当前状态构建，选中、开关、数值这些状态存在调用方的视图里，回调里改完再 `notify`，和前面手写的组件一样。
+
+![组件库展示页：按钮、表单控件、角标和标签、提示条、标签栏、折叠面板](https://raw.githubusercontent.com/xlz-star/gpui-mbt/main/docs/images/kit.png)
+
+`moon.pkg` 里导入 `"xlz-star/gpui-mbt/kit"`：
+
+```moonbit
+///|
+/// 设置页：开关、单选组、滑块和按钮的状态都存在视图里。
+struct Settings {
+  mut notifications : Bool
+  mut plan : Int
+  mut volume : Double
+  mut saved : Int
+}
+
+///|
+impl @ui.Render for Settings with fn render(self, _window, cx) {
+  let theme = @kit.Theme::global() // 当前主题：颜色、字号、圆角
+  @kit.v_flex()
+  .size_full()
+  .p(24.0)
+  .gap(16.0)
+  .bg(theme.colors.background)
+  .text_color(theme.colors.foreground)
+  .text_size(@kit.rem(0.875))
+  .child(
+    @kit.Switch::new("notifications")
+    .label("推送通知")
+    .checked(self.notifications)
+    .on_click(
+      cx.listener((this, on : Bool, _, cx) => {
+        this.notifications = on
+        cx.notify()
+      }),
+    ),
+  )
+  .child(
+    @kit.RadioGroup::new("plan")
+    .children([
+      @kit.Radio::new("free").label("免费版"),
+      @kit.Radio::new("pro").label("专业版"),
+    ])
+    .selected_index(Some(self.plan))
+    .on_change(
+      cx.listener((this, index : Int, _, cx) => {
+        this.plan = index
+        cx.notify()
+      }),
+    ),
+  )
+  .child(
+    @kit.Slider::new("volume")
+    .value(self.volume)
+    .step(5.0)
+    .on_change(
+      cx.listener((this, value : Double, _, cx) => {
+        this.volume = value
+        cx.notify()
+      }),
+    ),
+  )
+  .child(
+    @kit.h_flex()
+    .gap(8.0)
+    .child(@kit.Button::new("cancel").label("取消").ghost())
+    .child(
+      @kit.Button::new("save")
+      .label("保存（\{self.saved}）")
+      .primary()
+      .tooltip("保存到本机")
+      .on_click(
+        cx.handler((this, _, cx) => {
+          this.saved += 1
+          cx.notify()
+        }),
+      ),
+    ),
+  )
+  .into_any()
+}
+
+///|
+fn main {
+  let app = @ui.App::new()
+  app.text_system().load_system_fonts() |> ignore
+  @kit.setup(app) // 登记组件的按键：回车、空格、方向键
+  let options = @platform.WindowOptions::new(
+    title="设置",
+    width=420.0,
+    height=320.0,
+  )
+  @platform.run(app, options, (window, app) => {
+    @kit.Theme::follow_system(window) |> ignore // 跟随系统的浅色、深色外观
+    window.set_root(
+      app.new_entity(_ => Settings::{
+        notifications: true,
+        plan: 0,
+        volume: 40.0,
+        saved: 0,
+      }),
+    )
+  })
+}
+```
+
+用法要点：
+
+- **启动时调用一次 `@kit.setup(app)`**，登记组件的按键：按钮的回车和空格，复选框、单选框、开关的空格，滑块、单选组、标签栏的方向键。不调用时组件照常显示、响应鼠标，只是不能用键盘操作。
+- **有交互的组件都要给 `id`**，同一个父元素下不能重复。焦点、提示气泡的计时、弹出框的开关、开关滑块的动画都按它跨帧保存。
+- **焦点环只在用键盘切到控件时画**（与 CSS 的 `:focus-visible` 相同），鼠标点击不画。焦点环画在控件外面 3 像素，裁剪内容的祖先会把它切掉，要给它留出空间。
+- **主题一个应用一套**：`Theme::global()` 读当前主题，`Theme::change(Dark, app)` 切换，`Theme::follow_system(window)` 跟随系统外观；直接改了字段后调用 `Theme::refresh(app)` 重画。
+- **自定义主题**：`ThemeConfig::new(名字, 模式, 颜色表)` 后 `apply_config`。颜色表的键和值的写法与 gpui-kit 的主题文件相同（`"primary.background": "blue-600"`、`"#3b82f6"`、`"neutral-200/60"`），没给的颜色按 gpui-kit 的规则从基础色推出来，例如按钮的主色取 `primary`、悬停色取它加深后的颜色。
+- **尺寸**：`rem(n)` 按主题的基准字号（默认 16）换算；组件的 `xsmall()`、`small()`、`large()` 对应 gpui-kit 的四档尺寸。`Button::refine`、`Skeleton::refine` 可以在组件自己的样式之后再追加样式（如 `w_full`）。
+- **输入框**用 `@ui.TextInput`（输入法、撤销、选词都在它里面），`@kit.input_style()` 给出当前主题下的外观；切换主题后要重新 `set_style`。
+
+| 组件 | 说明 |
+|---|---|
+| `Button` | 10 种样式（默认、主要、次要、危险、警告、成功、信息、幽灵、链接、文字），描边，四档尺寸，图标按钮，禁用、选中、加载中，下拉箭头，提示文字 |
+| `ButtonGroup` | 几个按钮连成一组，单选或多选，组上的样式和尺寸覆盖各个按钮 |
+| `Checkbox` | 选中、半选、禁用，标签下面可以加说明 |
+| `Radio`、`RadioGroup` | 单选组里方向键换选中项并跳过禁用项，只有选中的一项参与 Tab |
+| `Switch` | 开关，滑块按弹簧动画移动 |
+| `Slider` | 横向单值滑块：点击、拖动，或方向键按步长调整 |
+| `TabBar`、`Tab` | Tab、Outline、Pill、Segmented、Underline 五种样式，方向键切换 |
+| `Popover` | 点触发元素打开，内容画在所有元素上面，点外面或再点触发元素关闭 |
+| `with_tooltip` | 鼠标停留 0.5 秒后显示提示；按钮、复选框、开关可以直接用 `.tooltip(...)` |
+| `Accordion` | 折叠面板，展开、收起有动画 |
+| `Alert` | 提示条：信息、成功、警告、错误，可以带标题和关闭按钮，也有横幅样式 |
+| `Badge`、`Tag`、`Kbd`、`Separator` | 角标（数字、圆点、图标），标签（含 Tailwind 色系），快捷键提示（macOS 符号），分隔线（实线、虚线、带文字） |
+| `Progress`、`Skeleton`、`Spinner` | 进度条（含不确定进度），骨架屏，加载转圈 |
+
+和 gpui-kit 相比，目前只移植了上面这些基础组件，没有对话框、菜单、下拉选择、表格、日期选择等。另外几处简化：背景只有纯色，没有渐变；弹出框和提示气泡固定放在触发元素的一侧，碰到窗口边缘不会翻转；标签栏的选中标记直接切换，没有滑动动画；滑块只有横向单值。
+
 ## 性能
 
 下面的数据用 release 构建测得，测量方法和场景细节见 [docs/TODO.md](https://github.com/xlz-star/gpui-mbt/blob/main/docs/TODO.md)：
@@ -1542,7 +1680,8 @@ test "提示条两秒后消失" {
 
 | 包 | 内容 |
 |---|---|
-| `ui` | `App`、实体、上下文和效果队列；元素（`div`、`text`、`styled_text`、`svg`、`canvas`、`img`、`view`、`component`、`deferred`、`cached_view`、`motion_reveal`）；样式和变换、动画（过渡、弹簧、关键帧、进出场、减少动态效果）、虚拟列表、定时器；输入事件、拖动、焦点、动作和按键绑定；`TextInput`；`Window` |
+| `ui` | `App`、实体、上下文和效果队列；元素（`div`、`text`、`styled_text`、`svg`、`canvas`、`img`、`view`、`component`、`deferred`、`cached_view`、`motion_reveal`）；样式和变换、组悬停、动画（过渡、弹簧、关键帧、进出场、减少动态效果）、虚拟列表、定时器；输入事件、拖动、焦点（含 `:focus-visible`）、按 id 跨帧保存的状态、动作和按键绑定；系统外观；`TextInput`；`Window` |
+| `kit` | 组件库：gpui-kit 的主题（配色令牌、浅色和深色、跟随系统）和基础组件，见[教程第 15 节](#15-组件库kit) |
 | `scene` | 几何、颜色、仿射变换、图元（矩形、阴影、单色和彩色精灵、图片）、按绘制顺序合批、字形图集和图片登记 |
 | `text` | 字体加载、塑形、富文本、折行、排版缓存、光标和偏移的换算、区间范围、下划线和删除线、字形光栅化 |
 | `markdown` | 可追加的 Markdown 文档（用 `moonbitstack/moonmd` 解析），渲染成元素树 |
@@ -1566,7 +1705,8 @@ test "提示条两秒后消失" {
 | `todo` | 待办：输入框（支持拼音输入法）、列表、按钮 | `moon run examples/todo --target native` |
 | `platform_input` | 拖放文件、剪贴板图片、通知、Dock 角标、窗口前台状态 | `moon run examples/platform_input --target native` |
 | `motion_window` | 动画演示：弹簧、过渡、进出场、关键帧、依次播放、错开延迟、展开、变换 | `moon run examples/motion_window --target native` |
-| `snapshot` | 离屏渲染一个视图并写成 BMP；`motion` 用假时钟画出动画进行到某一毫秒的样子 | `moon run examples/snapshot --target native -- out.bmp 2 todo` |
+| `kit_window` | 组件库展示页：全部组件，右上角切换浅色、深色主题 | `moon run examples/kit_window --target native` |
+| `snapshot` | 离屏渲染一个视图并写成 BMP；`motion` 用假时钟画出动画进行到某一毫秒的样子；`kit`、`kit-dark` 是组件库展示页，`kit-interact` 经由真实输入打开弹出框、显示提示气泡和焦点环 | `moon run examples/snapshot --target native -- out.bmp 2 todo` |
 | `agent_chat` | 完整的应用：和 ACP agent 对话的桌面客户端，详见下文 | `moon run examples/agent_chat --target native -- [目录...]` |
 | `frame_bench`、`text_bench`、`highlight_bench` | 每帧重建、文字排版和语法高亮的基准测试 | `moon run examples/frame_bench --target native --release` |
 
@@ -1630,8 +1770,8 @@ moon info && moon fmt                               # 更新 .mbti 接口文件�
 - 有子节点的节点加了尺寸缓存。原先 flex 每测一次子元素的尺寸，都要把整棵子树完整布局一遍。
 - flex 求子元素的内容尺寸时改用尺寸请求，不再做完整布局。
 - 尺寸缓存原先按约束类别分 9 个槽、每槽只存一条，flex 对同一节点试探的几种宽度互相覆盖；改成每个节点最多 32 条的有界列表。演示画面一次布局的尺寸请求从 18623 次降到 4582 次。
-- 交叉轴拉伸：只在交叉轴尺寸确定以后才按拉伸后的宽度测量；容器子项和测量叶子一样按拉伸后的尺寸测量。原先 `items_center` 下的块级文字会被拉满整行，纵向容器里一行图标加文字的行高会测小。
-- 伸缩改变了子项的主轴尺寸以后，按最终尺寸重新求交叉轴尺寸（CSS Flexbox §9.4）：文字被压窄、折成两行时，所在的行会跟着变高。
+- 交叉轴拉伸：只在交叉轴尺寸确定以后才按拉伸后的宽度测量；容器子项和测量叶子一样按拉伸后的尺寸测量。原先 `items_center` 下的块级文字会被拉满整行，纵向容器里一行图标加文字的行高会测小。折行容器不这样测：子项拉伸到的是所在行的高度，要分完行才知道，原先每一项都被测成和整个容器一样高，第二行画到了容器外面。
+- 伸缩改变了子项的主轴尺寸以后，按最终尺寸重新求交叉轴尺寸（CSS Flexbox §9.4），容器的交叉轴尺寸随之调整：文字被压窄、折成两行时，所在的行会变高；`flex_1` 的子项先按基准尺寸量出的高度偏大时（例如折行容器里的标签先被量得比实际窄、多折了几行），伸到最终宽度后高度也会改小（有基线对齐的项时只增不减）。回归测试在 `ui/layout_test.mbt`（“flex_1 的折行容器”）。
 - 尺寸不确定的 flex 容器给子项的可用空间不超过自己的最大尺寸：放在带 `max_w` 的气泡里的文字才会折行，并把气泡撑高。
 
 **window**：改了 `macos/` 下的 `view.mbt`、`native_appkit_window.m`、`observer.mbt`、`ffi.mbt`、`native_appkit_observers.m`。
@@ -1665,3 +1805,4 @@ Apache-2.0，见 [LICENSE](https://github.com/xlz-star/gpui-mbt/blob/main/LICENS
 - `vendor/wuffs`：Apache-2.0 或 MIT 双许可。
 - `icons/` 里内嵌的 Lucide 图标：ISC 许可（`icons/LICENSE`）。
 - `ui` 里的动画（`easing.mbt`、`timing.mbt`、`motion*.mbt`）移植自 [gpui-kit](https://github.com/longbridge/gpui-kit) 的 `gpui-base`（Apache-2.0，Longbridge），弹簧的解析解移植自 [gpui-ce](https://github.com/gpui-ce/gpui-ce) 的 `spring.rs`（Apache-2.0）。
+- `kit` 移植自 gpui-kit 的 `gpui-component`（Apache-2.0，Longbridge）；默认主题和 Tailwind 调色板由它的 `default-theme.json`、`default-colors.json` 生成。

@@ -301,6 +301,26 @@ Windows / Linux / Web 留好接口，后续再接。
 - [x] 测试：移植 gpui-kit 的缓动、时间轴、过渡、关键帧、进出场、依次播放、弹簧测试，另加多分量弹簧、元素状态丢弃、视图实例隔离、`with_animation` 减少动态效果；变换的几何、离屏像素（平移缩放、旋转抗锯齿、窗口裁剪、遮罩随旋转、精灵双线性）、命中测试和事件坐标
 - [x] 验收（`examples/motion`）：离屏用假时钟截取“全部演示”后 0、120、400、1400 毫秒的画面，各面板的中间状态正确；真实窗口里旋转卡片后，点旋转后的形状内、原矩形外的位置计数加一，点原矩形转走的角不计数
 
+### 组件库移植：gpui-kit 主题和基础组件 ✅
+
+- [x] `ui` 补的基础能力
+  - 状态样式（`hover` 等）可以改文字颜色，传给里面继承颜色的文字和图标；组悬停、组按下（`group` / `group_hover` / `group_active`）；`on_hover`
+  - 按 id 跨帧保存的任意状态（`KeyedState` + `use_keyed_state`）和焦点句柄（`use_focus_handle`）
+  - `:focus-visible`：`FocusHandle::is_focus_visible`，获得焦点并且最近一次输入来自键盘
+  - 系统外观：`Window::appearance` / `observe_appearance`，平台层开窗时读、`ThemeChanged` 时更新
+  - `top_full`、按比例的宽高和位置（`w_relative`、`left_relative` 等）
+- [x] 圆角不超过短边的一半（与 CSS、GPUI 相同）：矩形、阴影、内容遮罩在场景里夹住。原先给 9999 的圆角（`radius_full`）时整个图元画不出来
+- [x] 主题：140 个配色令牌和推导规则、Tailwind 调色板、默认浅色和深色主题由脚本从 gpui-kit 的 `schema.rs`、`default-theme.json`、`default-colors.json` 生成；颜色运算（HSL、Oklab 混合、加深变浅）和颜色写法解析（`#rgb` 到 `#rrggbbaa`、`neutral-200`、`neutral-200/60`）；`Theme::change` / `follow_system`
+- [x] 组件：Button / ButtonGroup、Checkbox、Radio / RadioGroup、Switch、Slider、TabBar、Popover、提示气泡、Accordion、Alert、Badge、Tag、Kbd、Separator、Progress、Skeleton、Spinner；尺寸（`Size`、`rem`）、焦点环、弹层 / 通知 / 凸起控件的阴影；`kit::setup` 登记键盘操作；`input_style` 给 `TextInput` 套主题
+  - 弹出框“点外面关闭”要排除按在触发元素上的那一下，否则先关再被切换打开。`is_group_hovered` 只在绘制阶段有效，事件里拿不到，所以改成绘制时记下触发元素的范围
+- [x] chicle 补丁：伸缩后重求交叉轴尺寸改成变小时也更新；折行容器求尺寸时不再按整个容器的交叉轴尺寸拉伸测量子项。原先展示页里“小标题 + 折行的一行控件”被撑得很高，每个标签和容器一样高
+- [x] 验收
+  - 测试：颜色解析，默认主题的基础色和推导，快捷键写法；按钮的回车 / 空格，禁用按钮不进 Tab、挡住点击；半选复选框的下一个状态，开关的空格；单选组方向键跳过禁用项、到头绕回、焦点跟着走；滑块方向键按步长并夹在范围内，点击和拖动按位置取值；按钮组单选 / 多选；弹出框点触发元素切换、点外面关闭；圆角封顶；折行容器的高度
+  - 离屏截图（`snapshot ... kit / kit-dark / kit-interact`）：浅色、深色展示页；经真实输入路径打开的弹出框、提示气泡、键盘焦点环
+  - agent_chat 用改动前、后的 chicle 和场景代码离屏渲染同一段对话（含右面板打开的窄布局），像素完全一致
+  - 真实窗口（computer use 后台操作）：按系统外观以深色打开；点按钮计数、勾选复选框（“全选”随之从半选变成选中）、开关、点滑块取值都生效；右上角开关切到浅色主题，各控件状态保留
+- 和 gpui-kit 的差别：背景只有纯色；弹出框和提示气泡不按窗口边缘翻转；标签栏的选中标记不滑动；滑块只有横向单值；没有移植对话框、菜单、下拉选择、表格等
+
 ### Agent 聊天（`examples/agent_chat`）
 
 agent 作为子进程运行，通过 ACP（Agent Client Protocol：标准输入输出上的 JSON-RPC 2.0，一行一条消息）对话。omp（`omp --mode acp`）和 OpenCode（`opencode acp`）原生支持 ACP；Claude Code、Codex 经 npm 上的适配器（`npx -y @agentclientprotocol/claude-agent-acp`、`@agentclientprotocol/codex-acp`）连接。每个线程可以挑一个。
@@ -463,6 +483,7 @@ P1：已完成。（@ 引用文件、/ 命令菜单、用量显示、Commit / Pu
 
 - Agent 聊天的 P0、P1（见上）
 - 真实窗口里没测到的：拼音输入法组字（要切换系统输入法、把窗口拿到前台）；审批卡只用离屏驱动在真实 Claude Code 上验过，没有在真实窗口里点；Codex 的审批请求没碰到（模型网关不通），OpenCode 这次也没发权限请求
+- 组件库后续（按需要）：对话框、菜单、下拉选择（Select / Combobox）、表格、通知；弹层碰到窗口边缘时翻转
 
 暂不做（agent 聊天用不到）：多窗口、菜单、托盘；无障碍（AccessKit 平台适配）；Windows / Linux / Web 后端；完整的代码编辑器
 

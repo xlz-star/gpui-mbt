@@ -149,6 +149,8 @@ impl @macos.ApplicationHandler for Host with fn can_create_surfaces(
   let window = @ui.Window::new(self.app)
   window.on_invalidate(() => native.request_redraw())
   window.set_active(native.has_focus())
+  // 系统外观：窗口没有单独设置时，`theme` 就是系统的浅色或深色
+  window.set_appearance(appearance(native.theme()))
   self.native = Some(native)
   self.renderer = Some(renderer)
   self.window = Some(window)
@@ -264,6 +266,7 @@ impl @macos.ApplicationHandler for Host with fn window_event(
     DragDropped(paths, position) =>
       window.dispatch_file_drop(Submit(paths~, position=point(position)))
     DragLeft(_) => window.dispatch_file_drop(Exited)
+    ThemeChanged(theme) => window.set_appearance(appearance(Some(theme)))
     _ => ()
   }
   self.sync_cursor(native, window)
@@ -511,4 +514,12 @@ fn keystroke(
     _ => None
   }
   Some({ modifiers, key, key_char, })
+}
+
+///|
+fn appearance(theme : @core.Theme?) -> @ui.WindowAppearance {
+  match theme {
+    Some(Dark) => Dark
+    _ => Light
+  }
 }

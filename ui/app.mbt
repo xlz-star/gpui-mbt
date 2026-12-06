@@ -540,6 +540,37 @@ pub fn FocusHandle::is_focused(self : FocusHandle, window : Window) -> Bool {
   window.focused == Some(self.id)
 }
 
+///|
+/// 句柄编号，`Window::focused_id` 返回的就是它。
+pub fn FocusHandle::id(self : FocusHandle) -> Int32 {
+  self.id
+}
+
+///|
+/// 获得焦点，而且最近一次输入是键盘：按钮、复选框这类控件据此决定画不画
+/// 焦点环（与 CSS 的 `:focus-visible` 相同）。
+pub fn FocusHandle::is_focus_visible(
+  self : FocusHandle,
+  window : Window,
+) -> Bool {
+  self.is_focused(window) && window.last_input_was_keyboard()
+}
+
+///|
+/// 焦点在这个句柄所在的元素上，或者在它里面的元素上（按上一帧的键盘分发树）。
+pub fn FocusHandle::contains_focused(
+  self : FocusHandle,
+  window : Window,
+) -> Bool {
+  guard window.focused is Some(_) else { return false }
+  for node in window.focus_path() {
+    if window.dispatch_nodes[node].focus_id == Some(self.id) {
+      return true
+    }
+  }
+  false
+}
+
 // ---- Context ----
 
 ///|

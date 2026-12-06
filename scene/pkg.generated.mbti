@@ -78,6 +78,7 @@ pub(all) struct Corners {
   bottom_left : Float
 }
 pub fn Corners::all(Float) -> Self
+pub fn Corners::clamp_to(Self, Bounds) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct Edges {

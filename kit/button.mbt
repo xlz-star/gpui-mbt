@@ -1,0 +1,1074 @@
+// 按钮和按钮组，移植自 gpui-kit 的 `button/button.rs`、`button_group.rs`
+// （Apache-2.0）。各种样式在常态、悬停、按下、选中、禁用时的颜色和 gpui-kit
+// 一一对应；gpui-kit 里可以是渐变的底色这里只有纯色。
+
+///|
+/// 按钮的自定义配色，见 `ButtonVariant::Custom`。
+#derive(Eq, Debug)
+pub(all) struct ButtonCustomVariant {
+  /// 底色：常态下按 20% 混入透明画出来（危险、警告这几种默认就是这样的淡底），
+  /// 描边按钮的边框也用它
+  color : @scene.Rgba
+  foreground : @scene.Rgba
+  /// 悬停时的文字颜色，没有时同 `foreground`
+  hover_foreground : @scene.Rgba?
+  /// 悬停、按下时的底色，原样使用
+  hover : @scene.Rgba
+  active : @scene.Rgba
+  shadow : Bool
+}
+
+///|
+/// 自定义配色，没给的颜色取透明，文字取主题的前景色。
+pub fn ButtonCustomVariant::new(
+  color? : @scene.Rgba,
+  foreground? : @scene.Rgba,
+  hover_foreground? : @scene.Rgba,
+  hover? : @scene.Rgba,
+  active? : @scene.Rgba,
+  shadow~ : Bool = false,
+) -> ButtonCustomVariant {
+  let theme = Theme::global()
+  {
+    color: color.unwrap_or(@scene.transparent),
+    foreground: foreground.unwrap_or(theme.colors.foreground),
+    hover_foreground,
+    hover: hover.unwrap_or(@scene.transparent),
+    active: active.unwrap_or(@scene.transparent),
+    shadow,
+  }
+}
+
+///|
+/// 按钮的样式。
+#derive(Eq, Debug)
+pub(all) enum ButtonVariant {
+  /// 白底（深色主题是半透明的输入框色）加描边
+  Default
+  Primary
+  Secondary
+  Danger
+  Info
+  Success
+  Warning
+  /// 透明，悬停时才有底色
+  Ghost
+  /// 链接：没有内边距，带下划线
+  Link
+  /// 像普通文字一样，没有内边距
+  Text
+  Custom(ButtonCustomVariant)
+}
+
+///|
+fn ButtonVariant::no_padding(self : ButtonVariant) -> Bool {
+  self is (Link | Text)
+}
+
+///|
+/// 按钮的圆角。
+#derive(Eq, Debug)
+pub(all) enum ButtonRounded {
+  /// 直角
+  Square
+  /// 主题圆角的一半
+  Small
+  /// 主题圆角
+  Medium
+  /// 主题圆角的两倍
+  Large
+  Px(Float)
+}
+
+///|
+priv struct VariantStyle {
+  bg : @scene.Rgba
+  border : @scene.Rgba
+  fg : @scene.Rgba
+  underline : Bool
+  shadow : Bool
+}
+
+///|
+priv enum StyleState {
+  Normal
+  Hovered
+  Active
+}
+
+///|
+let transparent_white : @scene.Rgba = { r: 1.0, g: 1.0, b: 1.0, a: 0.0, }
+
+///|
+/// `opacity` 可能大于 1（gpui-kit 的次要按钮禁用色就是这样写的），结果不超过
+/// 不透明。
+fn clamp_opacity(color : @scene.Rgba, factor : Float) -> @scene.Rgba {
+  { ..color, a: (color.a * factor).min(1.0), }
+}
+
+///|
+fn ButtonVariant::outline_background(
+  self : ButtonVariant,
+  state : StyleState,
+) -> @scene.Rgba {
+  let theme = Theme::global()
+  let c = theme.colors
+  let tint = (normal : @scene.Rgba, hover : @scene.Rgba, active : @scene.Rgba) => {
+    match state {
+      Normal => normal.opacity(0.1)
+      Hovered => hover.opacity(0.2)
+      Active => active.opacity(0.4)
+    }
+  }
+  match self {
+    Default =>
+      match state {
+        Normal => theme.input_background()
+        Hovered => mix_oklab(c.input, @scene.transparent, 0.5)
+        Active => mix_oklab(c.input, @scene.transparent, 0.7)
+      }
+    Primary => tint(c.primary, c.primary_hover, c.primary_active)
+    Secondary => tint(c.secondary, c.secondary_hover, c.secondary_active)
+    Danger => tint(c.danger, c.danger_hover, c.danger_active)
+    Warning => tint(c.warning, c.warning_hover, c.warning_active)
+    Success => tint(c.success, c.success_hover, c.success_active)
+    Info => tint(c.info, c.info_hover, c.info_active)
+    Ghost | Link | Text => @scene.transparent
+    Custom(colors) => mix_oklab(colors.color, @scene.transparent, 0.2)
+  }
+}
+
+///|
+fn ButtonVariant::bg_color(self : ButtonVariant, outline : Bool) -> @scene.Rgba {
+  if outline {
+    return self.outline_background(Normal)
+  }
+  let c = Theme::global().colors
+  match self {
+    Default => c.button
+    Primary => c.button_primary
+    Secondary => c.button_secondary
+    Danger => c.button_danger
+    Warning => c.button_warning
+    Success => c.button_success
+    Info => c.button_info
+    Ghost | Link | Text => @scene.transparent
+    Custom(colors) => mix_oklab(colors.color, @scene.transparent, 0.2)
+  }
+}
+
+///|
+fn ButtonVariant::text_color(
+  self : ButtonVariant,
+  outline : Bool,
+) -> @scene.Rgba {
+  let c = Theme::global().colors
+  match self {
+    Default => c.button_foreground
+    Primary => if outline { c.primary } else { c.button_primary_foreground }
+    Secondary =>
+      if outline {
+        c.secondary_foreground
+      } else {
+        c.button_secondary_foreground
+      }
+    Ghost => c.secondary_foreground
+    Danger => if outline { c.danger } else { c.button_danger_foreground }
+    Warning => if outline { c.warning } else { c.button_warning_foreground }
+    Success => if outline { c.success } else { c.button_success_foreground }
+    Info => if outline { c.info } else { c.button_info_foreground }
+    Link => c.link
+    Text => c.foreground.opacity(0.9)
+    Custom(colors) => colors.foreground
+  }
+}
+
+///|
+fn ButtonVariant::border_color(
+  self : ButtonVariant,
+  outline : Bool,
+) -> @scene.Rgba {
+  let c = Theme::global().colors
+  let tinted = (base : @scene.Rgba, filled : @scene.Rgba) => {
+    if outline {
+      mix_oklab(base, transparent_white, 0.4)
+    } else {
+      filled
+    }
+  }
+  match self {
+    Default => c.input
+    Secondary => c.border
+    Primary => c.primary
+    Danger => tinted(c.danger, c.button_danger)
+    Info => tinted(c.info, c.button_info)
+    Warning => tinted(c.warning, c.button_warning)
+    Success => tinted(c.success, c.button_success)
+    Ghost | Link | Text => @scene.transparent
+    Custom(colors) => tinted(colors.color, colors.color)
+  }
+}
+
+///|
+fn ButtonVariant::shadow(self : ButtonVariant) -> Bool {
+  match self {
+    Custom(colors) => colors.shadow
+    _ => false
+  }
+}
+
+///|
+fn ButtonVariant::normal(self : ButtonVariant, outline : Bool) -> VariantStyle {
+  {
+    bg: self.bg_color(outline),
+    border: self.border_color(outline),
+    fg: self.text_color(outline),
+    underline: self is Link,
+    shadow: self.shadow(),
+  }
+}
+
+///|
+fn ButtonVariant::hovered(self : ButtonVariant, outline : Bool) -> VariantStyle {
+  let theme = Theme::global()
+  let c = theme.colors
+  let filled = (color : @scene.Rgba) => {
+    if outline {
+      self.outline_background(Hovered)
+    } else {
+      color
+    }
+  }
+  let bg = match self {
+    Default => filled(c.button_hover)
+    Primary => filled(c.button_primary_hover)
+    Secondary => filled(c.button_secondary_hover)
+    Danger => filled(c.button_danger_hover)
+    Warning => filled(c.button_warning_hover)
+    Success => filled(c.button_success_hover)
+    Info => filled(c.button_info_hover)
+    Custom(colors) => colors.hover
+    Ghost => if theme.is_dark() { c.accent.opacity(0.5) } else { c.accent }
+    Link | Text => @scene.transparent
+  }
+  let fg = match self {
+    Link => c.link_hover
+    Text => c.foreground
+    Ghost => c.accent_foreground
+    Custom(colors) => colors.hover_foreground.unwrap_or(colors.foreground)
+    _ => self.text_color(outline)
+  }
+  {
+    bg,
+    border: self.border_color(outline),
+    fg,
+    underline: self is Link,
+    shadow: self.shadow(),
+  }
+}
+
+///|
+fn ButtonVariant::active(self : ButtonVariant, outline : Bool) -> VariantStyle {
+  let c = Theme::global().colors
+  let filled = (color : @scene.Rgba) => {
+    if outline {
+      self.outline_background(Active)
+    } else {
+      color
+    }
+  }
+  let bg = match self {
+    Default => filled(c.button_active)
+    Primary => filled(c.button_primary_active)
+    Secondary => filled(c.button_secondary_active)
+    Ghost => c.button_active
+    Danger => filled(c.button_danger_active)
+    Warning => filled(c.button_warning_active)
+    Success => filled(c.button_success_active)
+    Info => filled(c.button_info_active)
+    Custom(colors) => colors.active
+    Link | Text => @scene.transparent
+  }
+  let fg = match self {
+    Link => c.link_active
+    Text => c.foreground.opacity(0.7)
+    _ => self.text_color(outline)
+  }
+  {
+    bg,
+    border: self.border_color(outline),
+    fg,
+    underline: self is Link,
+    shadow: self.shadow(),
+  }
+}
+
+///|
+fn ButtonVariant::selected(
+  self : ButtonVariant,
+  outline : Bool,
+) -> VariantStyle {
+  if outline {
+    return { ..self.active(outline), fg: self.text_color(outline), }
+  }
+  let c = Theme::global().colors
+  let bg = match self {
+    Default => c.button_active
+    Primary => c.button_primary_active
+    Secondary => c.button_secondary_active
+    Ghost => c.secondary_active
+    Danger => c.button_danger_active
+    Warning => c.button_warning_active
+    Success => c.button_success_active
+    Info => c.button_info_active
+    Link | Text => @scene.transparent
+    Custom(colors) => colors.active
+  }
+  let fg = match self {
+    Link => c.link_active
+    Text => c.foreground.opacity(0.7)
+    _ => self.text_color(false)
+  }
+  {
+    bg,
+    border: self.border_color(outline),
+    fg,
+    underline: self is Link,
+    shadow: self.shadow(),
+  }
+}
+
+///|
+fn ButtonVariant::disabled(
+  self : ButtonVariant,
+  outline : Bool,
+) -> VariantStyle {
+  let theme = Theme::global()
+  let c = theme.colors
+  let fg = c.muted_foreground.opacity(0.5)
+  let underline = self is Link
+  if outline {
+    return {
+      bg: self.outline_background(Normal).opacity(0.5),
+      border: self.border_color(true).opacity(0.5),
+      fg,
+      underline,
+      shadow: false,
+    }
+  }
+  if self is Default {
+    return {
+      bg: theme.input_background().opacity(0.5),
+      border: c.input.opacity(0.5),
+      fg,
+      underline,
+      shadow: false,
+    }
+  }
+  let faded = match self {
+    Primary => c.button_primary.opacity(0.15)
+    Danger => c.button_danger.opacity(0.15)
+    Warning => c.button_warning.opacity(0.15)
+    Success => c.button_success.opacity(0.15)
+    Info => c.button_info.opacity(0.15)
+    Secondary => clamp_opacity(c.button_secondary, 1.5)
+    Custom(colors) => colors.color.opacity(0.15)
+    Default | Link | Ghost | Text => @scene.transparent
+  }
+  { bg: faded, border: faded, fg, underline, shadow: false, }
+}
+
+///|
+/// 按钮在按钮组里的位置决定哪几个角是圆的、画哪几条边。
+priv struct GroupShape {
+  top_left : Bool
+  top_right : Bool
+  bottom_right : Bool
+  bottom_left : Bool
+  edge_left : Bool
+  edge_top : Bool
+  edge_right : Bool
+  edge_bottom : Bool
+}
+
+///|
+let alone_shape : GroupShape = {
+  top_left: true,
+  top_right: true,
+  bottom_right: true,
+  bottom_left: true,
+  edge_left: true,
+  edge_top: true,
+  edge_right: true,
+  edge_bottom: true,
+}
+
+///|
+/// 按钮：标签、图标或任意子元素，十种样式、四档尺寸，可描边、可选中、可
+/// 禁用、可显示加载中。获得焦点后按回车或空格等同点击（需要先调用 `setup`）。
+///
+/// ```mbt nocheck
+/// Button::new("save").primary().label("保存").on_click((_, _) => save())
+/// ```
+pub struct Button {
+  priv id : String
+  priv mut label : String?
+  priv mut icon : @icons.IconName?
+  priv children : Array[@ui.AnyElement]
+  priv mut variant : ButtonVariant
+  priv mut size : Size
+  priv mut rounded : ButtonRounded
+  priv mut outline : Bool
+  priv mut compact : Bool
+  priv mut disabled : Bool
+  priv mut selected : Bool
+  priv mut loading : Bool
+  priv mut dropdown_caret : Bool
+  priv mut focus_ring : Bool
+  priv mut tab_stop : Bool
+  priv mut tooltip : String?
+  priv mut shape : GroupShape
+  priv mut on_click : ((@ui.Window, @ui.App) -> Unit)?
+  priv mut refine : ((@ui.Div) -> @ui.Div)?
+}
+
+///|
+/// 新建按钮。`id` 在同一个父元素下要唯一，焦点等状态按它跨帧保存。
+pub fn Button::new(id : String) -> Button {
+  {
+    id,
+    label: None,
+    icon: None,
+    children: [],
+    variant: Default,
+    size: Medium,
+    rounded: Medium,
+    outline: false,
+    compact: false,
+    disabled: false,
+    selected: false,
+    loading: false,
+    dropdown_caret: false,
+    focus_ring: true,
+    tab_stop: true,
+    tooltip: None,
+    shape: alone_shape,
+    on_click: None,
+    refine: None,
+  }
+}
+
+///|
+/// 标签文字。没有标签和子元素、只有图标时是正方形的图标按钮。
+pub fn Button::label(self : Button, label : String) -> Button {
+  self.label = Some(label)
+  self
+}
+
+///|
+pub fn Button::icon(self : Button, icon : @icons.IconName) -> Button {
+  self.icon = Some(icon)
+  self
+}
+
+///|
+/// 在标签后面加任意子元素。
+pub fn[E : @ui.IntoElement] Button::child(self : Button, child : E) -> Button {
+  self.children.push(child.into_any())
+  self
+}
+
+///|
+pub fn Button::with_variant(self : Button, variant : ButtonVariant) -> Button {
+  self.variant = variant
+  self
+}
+
+///|
+pub fn Button::primary(self : Button) -> Button {
+  self.with_variant(Primary)
+}
+
+///|
+pub fn Button::secondary(self : Button) -> Button {
+  self.with_variant(Secondary)
+}
+
+///|
+pub fn Button::danger(self : Button) -> Button {
+  self.with_variant(Danger)
+}
+
+///|
+pub fn Button::warning(self : Button) -> Button {
+  self.with_variant(Warning)
+}
+
+///|
+pub fn Button::success(self : Button) -> Button {
+  self.with_variant(Success)
+}
+
+///|
+pub fn Button::info(self : Button) -> Button {
+  self.with_variant(Info)
+}
+
+///|
+pub fn Button::ghost(self : Button) -> Button {
+  self.with_variant(Ghost)
+}
+
+///|
+pub fn Button::link(self : Button) -> Button {
+  self.with_variant(Link)
+}
+
+///|
+/// 像普通文字一样的按钮，没有内边距。
+pub fn Button::text(self : Button) -> Button {
+  self.with_variant(Text)
+}
+
+///|
+pub fn Button::custom(self : Button, colors : ButtonCustomVariant) -> Button {
+  self.with_variant(Custom(colors))
+}
+
+///|
+/// 描边样式：淡底加同色边框。
+pub fn Button::outline(self : Button) -> Button {
+  self.outline = true
+  self
+}
+
+///|
+pub fn Button::rounded(self : Button, rounded : ButtonRounded) -> Button {
+  self.rounded = rounded
+  self
+}
+
+///|
+/// 尺寸；直接给像素时只决定左右内边距（像素的 0.2 倍），图标按钮是边长。
+pub fn Button::with_size(self : Button, size : Size) -> Button {
+  self.size = size
+  self
+}
+
+///|
+pub fn Button::xsmall(self : Button) -> Button {
+  self.with_size(XSmall)
+}
+
+///|
+pub fn Button::small(self : Button) -> Button {
+  self.with_size(Small)
+}
+
+///|
+pub fn Button::large(self : Button) -> Button {
+  self.with_size(Large)
+}
+
+///|
+/// 紧凑：减小左右内边距，宽度不小于高度。
+pub fn Button::compact(self : Button) -> Button {
+  self.compact = true
+  self
+}
+
+///|
+/// 禁用：换成禁用配色，不响应点击和按键，也不能获得焦点；点击不会穿透到
+/// 后面的元素。
+pub fn Button::disabled(self : Button, disabled : Bool) -> Button {
+  self.disabled = disabled
+  self
+}
+
+///|
+/// 选中：保持按下时的配色，不再有悬停效果。
+pub fn Button::selected(self : Button, selected : Bool) -> Button {
+  self.selected = selected
+  self
+}
+
+///|
+/// 加载中：没有图标时在图标位置显示转圈，整体半透明，不响应点击。
+pub fn Button::loading(self : Button, loading : Bool) -> Button {
+  self.loading = loading
+  self
+}
+
+///|
+/// 在末尾显示下拉箭头。
+pub fn Button::dropdown_caret(self : Button, caret : Bool) -> Button {
+  self.dropdown_caret = caret
+  self
+}
+
+///|
+/// 是否在键盘获得焦点时画焦点环，默认画。
+pub fn Button::focus_ring(self : Button, enabled : Bool) -> Button {
+  self.focus_ring = enabled
+  self
+}
+
+///|
+/// 是否参与 Tab 键切换焦点，默认参与。
+pub fn Button::tab_stop(self : Button, tab_stop : Bool) -> Button {
+  self.tab_stop = tab_stop
+  self
+}
+
+///|
+/// 鼠标停留一会儿后显示的提示文字。
+pub fn Button::tooltip(self : Button, tooltip : String) -> Button {
+  self.tooltip = Some(tooltip)
+  self
+}
+
+///|
+/// 点击或获得焦点时按回车、空格调用。
+pub fn Button::on_click(
+  self : Button,
+  handler : (@ui.Window, @ui.App) -> Unit,
+) -> Button {
+  self.on_click = Some(handler)
+  self
+}
+
+///|
+/// 在按钮根元素上追加样式（例如 `w_full`、`flex_1`），在按钮自己的样式之后
+/// 调用。
+pub fn Button::refine(self : Button, f : (@ui.Div) -> @ui.Div) -> Button {
+  self.refine = Some(f)
+  self
+}
+
+///|
+pub impl @ui.IntoElement for Button with fn into_any(self) {
+  @ui.component(self)
+}
+
+///|
+pub impl @ui.RenderOnce for Button with fn render(self, window, _app) {
+  let theme = Theme::global()
+  let variant = self.variant
+  let outline = self.outline
+  let disabled = self.disabled
+  let interactive = !(disabled || self.loading)
+  let selected = self.selected
+  let normal = variant.normal(outline)
+  let radius : Float = match self.rounded {
+    Square => 0.0
+    Small => theme.radius * 0.5
+    Medium => theme.radius
+    Large => theme.radius * 2.0
+    Px(r) => r
+  }
+  let shape = self.shape
+  let corners : @scene.Corners = {
+    top_left: if shape.top_left {
+      radius
+    } else {
+      0.0
+    },
+    top_right: if shape.top_right {
+      radius
+    } else {
+      0.0
+    },
+    bottom_right: if shape.bottom_right {
+      radius
+    } else {
+      0.0
+    },
+    bottom_left: if shape.bottom_left {
+      radius
+    } else {
+      0.0
+    },
+  }
+  let icon_only = self.label is None && self.children.is_empty()
+  let text_size = self.size.button_text_size()
+  let root = h_flex()
+    .id(self.id)
+    .flex_none()
+    .justify_center()
+    .corner_radii(corners)
+    .text_size(text_size)
+    .line_height(text_size * 1.25)
+    .gap(if self.size is (XSmall | Small) { rem(0.25) } else { rem(0.5) })
+  if interactive && variant.no_padding() {
+    root.cursor_pointer() |> ignore
+  }
+  if !disabled && theme.shadow && normal.shadow {
+    shadow_xs(root) |> ignore
+  }
+  if !variant.no_padding() {
+    if icon_only {
+      root.size(
+        match self.size {
+          Px(v) => v
+          XSmall => rem(1.25)
+          Small => rem(1.5)
+          Medium | Large => rem(2.0)
+        },
+      )
+      |> ignore
+    } else {
+      match self.size {
+        Px(v) => root.px(v * 0.2) |> ignore
+        XSmall => {
+          root.h(rem(1.25)).px(rem(0.25)) |> ignore
+          if self.compact {
+            root.min_w(rem(1.25)) |> ignore
+          }
+        }
+        Small => {
+          root.h(rem(1.5)) |> ignore
+          if self.compact {
+            root.min_w(rem(1.5)).px(rem(0.375)) |> ignore
+          } else {
+            root.px(rem(0.5)) |> ignore
+          }
+        }
+        Medium => {
+          root.h(rem(2.0)) |> ignore
+          if self.compact {
+            root.min_w(rem(2.0)).px(rem(0.5)) |> ignore
+          } else {
+            root.px(rem(0.625)) |> ignore
+          }
+        }
+        Large => {
+          root.h(rem(2.0)) |> ignore
+          if self.compact {
+            root.min_w(rem(2.0)).px(rem(0.5)) |> ignore
+          } else {
+            root.px(rem(0.75)) |> ignore
+          }
+        }
+      }
+    }
+  }
+  let has_border = variant is Default || outline
+  if has_border {
+    if shape.edge_left {
+      root.border_l(1.0) |> ignore
+    }
+    if shape.edge_right {
+      root.border_r(1.0) |> ignore
+    }
+    if shape.edge_top {
+      root.border_t(1.0) |> ignore
+    }
+    if shape.edge_bottom {
+      root.border_b(1.0) |> ignore
+    }
+  }
+  let colors = if disabled {
+    variant.disabled(outline)
+  } else if selected {
+    variant.selected(outline)
+  } else {
+    normal
+  }
+  root.border_color(colors.border).bg(colors.bg).text_color(colors.fg) |> ignore
+  if colors.underline {
+    root.underline() |> ignore
+  }
+  if interactive && !selected {
+    let hovered = variant.hovered(outline)
+    let active = variant.active(outline)
+    root
+    .hover(s => {
+      s.bg(hovered.bg).border_color(hovered.border).text_color(hovered.fg)
+    })
+    .active(s => {
+      s.bg(active.bg).border_color(active.border).text_color(active.fg)
+    })
+    |> ignore
+  }
+  // 内容：图标（加载中没有图标时是转圈）、标签、子元素、下拉箭头
+  let icon_size = match self.size {
+    Px(v) => v * 0.75
+    size => size.icon_size()
+  }
+  match self.icon {
+    Some(name) => root.child(@icons.icon(name).size(icon_size)) |> ignore
+    None =>
+      if self.loading {
+        root.child(Spinner::new().with_size(Px(icon_size))) |> ignore
+      }
+  }
+  if self.label is Some(label) {
+    root.child(@ui.div().min_w(0.0).truncate().child(label)) |> ignore
+  }
+  root.children(self.children) |> ignore
+  if self.dropdown_caret {
+    if !icon_only {
+      root.justify_between() |> ignore
+    }
+    root.child(
+      @icons.icon(ChevronDown)
+      .size(icon_size)
+      .text_color(normal.fg.opacity(0.75)),
+    )
+    |> ignore
+  }
+  if self.loading && !disabled {
+    root.opacity(0.8) |> ignore
+  }
+  if interactive {
+    let focus = window.use_focus_handle(self.id).tab_stop(self.tab_stop)
+    root.track_focus(focus).key_context("KitButton") |> ignore
+    if self.on_click is Some(handler) {
+      root
+      .on_click((_, window, app) => handler(window, app))
+      .on_action(press, handler)
+      |> ignore
+    }
+    if self.focus_ring && focus.is_focus_visible(window) {
+      let line = if variant.no_padding() {
+        FocusLine::Outside
+      } else if variant is Ghost {
+        Edge
+      } else {
+        Inside(normal.fg.opacity(0.6))
+      }
+      focus_ring(
+        root,
+        radius~,
+        corners~,
+        border=if has_border { 1.0 } else { 0.0 },
+        line~,
+      )
+      |> ignore
+    }
+  } else {
+    // 禁用、加载中的按钮挡住点击，不让它落到后面的元素上
+    root.on_click((_, window, _) => window.stop_propagation()) |> ignore
+  }
+  let root = match self.tooltip {
+    Some(text) => with_tooltip(root, self.id, text, window)
+    None => root
+  }
+  match self.refine {
+    Some(f) => f(root).into_any()
+    None => root.into_any()
+  }
+}
+
+///|
+/// 按钮组：几个按钮连成一排（或一列），相邻的边框合并，只有外侧的角是圆的。
+/// 组上设置的样式、尺寸、描边、紧凑、禁用会覆盖每个按钮自己的设置。
+///
+/// 设置了 `on_click` 时点任意一个按钮都会调用它，参数是点击后应当选中的按钮
+/// 下标：单选时就是被点的那个，多选（`multiple`）时在原来选中的基础上切换
+/// 被点的那个。选中状态由调用方保存，通过各按钮的 `selected` 传回来。
+pub struct ButtonGroup {
+  priv id : String
+  priv buttons : Array[Button]
+  priv mut variant : ButtonVariant?
+  priv mut size : Size?
+  priv mut outline : Bool
+  priv mut compact : Bool
+  priv mut disabled : Bool
+  priv mut multiple : Bool
+  priv mut vertical : Bool
+  priv mut on_click : ((Array[Int32], @ui.Window, @ui.App) -> Unit)?
+}
+
+///|
+pub fn ButtonGroup::new(id : String) -> ButtonGroup {
+  {
+    id,
+    buttons: [],
+    variant: None,
+    size: None,
+    outline: false,
+    compact: false,
+    disabled: false,
+    multiple: false,
+    vertical: false,
+    on_click: None,
+  }
+}
+
+///|
+pub fn ButtonGroup::child(self : ButtonGroup, button : Button) -> ButtonGroup {
+  self.buttons.push(button)
+  self
+}
+
+///|
+pub fn ButtonGroup::children(
+  self : ButtonGroup,
+  buttons : Array[Button],
+) -> ButtonGroup {
+  self.buttons.append(buttons)
+  self
+}
+
+///|
+pub fn ButtonGroup::with_variant(
+  self : ButtonGroup,
+  variant : ButtonVariant,
+) -> ButtonGroup {
+  self.variant = Some(variant)
+  self
+}
+
+///|
+pub fn ButtonGroup::with_size(self : ButtonGroup, size : Size) -> ButtonGroup {
+  self.size = Some(size)
+  self
+}
+
+///|
+pub fn ButtonGroup::small(self : ButtonGroup) -> ButtonGroup {
+  self.with_size(Small)
+}
+
+///|
+pub fn ButtonGroup::outline(self : ButtonGroup) -> ButtonGroup {
+  self.outline = true
+  self
+}
+
+///|
+pub fn ButtonGroup::compact(self : ButtonGroup) -> ButtonGroup {
+  self.compact = true
+  self
+}
+
+///|
+pub fn ButtonGroup::disabled(
+  self : ButtonGroup,
+  disabled : Bool,
+) -> ButtonGroup {
+  self.disabled = disabled
+  self
+}
+
+///|
+/// 允许同时选中多个按钮。
+pub fn ButtonGroup::multiple(
+  self : ButtonGroup,
+  multiple : Bool,
+) -> ButtonGroup {
+  self.multiple = multiple
+  self
+}
+
+///|
+/// 竖排。
+pub fn ButtonGroup::vertical(self : ButtonGroup) -> ButtonGroup {
+  self.vertical = true
+  self
+}
+
+///|
+pub fn ButtonGroup::on_click(
+  self : ButtonGroup,
+  handler : (Array[Int32], @ui.Window, @ui.App) -> Unit,
+) -> ButtonGroup {
+  self.on_click = Some(handler)
+  self
+}
+
+///|
+/// 点了第 `index` 个按钮之后应当选中的下标。
+fn ButtonGroup::next_selection(
+  self : ButtonGroup,
+  index : Int32,
+) -> Array[Int32] {
+  let selected = []
+  for i, button in self.buttons {
+    if button.selected {
+      selected.push(i)
+    }
+  }
+  if !self.multiple {
+    return [index]
+  }
+  match selected.search(index) {
+    Some(pos) => {
+      selected.remove(pos) |> ignore
+      selected
+    }
+    None => {
+      selected.push(index)
+      selected
+    }
+  }
+}
+
+///|
+pub impl @ui.IntoElement for ButtonGroup with fn into_any(self) {
+  @ui.component(self)
+}
+
+///|
+pub impl @ui.RenderOnce for ButtonGroup with fn render(self, _window, _app) {
+  let vertical = self.vertical
+  let count = self.buttons.length()
+  let root = @ui.div().id(self.id).flex()
+  if vertical {
+    root.flex_col().justify_center() |> ignore
+  } else {
+    root.flex_row().items_center() |> ignore
+  }
+  for i, button in self.buttons {
+    if count > 1 {
+      let first = i == 0
+      let last = i == count - 1
+      button.shape = {
+        top_left: first,
+        top_right: if first {
+          vertical
+        } else {
+          last && !vertical
+        },
+        bottom_right: last,
+        bottom_left: if first {
+          !vertical
+        } else {
+          last && vertical
+        },
+        edge_left: first || vertical,
+        edge_top: first || !vertical,
+        edge_right: true,
+        edge_bottom: true,
+      }
+    }
+    if self.disabled {
+      button.disabled = true
+    }
+    if self.variant is Some(variant) {
+      button.variant = variant
+    }
+    if self.size is Some(size) {
+      button.size = size
+    }
+    if self.compact {
+      button.compact = true
+    }
+    if self.outline {
+      button.outline = true
+    }
+    if self.on_click is Some(on_click) && !self.disabled {
+      let own = button.on_click
+      let next = self.next_selection(i)
+      button.on_click = Some((window, app) => {
+        if own is Some(f) {
+          f(window, app)
+        }
+        on_click(next, window, app)
+      })
+    }
+    root.child(button) |> ignore
+  }
+  root.into_any()
+}

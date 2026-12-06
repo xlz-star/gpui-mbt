@@ -169,6 +169,18 @@ pub fn Div::h_full(self : Div) -> Div {
 }
 
 ///|
+/// 宽度取父元素宽度的 `fraction` 倍（与 GPUI 的 `w(relative(f))` 相同）。
+pub fn Div::w_relative(self : Div, fraction : Float) -> Div {
+  self.update(s => s.width = Fraction(fraction))
+}
+
+///|
+/// 高度取父元素高度的 `fraction` 倍。
+pub fn Div::h_relative(self : Div, fraction : Float) -> Div {
+  self.update(s => s.height = Fraction(fraction))
+}
+
+///|
 pub fn Div::size_full(self : Div) -> Div {
   self.update(s => {
     s.width = Fraction(1.0)
@@ -294,6 +306,18 @@ pub fn Div::right(self : Div, offset : Float) -> Div {
 }
 
 ///|
+/// 左边离父元素左边父元素宽度的 `fraction` 倍。
+pub fn Div::left_relative(self : Div, fraction : Float) -> Div {
+  self.update(s => s.inset = { ..s.inset, left: Fraction(fraction), })
+}
+
+///|
+/// 右边离父元素右边父元素宽度的 `fraction` 倍。
+pub fn Div::right_relative(self : Div, fraction : Float) -> Div {
+  self.update(s => s.inset = { ..s.inset, right: Fraction(fraction), })
+}
+
+///|
 pub fn Div::bottom(self : Div, offset : Float) -> Div {
   self.update(s => s.inset = { ..s.inset, bottom: Px(offset), })
 }
@@ -303,6 +327,13 @@ pub fn Div::bottom(self : Div, offset : Float) -> Div {
 /// 元素上方。
 pub fn Div::bottom_full(self : Div) -> Div {
   self.update(s => s.inset = { ..s.inset, bottom: Fraction(1.0), })
+}
+
+///|
+/// 顶边贴着父元素的底边（`top: 100%`），配合 `absolute()` 把弹出层放在父元素
+/// 下方。
+pub fn Div::top_full(self : Div) -> Div {
+  self.update(s => s.inset = { ..s.inset, top: Fraction(1.0), })
 }
 
 // ---- 外观 ----

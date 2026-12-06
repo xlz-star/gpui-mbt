@@ -328,6 +328,10 @@ fn[C] compute_flexbox_layout(
     // gpui-mbt 补丁：原先只对测量叶子（文字）这样做。容器子项也要按拉伸后的
     // 交叉尺寸去量主轴尺寸，否则纵向容器里的一行（图标 + 文字）按最大内容宽度
     // 排，文字不会被压窄折行，测出的高度偏小。
+    //
+    // 只对不折行的容器这样做：折行容器的项拉伸到所在行的交叉尺寸，行的尺寸
+    // 要等分完行才知道。原先按整个容器的交叉尺寸量，每一项都和容器一样高，
+    // 第二行画到容器外面。
     let cross_is_definite = if is_col {
       width_def_for_percent
     } else {
@@ -338,7 +342,8 @@ fn[C] compute_flexbox_layout(
     } else {
       child.style.size.height is DimAuto
     }
-    let intrinsic_known_dimensions = if cross_is_definite &&
+    let intrinsic_known_dimensions = if node.style.flex_wrap is FlexNoWrap &&
+      cross_is_definite &&
       child_cross_is_auto &&
       !cross_margin_start_auto &&
       !cross_margin_end_auto &&
@@ -1395,13 +1400,18 @@ fn[C] compute_flexbox_layout(
     }
 
     // gpui-mbt 补丁：伸缩改变了主轴尺寸的子项，按最终主轴尺寸重新求交叉轴尺寸
-    // （CSS Flexbox §9.4 的 hypothetical cross size）。否则文字被压窄后折成
-    // 两行，高度仍是一行的，第二行画到容器外面。容器交叉轴是 auto 时随之撑大。
+    // （CSS Flexbox §9.4 的 hypothetical cross size），容器交叉轴是 auto 时
+    // 随之调整。两个方向都会发生：
+    // - 变大：文字被压窄后折成两行，高度仍是一行的，第二行画到容器外面
+    // - 变小：`flex_1` 的子项先按基准尺寸量出的交叉轴尺寸偏大，例如折行容器
+    //   里的文字项量得比实际窄、多折出几行，伸到最终宽度后一行就放得下，
+    //   高度却还是原来的
     //
     // 只在容器主轴尺寸确定时做：祖先求最小内容尺寸时，容器主轴只有几个像素，
     // flex_1 的文字被伸到这么窄再重测，会一字一行、高度暴涨，并经由尺寸请求
     // 一路传到最终布局。
     let mut max_cross_after_flex = 0.0
+    let mut cross_changed = false
     let mut cross_grew = false
     for i in 0..<flow_count {
       let child_id = flow_children[i]
@@ -1442,13 +1452,15 @@ fn[C] compute_flexbox_layout(
         )
         let size = tree.unrounded_layout(child_id).size
         let cross = if is_col { size.width } else { size.height }
-        if cross > get_cross(base_sizes[i], is_col) {
+        let before = get_cross(base_sizes[i], is_col)
+        if !@util.double_approx_equal(cross, before) {
           base_sizes[i] = make_size_from_main_cross(
             get_main(base_sizes[i], is_col),
             cross,
             is_col,
           )
-          cross_grew = true
+          cross_changed = true
+          cross_grew = cross_grew || cross > before
         }
       }
       max_cross_after_flex = @util.max_double(
@@ -1458,24 +1470,31 @@ fn[C] compute_flexbox_layout(
         margin_cross_end[i],
       )
     }
-    if cross_grew && cross_is_auto_container {
+    // 有基线对齐的项时，基线偏移是按原来的尺寸量的，容器只增不减
+    let has_baseline = !is_col &&
+      align_for_flow.iter().any(align => align is ItemsBaseline)
+    if cross_changed && cross_is_auto_container && (cross_grew || !has_baseline) {
       if is_col {
+        let needed = max_cross_after_flex + total_gap_cross_pre + horiz_inset
         border_box_width = @util.clamp_dimension(
-          @util.max_double(
-            max_cross_after_flex + total_gap_cross_pre + horiz_inset,
-            border_box_width,
-          ),
+          if has_baseline {
+            @util.max_double(needed, border_box_width)
+          } else {
+            needed
+          },
           node.style.min_size.width,
           node.style.max_size.width,
           available_space.width,
         )
         content_width = @util.max_double(border_box_width - horiz_inset, 0.0)
       } else {
+        let needed = max_cross_after_flex + total_gap_cross_pre + vert_inset
         border_box_height = @util.clamp_dimension(
-          @util.max_double(
-            max_cross_after_flex + total_gap_cross_pre + vert_inset,
-            border_box_height,
-          ),
+          if has_baseline {
+            @util.max_double(needed, border_box_height)
+          } else {
+            needed
+          },
           node.style.min_size.height,
           node.style.max_size.height,
           available_space.height,

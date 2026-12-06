@@ -25,10 +25,12 @@ pub(all) enum IconName {
   ChevronLeft
   ChevronRight
   ChevronUp
+  ChevronsUpDown
   Circle
   CircleCheck
   CircleExclamationPoint
   CirclePause
+  CircleX
   Clock
   Command
   Copy
@@ -50,12 +52,15 @@ pub(all) enum IconName {
   GitPullRequest
   Hash
   Image
+  Info
   ListTodo
   ListTree
+  Loader
   LoaderCircle
   MessageCircleQuestionMark
   MessageSquare
   MessageSquarePlus
+  Minus
   OctagonX
   PanelLeft
   PanelRight
@@ -74,6 +79,7 @@ pub(all) enum IconName {
   Square
   Terminal
   Trash
+  TriangleExclamationPoint
   Undo2
   Upload
   Wrench

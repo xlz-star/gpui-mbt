@@ -39,6 +39,14 @@ pub fn Div::on_mouse_move(
 }
 
 ///|
+/// 鼠标进入（参数为真）、离开（为假）元素时调用，与 GPUI 的 `on_hover` 相同。
+/// 只在鼠标移动时判断：元素自己挪到鼠标下面或挪走时，要等下一次移动才调用。
+pub fn Div::on_hover(self : Div, handler : (Bool, Window, App) -> Unit) -> Div {
+  self.interactivity.hover_listeners.push(handler)
+  self
+}
+
+///|
 pub fn Div::on_scroll_wheel(
   self : Div,
   handler : (ScrollWheelEvent, Window, App) -> Unit,
@@ -121,6 +129,37 @@ pub fn Div::active(self : Div, f : (StyleRefinement) -> StyleRefinement) -> Div 
 /// 元素获得焦点时的外观（需要 `track_focus`）。
 pub fn Div::focus(self : Div, f : (StyleRefinement) -> StyleRefinement) -> Div {
   self.interactivity.focus_style = Some(f(StyleRefinement::new()))
+  self
+}
+
+///|
+/// 把元素设为名为 `name` 的组：里面的元素可以用 `group_hover`、`group_active`
+/// 按它的悬停、按下状态改外观（与 GPUI 的 `group` 相同）。同名的组嵌套时，
+/// 里面的元素看最近的那个。
+pub fn Div::group(self : Div, name : String) -> Div {
+  self.interactivity.group = Some(name)
+  self
+}
+
+///|
+/// 外层名为 `group` 的组被鼠标悬停时的外观。
+pub fn Div::group_hover(
+  self : Div,
+  group : String,
+  f : (StyleRefinement) -> StyleRefinement,
+) -> Div {
+  self.interactivity.group_hover = Some((group, f(StyleRefinement::new())))
+  self
+}
+
+///|
+/// 外层名为 `group` 的组被左键按住、鼠标仍在组上时的外观。
+pub fn Div::group_active(
+  self : Div,
+  group : String,
+  f : (StyleRefinement) -> StyleRefinement,
+) -> Div {
+  self.interactivity.group_active = Some((group, f(StyleRefinement::new())))
   self
 }
 

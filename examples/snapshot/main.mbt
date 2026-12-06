@@ -1,10 +1,12 @@
 ///|
 /// 离屏渲染演示画面并写成 BMP，不需要窗口。
 ///
-/// 用法：`moon run examples/snapshot --target native -- <输出路径> [缩放系数] [showcase | counter | todo | motion] [毫秒]`
+/// 用法：`moon run examples/snapshot --target native -- <输出路径> [缩放系数] [showcase | counter | todo | motion | kit | kit-dark | kit-interact] [毫秒]`
 ///
 /// `motion` 用假时钟：初始动画播完后点一次“全部演示”，画出之后第 `毫秒` 毫秒
-/// （默认 150）的样子。
+/// （默认 150）的样子。`kit`、`kit-dark` 是浅色、深色主题的组件库展示页；
+/// `kit-interact` 经由真实的输入路径打开弹出框、让提示气泡出现、用 Tab 把焦点
+/// 移到第一个按钮上显示焦点环。
 fn main {
   let args = @env.args()
   guard args.length() >= 2 else {
@@ -40,7 +42,7 @@ fn main {
   }
   let window = @ui.Window::new(app)
   let now = Ref(0.0)
-  if name == "motion" {
+  if name == "motion" || name.has_prefix("kit") {
     app.set_clock(() => now.val)
   }
   let mut motion_demo : @ui.Entity[@motion.MotionDemo]? = None
@@ -60,6 +62,12 @@ fn main {
       motion_demo = Some(entity)
       window.set_root(entity)
       (@motion.width, @motion.height)
+    }
+    "kit" | "kit-dark" | "kit-interact" => {
+      @kit.setup(app)
+      @kit.Theme::change(if name == "kit-dark" { Dark } else { Light }, app)
+      window.set_root(app.new_entity(@kit_gallery.KitGallery::new))
+      (@kit_gallery.width, @kit_gallery.height)
     }
     _ => {
       window.set_root(app.new_entity(_ => @showcase.Showcase::new(app)))
@@ -114,6 +122,42 @@ fn main {
     window.dispatch_ime_preedit("kai hui", Some((7, 7)))
     window.render_root(logical_width, logical_height, scale) |> ignore
   }
+  if name.has_prefix("kit") {
+    // 动画（开关滑块、勾选淡入）都按假时钟走完
+    for _ in 0..<40 {
+      now.val = now.val + 16.0
+      window.advance_time() |> ignore
+      window.render_root(logical_width, logical_height, scale) |> ignore
+    }
+  }
+  if name == "kit-interact" {
+    let mouse = (event : @ui.MouseEvent) => {
+      window.dispatch_mouse_event(event)
+      window.render_root(logical_width, logical_height, scale) |> ignore
+    }
+    let none = @ui.Modifiers::none()
+    // 点开弹出框：触发按钮在右栏“折叠面板和弹出框”卡片里（坐标取自 `kit` 截图）
+    let trigger : @ui.Point = { x: 672.0, y: 885.0, }
+    mouse(Down({ button: Left, position: trigger, modifiers: none, }))
+    mouse(Up({ button: Left, position: trigger, modifiers: none, }))
+    // 鼠标停在“悬停看提示”按钮上 800 毫秒（0.5 秒后出现，再 150 毫秒淡入）
+    mouse(Move({ position: { x: 150.0, y: 375.0, }, modifiers: none, }))
+    for _ in 0..<50 {
+      now.val = now.val + 16.0
+      window.advance_time() |> ignore
+      window.render_root(logical_width, logical_height, scale) |> ignore
+    }
+    // 键盘：点击让弹出框的触发按钮拿到了焦点，先清掉，再 Tab 两次：第一下落在
+    // 右上角的深色主题开关上，第二下落在第一个按钮（“默认”）上
+    let tab : @ui.KeyDownEvent = {
+      keystroke: @ui.Keystroke::parse("tab"),
+      is_held: false,
+    }
+    window.blur()
+    window.dispatch_key_down(tab) |> ignore
+    window.dispatch_key_down(tab) |> ignore
+    window.render_root(logical_width, logical_height, scale) |> ignore
+  }
   // 图片在后台线程解码：等解完，有变化时再画一帧
   app.wait_background()
   if window.is_dirty() {
@@ -126,6 +170,8 @@ fn main {
     window.atlas(),
     if name == "motion" {
       @motion.background
+    } else if name.has_prefix("kit") {
+      @kit_gallery.background()
     } else {
       @showcase.background
     },

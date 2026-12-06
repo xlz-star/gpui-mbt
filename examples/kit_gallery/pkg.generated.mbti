@@ -1,0 +1,42 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "xlz-star/gpui-mbt/examples/kit_gallery"
+
+import {
+  "xlz-star/gpui-mbt/scene",
+  "xlz-star/gpui-mbt/ui",
+}
+
+// Values
+pub fn background() -> @scene.Rgba
+
+pub let height : Float
+
+pub let width : Float
+
+// Errors
+
+// Types and methods
+pub struct KitGallery {
+  mut clicks : Int32
+  mut align : Int32
+  mut marks : Array[Int32]
+  checks : Array[Bool]
+  mut indeterminate : Bool
+  mut plan : Int32
+  mut notifications : Bool
+  mut wifi : Bool
+  mut volume : Double
+  mut progress : Float
+  tabs : Array[Int32]
+  mut open : Array[Int32]
+  mut alert_visible : Bool
+  input : @ui.Entity[@ui.TextInput]
+  scroll : @ui.ScrollHandle
+}
+pub fn KitGallery::new(@ui.Context[Self]) -> Self
+pub fn KitGallery::set_dark(Self, Bool, @ui.Context[Self]) -> Unit
+pub impl @ui.Render for KitGallery
+
+// Type aliases
+
+// Traits

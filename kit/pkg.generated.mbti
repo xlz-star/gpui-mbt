@@ -1,0 +1,677 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "xlz-star/gpui-mbt/kit"
+
+import {
+  "moonbitlang/core/debug",
+  "xlz-star/gpui-mbt/icons",
+  "xlz-star/gpui-mbt/scene",
+  "xlz-star/gpui-mbt/ui",
+}
+
+// Values
+pub fn blend(@scene.Rgba, @scene.Rgba) -> @scene.Rgba
+
+pub fn darken(@scene.Rgba, Float) -> @scene.Rgba
+
+pub fn focus_ring(@ui.Div, radius~ : Float, corners? : @scene.Corners, border? : Float, line? : FocusLine) -> @ui.Div
+
+pub fn h_flex() -> @ui.Div
+
+pub fn hsla(Float, Float, Float, Float) -> @scene.Rgba
+
+pub fn input_style(size? : Size) -> @ui.TextInputStyle
+
+pub fn lighten(@scene.Rgba, Float) -> @scene.Rgba
+
+pub fn mix_oklab(@scene.Rgba, @scene.Rgba, Float) -> @scene.Rgba
+
+pub fn parse_color(String) -> @scene.Rgba?
+
+pub fn popover_shadow(@ui.Div, strength? : Float) -> @ui.Div
+
+pub fn popover_style(@ui.Div) -> @ui.Div
+
+pub fn raised_shadow(@ui.Div) -> @ui.Div
+
+pub fn rem(Float) -> Float
+
+pub fn setup(@ui.App) -> Unit
+
+pub fn to_hsl(@scene.Rgba) -> (Float, Float, Float)
+
+pub fn toast_shadow(@ui.Div, strength? : Float) -> @ui.Div
+
+pub fn v_flex() -> @ui.Div
+
+pub fn with_tooltip(@ui.Div, String, String, @ui.Window) -> @ui.Div
+
+// Errors
+
+// Types and methods
+pub struct Accordion {
+  // private fields
+}
+pub fn Accordion::bordered(Self, Bool) -> Self
+pub fn[E : @ui.IntoElement] Accordion::item(Self, String, E, disabled? : Bool) -> Self
+pub fn Accordion::new(String) -> Self
+pub fn Accordion::on_toggle(Self, (Int32, Bool, @ui.Window, @ui.App) -> Unit) -> Self
+pub fn Accordion::open(Self, Array[Int32]) -> Self
+pub fn Accordion::small(Self) -> Self
+pub fn Accordion::with_size(Self, Size) -> Self
+pub impl @ui.IntoElement for Accordion
+pub impl @ui.RenderOnce for Accordion
+
+pub struct Alert {
+  // private fields
+}
+pub fn Alert::banner(Self) -> Self
+pub fn Alert::error(String, String) -> Self
+pub fn Alert::icon(Self, @icons.IconName) -> Self
+pub fn Alert::info(String, String) -> Self
+pub fn Alert::large(Self) -> Self
+pub fn Alert::new(String, String) -> Self
+pub fn Alert::on_close(Self, (@ui.Window, @ui.App) -> Unit) -> Self
+pub fn Alert::small(Self) -> Self
+pub fn Alert::success(String, String) -> Self
+pub fn Alert::title(Self, String) -> Self
+pub fn Alert::warning(String, String) -> Self
+pub fn Alert::with_size(Self, Size) -> Self
+pub fn Alert::with_variant(Self, AlertVariant) -> Self
+pub impl @ui.IntoElement for Alert
+pub impl @ui.RenderOnce for Alert
+
+#derive(Eq, @debug.Debug)
+pub(all) enum AlertVariant {
+  Default
+  Info
+  Success
+  Warning
+  Error
+}
+
+pub struct Badge {
+  // private fields
+}
+pub fn[E : @ui.IntoElement] Badge::child(Self, E) -> Self
+pub fn Badge::color(Self, @scene.Rgba) -> Self
+pub fn Badge::count(Self, Int32) -> Self
+pub fn Badge::dot(Self) -> Self
+pub fn Badge::icon(Self, @icons.IconName) -> Self
+pub fn Badge::large(Self) -> Self
+pub fn Badge::max(Self, Int32) -> Self
+pub fn Badge::new() -> Self
+pub fn Badge::small(Self) -> Self
+pub fn Badge::with_size(Self, Size) -> Self
+pub impl @ui.IntoElement for Badge
+pub impl @ui.RenderOnce for Badge
+
+#derive(Eq, @debug.Debug)
+pub(all) enum BadgeVariant {
+  Number
+  Dot
+  Icon(@icons.IconName)
+}
+
+pub struct Button {
+  // private fields
+}
+pub fn[E : @ui.IntoElement] Button::child(Self, E) -> Self
+pub fn Button::compact(Self) -> Self
+pub fn Button::custom(Self, ButtonCustomVariant) -> Self
+pub fn Button::danger(Self) -> Self
+pub fn Button::disabled(Self, Bool) -> Self
+pub fn Button::dropdown_caret(Self, Bool) -> Self
+pub fn Button::focus_ring(Self, Bool) -> Self
+pub fn Button::ghost(Self) -> Self
+pub fn Button::icon(Self, @icons.IconName) -> Self
+pub fn Button::info(Self) -> Self
+pub fn Button::label(Self, String) -> Self
+pub fn Button::large(Self) -> Self
+pub fn Button::link(Self) -> Self
+pub fn Button::loading(Self, Bool) -> Self
+pub fn Button::new(String) -> Self
+pub fn Button::on_click(Self, (@ui.Window, @ui.App) -> Unit) -> Self
+pub fn Button::outline(Self) -> Self
+pub fn Button::primary(Self) -> Self
+pub fn Button::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub fn Button::rounded(Self, ButtonRounded) -> Self
+pub fn Button::secondary(Self) -> Self
+pub fn Button::selected(Self, Bool) -> Self
+pub fn Button::small(Self) -> Self
+pub fn Button::success(Self) -> Self
+pub fn Button::tab_stop(Self, Bool) -> Self
+pub fn Button::text(Self) -> Self
+pub fn Button::tooltip(Self, String) -> Self
+pub fn Button::warning(Self) -> Self
+pub fn Button::with_size(Self, Size) -> Self
+pub fn Button::with_variant(Self, ButtonVariant) -> Self
+pub fn Button::xsmall(Self) -> Self
+pub impl @ui.IntoElement for Button
+pub impl @ui.RenderOnce for Button
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ButtonCustomVariant {
+  color : @scene.Rgba
+  foreground : @scene.Rgba
+  hover_foreground : @scene.Rgba?
+  hover : @scene.Rgba
+  active : @scene.Rgba
+  shadow : Bool
+}
+pub fn ButtonCustomVariant::new(color? : @scene.Rgba, foreground? : @scene.Rgba, hover_foreground? : @scene.Rgba, hover? : @scene.Rgba, active? : @scene.Rgba, shadow? : Bool) -> Self
+
+pub struct ButtonGroup {
+  // private fields
+}
+pub fn ButtonGroup::child(Self, Button) -> Self
+pub fn ButtonGroup::children(Self, Array[Button]) -> Self
+pub fn ButtonGroup::compact(Self) -> Self
+pub fn ButtonGroup::disabled(Self, Bool) -> Self
+pub fn ButtonGroup::multiple(Self, Bool) -> Self
+pub fn ButtonGroup::new(String) -> Self
+pub fn ButtonGroup::on_click(Self, (Array[Int32], @ui.Window, @ui.App) -> Unit) -> Self
+pub fn ButtonGroup::outline(Self) -> Self
+pub fn ButtonGroup::small(Self) -> Self
+pub fn ButtonGroup::vertical(Self) -> Self
+pub fn ButtonGroup::with_size(Self, Size) -> Self
+pub fn ButtonGroup::with_variant(Self, ButtonVariant) -> Self
+pub impl @ui.IntoElement for ButtonGroup
+pub impl @ui.RenderOnce for ButtonGroup
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ButtonRounded {
+  Square
+  Small
+  Medium
+  Large
+  Px(Float)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ButtonVariant {
+  Default
+  Primary
+  Secondary
+  Danger
+  Info
+  Success
+  Warning
+  Ghost
+  Link
+  Text
+  Custom(ButtonCustomVariant)
+}
+
+pub struct Checkbox {
+  // private fields
+}
+pub fn Checkbox::checked(Self, Bool) -> Self
+pub fn[E : @ui.IntoElement] Checkbox::child(Self, E) -> Self
+pub fn Checkbox::disabled(Self, Bool) -> Self
+pub fn Checkbox::focus_ring(Self, Bool) -> Self
+pub fn Checkbox::indeterminate(Self, Bool) -> Self
+pub fn Checkbox::label(Self, String) -> Self
+pub fn Checkbox::large(Self) -> Self
+pub fn Checkbox::new(String) -> Self
+pub fn Checkbox::on_click(Self, (Bool, @ui.Window, @ui.App) -> Unit) -> Self
+pub fn Checkbox::small(Self) -> Self
+pub fn Checkbox::tab_stop(Self, Bool) -> Self
+pub fn Checkbox::tooltip(Self, String) -> Self
+pub fn Checkbox::with_size(Self, Size) -> Self
+pub impl @ui.IntoElement for Checkbox
+pub impl @ui.RenderOnce for Checkbox
+
+pub(all) enum FocusLine {
+  Edge
+  Inside(@scene.Rgba)
+  Outside
+}
+
+pub struct Kbd {
+  // private fields
+}
+pub fn Kbd::format(@ui.Keystroke) -> String
+pub fn Kbd::label(String) -> Self
+pub fn Kbd::new(@ui.Keystroke) -> Self
+pub fn Kbd::outline(Self) -> Self
+pub fn Kbd::parse(String) -> Self
+pub impl @ui.IntoElement for Kbd
+pub impl @ui.RenderOnce for Kbd
+
+#derive(Eq, @debug.Debug)
+pub(all) enum LabelSide {
+  Left
+  Right
+}
+
+pub(all) struct MotionTokens {
+  duration_fast : Double
+  duration_normal : Double
+  duration_slow : Double
+  easing_enter : @ui.Easing
+  easing_exit : @ui.Easing
+  easing_move : @ui.Easing
+  spring_control : @ui.Spring
+  spring_move : @ui.Spring
+  distance_short : Float
+  distance_medium : Float
+}
+pub fn MotionTokens::new() -> Self
+
+pub struct Popover {
+  // private fields
+}
+pub fn Popover::anchor(Self, PopoverAnchor) -> Self
+pub fn Popover::content(Self, (@ui.Window, @ui.App) -> @ui.AnyElement) -> Self
+pub fn Popover::new(String) -> Self
+pub fn Popover::no_padding(Self) -> Self
+pub fn[E : @ui.IntoElement] Popover::trigger(Self, E) -> Self
+pub impl @ui.IntoElement for Popover
+pub impl @ui.RenderOnce for Popover
+
+#derive(Eq, @debug.Debug)
+pub(all) enum PopoverAnchor {
+  BottomLeft
+  BottomRight
+  TopLeft
+  TopRight
+}
+
+pub struct Progress {
+  // private fields
+}
+pub fn Progress::color(Self, @scene.Rgba) -> Self
+pub fn Progress::large(Self) -> Self
+pub fn Progress::loading(Self, Bool) -> Self
+pub fn Progress::new(String) -> Self
+pub fn Progress::small(Self) -> Self
+pub fn Progress::value(Self, Float) -> Self
+pub fn Progress::with_size(Self, Size) -> Self
+pub impl @ui.IntoElement for Progress
+pub impl @ui.RenderOnce for Progress
+
+pub struct Radio {
+  // private fields
+}
+pub fn Radio::checked(Self, Bool) -> Self
+pub fn[E : @ui.IntoElement] Radio::child(Self, E) -> Self
+pub fn Radio::disabled(Self, Bool) -> Self
+pub fn Radio::focus_ring(Self, Bool) -> Self
+pub fn Radio::label(Self, String) -> Self
+pub fn Radio::large(Self) -> Self
+pub fn Radio::new(String) -> Self
+pub fn Radio::on_click(Self, (Bool, @ui.Window, @ui.App) -> Unit) -> Self
+pub fn Radio::small(Self) -> Self
+pub fn Radio::tab_stop(Self, Bool) -> Self
+pub fn Radio::with_size(Self, Size) -> Self
+pub impl @ui.IntoElement for Radio
+pub impl @ui.RenderOnce for Radio
+
+pub struct RadioGroup {
+  // private fields
+}
+pub fn RadioGroup::child(Self, Radio) -> Self
+pub fn RadioGroup::children(Self, Array[Radio]) -> Self
+pub fn RadioGroup::disabled(Self, Bool) -> Self
+pub fn RadioGroup::horizontal(Self) -> Self
+pub fn RadioGroup::new(String) -> Self
+pub fn RadioGroup::on_change(Self, (Int32, @ui.Window, @ui.App) -> Unit) -> Self
+pub fn RadioGroup::selected_index(Self, Int32?) -> Self
+pub impl @ui.IntoElement for RadioGroup
+pub impl @ui.RenderOnce for RadioGroup
+
+pub struct Separator {
+  // private fields
+}
+pub fn Separator::color(Self, @scene.Rgba) -> Self
+pub fn Separator::dashed(Self) -> Self
+pub fn Separator::horizontal() -> Self
+pub fn Separator::label(Self, String) -> Self
+pub fn Separator::vertical() -> Self
+pub impl @ui.IntoElement for Separator
+pub impl @ui.RenderOnce for Separator
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Size {
+  XSmall
+  Small
+  Medium
+  Large
+  Px(Float)
+}
+pub fn Size::as_str(Self) -> String
+pub fn Size::button_text_size(Self) -> Float
+pub fn Size::from_str(String) -> Self
+pub fn Size::icon_size(Self) -> Float
+pub fn Size::input_height(Self) -> Float
+pub fn Size::input_px(Self) -> Float
+pub fn Size::input_py(Self) -> Float
+pub fn Size::input_text_size(Self) -> Float
+pub fn Size::larger(Self) -> Self
+pub fn Size::list_py(Self) -> Float
+pub fn Size::smaller(Self) -> Self
+pub fn Size::table_row_height(Self) -> Float
+
+pub struct Skeleton {
+  // private fields
+}
+pub fn Skeleton::new() -> Self
+pub fn Skeleton::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub fn Skeleton::secondary(Self, Bool) -> Self
+pub impl @ui.IntoElement for Skeleton
+pub impl @ui.RenderOnce for Skeleton
+
+pub struct Slider {
+  // private fields
+}
+pub fn Slider::bar_color(Self, @scene.Rgba) -> Self
+pub fn Slider::disabled(Self, Bool) -> Self
+pub fn Slider::max(Self, Double) -> Self
+pub fn Slider::min(Self, Double) -> Self
+pub fn Slider::new(String) -> Self
+pub fn Slider::on_change(Self, (Double, @ui.Window, @ui.App) -> Unit) -> Self
+pub fn Slider::step(Self, Double) -> Self
+pub fn Slider::tab_stop(Self, Bool) -> Self
+pub fn Slider::value(Self, Double) -> Self
+pub impl @ui.IntoElement for Slider
+pub impl @ui.RenderOnce for Slider
+
+pub struct Spinner {
+  // private fields
+}
+pub fn Spinner::color(Self, @scene.Rgba) -> Self
+pub fn Spinner::icon(Self, @icons.IconName) -> Self
+pub fn Spinner::large(Self) -> Self
+pub fn Spinner::new() -> Self
+pub fn Spinner::small(Self) -> Self
+pub fn Spinner::speed(Self, Double) -> Self
+pub fn Spinner::with_size(Self, Size) -> Self
+pub fn Spinner::xsmall(Self) -> Self
+pub impl @ui.IntoElement for Spinner
+pub impl @ui.RenderOnce for Spinner
+
+pub struct Switch {
+  // private fields
+}
+pub fn Switch::checked(Self, Bool) -> Self
+pub fn Switch::color(Self, @scene.Rgba) -> Self
+pub fn Switch::disabled(Self, Bool) -> Self
+pub fn Switch::focus_ring(Self, Bool) -> Self
+pub fn Switch::label(Self, String) -> Self
+pub fn Switch::label_side(Self, LabelSide) -> Self
+pub fn Switch::large(Self) -> Self
+pub fn Switch::new(String) -> Self
+pub fn Switch::on_click(Self, (Bool, @ui.Window, @ui.App) -> Unit) -> Self
+pub fn Switch::small(Self) -> Self
+pub fn Switch::tab_stop(Self, Bool) -> Self
+pub fn Switch::tooltip(Self, String) -> Self
+pub fn Switch::with_size(Self, Size) -> Self
+pub impl @ui.IntoElement for Switch
+pub impl @ui.RenderOnce for Switch
+
+pub struct Tab {
+  // private fields
+}
+pub fn Tab::disabled(Self, Bool) -> Self
+pub fn Tab::icon(Self, @icons.IconName) -> Self
+pub fn Tab::new(String) -> Self
+
+pub struct TabBar {
+  // private fields
+}
+pub fn TabBar::child(Self, Tab) -> Self
+pub fn TabBar::children(Self, Array[Tab]) -> Self
+pub fn TabBar::large(Self) -> Self
+pub fn TabBar::new(String) -> Self
+pub fn TabBar::on_click(Self, (Int32, @ui.Window, @ui.App) -> Unit) -> Self
+pub fn TabBar::outline(Self) -> Self
+pub fn TabBar::pill(Self) -> Self
+pub fn TabBar::segmented(Self) -> Self
+pub fn TabBar::selected_index(Self, Int32) -> Self
+pub fn TabBar::small(Self) -> Self
+pub fn TabBar::underline(Self) -> Self
+pub fn TabBar::with_size(Self, Size) -> Self
+pub fn TabBar::with_variant(Self, TabVariant) -> Self
+pub impl @ui.IntoElement for TabBar
+pub impl @ui.RenderOnce for TabBar
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TabVariant {
+  Tab
+  Outline
+  Pill
+  Segmented
+  Underline
+}
+
+pub struct Tag {
+  // private fields
+}
+pub fn[E : @ui.IntoElement] Tag::child(Self, E) -> Self
+pub fn Tag::color(Self, String) -> Self
+pub fn Tag::danger(Self) -> Self
+pub fn Tag::info(Self) -> Self
+pub fn Tag::large(Self) -> Self
+pub fn Tag::new() -> Self
+pub fn Tag::outline(Self) -> Self
+pub fn Tag::primary(Self) -> Self
+pub fn Tag::rounded(Self, Float) -> Self
+pub fn Tag::secondary(Self) -> Self
+pub fn Tag::small(Self) -> Self
+pub fn Tag::success(Self) -> Self
+pub fn Tag::warning(Self) -> Self
+pub fn Tag::with_size(Self, Size) -> Self
+pub fn Tag::with_variant(Self, TagVariant) -> Self
+pub impl @ui.IntoElement for Tag
+pub impl @ui.RenderOnce for Tag
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TagVariant {
+  Primary
+  Secondary
+  Danger
+  Success
+  Warning
+  Info
+  Color(String)
+  Custom(color~ : @scene.Rgba, foreground~ : @scene.Rgba, border~ : @scene.Rgba)
+}
+
+pub(all) struct Theme {
+  mut colors : ThemeColor
+  mut mode : ThemeMode
+  mut light : ThemeConfig
+  mut dark : ThemeConfig
+  mut font_family : String
+  mut font_size : Float
+  mut mono_font_family : String
+  mut mono_font_size : Float
+  mut radius : Float
+  mut radius_lg : Float
+  mut shadow : Bool
+  mut focus_ring : Bool
+  mut motion : MotionTokens
+}
+pub fn Theme::apply_config(Self, ThemeConfig) -> Unit
+pub fn Theme::change(ThemeMode, @ui.App) -> Unit
+pub fn Theme::follow_system(@ui.Window) -> @ui.Subscription
+pub fn Theme::global() -> Self
+pub fn Theme::input_background(Self) -> @scene.Rgba
+pub fn Theme::is_dark(Self) -> Bool
+pub fn Theme::radius_full(Self) -> Float
+pub fn Theme::refresh(@ui.App) -> Unit
+pub fn Theme::sync_system_appearance(@ui.Window) -> Unit
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ThemeColor {
+  mut accent : @scene.Rgba
+  mut accent_foreground : @scene.Rgba
+  mut accordion : @scene.Rgba
+  mut background : @scene.Rgba
+  mut border : @scene.Rgba
+  mut button : @scene.Rgba
+  mut button_active : @scene.Rgba
+  mut button_foreground : @scene.Rgba
+  mut button_hover : @scene.Rgba
+  mut button_danger : @scene.Rgba
+  mut button_danger_active : @scene.Rgba
+  mut button_danger_foreground : @scene.Rgba
+  mut button_danger_hover : @scene.Rgba
+  mut button_info : @scene.Rgba
+  mut button_info_active : @scene.Rgba
+  mut button_info_foreground : @scene.Rgba
+  mut button_info_hover : @scene.Rgba
+  mut button_primary : @scene.Rgba
+  mut button_primary_active : @scene.Rgba
+  mut button_primary_foreground : @scene.Rgba
+  mut button_primary_hover : @scene.Rgba
+  mut button_secondary : @scene.Rgba
+  mut button_secondary_active : @scene.Rgba
+  mut button_secondary_foreground : @scene.Rgba
+  mut button_secondary_hover : @scene.Rgba
+  mut button_success : @scene.Rgba
+  mut button_success_active : @scene.Rgba
+  mut button_success_foreground : @scene.Rgba
+  mut button_success_hover : @scene.Rgba
+  mut button_warning : @scene.Rgba
+  mut button_warning_active : @scene.Rgba
+  mut button_warning_foreground : @scene.Rgba
+  mut button_warning_hover : @scene.Rgba
+  mut group_box : @scene.Rgba
+  mut group_box_foreground : @scene.Rgba
+  mut caret : @scene.Rgba
+  mut chart_1 : @scene.Rgba
+  mut chart_2 : @scene.Rgba
+  mut chart_3 : @scene.Rgba
+  mut chart_4 : @scene.Rgba
+  mut chart_5 : @scene.Rgba
+  mut chart_bullish : @scene.Rgba
+  mut chart_bearish : @scene.Rgba
+  mut chart_grid : @scene.Rgba
+  mut danger : @scene.Rgba
+  mut danger_active : @scene.Rgba
+  mut danger_foreground : @scene.Rgba
+  mut danger_hover : @scene.Rgba
+  mut description_list_label : @scene.Rgba
+  mut description_list_label_foreground : @scene.Rgba
+  mut drag_border : @scene.Rgba
+  mut drop_target : @scene.Rgba
+  mut foreground : @scene.Rgba
+  mut info : @scene.Rgba
+  mut info_active : @scene.Rgba
+  mut info_foreground : @scene.Rgba
+  mut info_hover : @scene.Rgba
+  mut input : @scene.Rgba
+  mut link : @scene.Rgba
+  mut link_active : @scene.Rgba
+  mut link_hover : @scene.Rgba
+  mut list : @scene.Rgba
+  mut list_active : @scene.Rgba
+  mut list_active_border : @scene.Rgba
+  mut list_even : @scene.Rgba
+  mut list_head : @scene.Rgba
+  mut list_hover : @scene.Rgba
+  mut list_highlight_foreground : @scene.Rgba
+  mut muted : @scene.Rgba
+  mut muted_foreground : @scene.Rgba
+  mut popover : @scene.Rgba
+  mut popover_foreground : @scene.Rgba
+  mut primary : @scene.Rgba
+  mut primary_active : @scene.Rgba
+  mut primary_foreground : @scene.Rgba
+  mut primary_hover : @scene.Rgba
+  mut progress_bar : @scene.Rgba
+  mut ring : @scene.Rgba
+  mut scrollbar : @scene.Rgba
+  mut scrollbar_thumb : @scene.Rgba
+  mut scrollbar_thumb_hover : @scene.Rgba
+  mut secondary : @scene.Rgba
+  mut secondary_active : @scene.Rgba
+  mut secondary_foreground : @scene.Rgba
+  mut secondary_hover : @scene.Rgba
+  mut selection : @scene.Rgba
+  mut sidebar : @scene.Rgba
+  mut sidebar_accent : @scene.Rgba
+  mut sidebar_accent_foreground : @scene.Rgba
+  mut sidebar_border : @scene.Rgba
+  mut sidebar_foreground : @scene.Rgba
+  mut sidebar_primary : @scene.Rgba
+  mut sidebar_primary_foreground : @scene.Rgba
+  mut skeleton : @scene.Rgba
+  mut slider_bar : @scene.Rgba
+  mut slider_thumb : @scene.Rgba
+  mut success : @scene.Rgba
+  mut success_foreground : @scene.Rgba
+  mut success_hover : @scene.Rgba
+  mut success_active : @scene.Rgba
+  mut switch : @scene.Rgba
+  mut switch_thumb : @scene.Rgba
+  mut tab : @scene.Rgba
+  mut tab_active : @scene.Rgba
+  mut tab_active_foreground : @scene.Rgba
+  mut tab_bar : @scene.Rgba
+  mut tab_bar_segmented : @scene.Rgba
+  mut tab_foreground : @scene.Rgba
+  mut table : @scene.Rgba
+  mut table_active : @scene.Rgba
+  mut table_active_border : @scene.Rgba
+  mut table_even : @scene.Rgba
+  mut table_head : @scene.Rgba
+  mut table_head_foreground : @scene.Rgba
+  mut table_foot : @scene.Rgba
+  mut table_foot_foreground : @scene.Rgba
+  mut table_hover : @scene.Rgba
+  mut table_row_border : @scene.Rgba
+  mut title_bar : @scene.Rgba
+  mut title_bar_border : @scene.Rgba
+  mut status_bar : @scene.Rgba
+  mut status_bar_border : @scene.Rgba
+  mut warning : @scene.Rgba
+  mut warning_active : @scene.Rgba
+  mut warning_hover : @scene.Rgba
+  mut warning_foreground : @scene.Rgba
+  mut overlay : @scene.Rgba
+  mut window_border : @scene.Rgba
+  mut red : @scene.Rgba
+  mut red_light : @scene.Rgba
+  mut green : @scene.Rgba
+  mut green_light : @scene.Rgba
+  mut blue : @scene.Rgba
+  mut blue_light : @scene.Rgba
+  mut yellow : @scene.Rgba
+  mut yellow_light : @scene.Rgba
+  mut magenta : @scene.Rgba
+  mut magenta_light : @scene.Rgba
+  mut cyan : @scene.Rgba
+  mut cyan_light : @scene.Rgba
+}
+pub fn ThemeColor::apply_config(Self, ThemeConfig, Self) -> Unit
+pub fn ThemeColor::zero() -> Self
+
+pub(all) struct ThemeConfig {
+  name : String
+  mode : ThemeMode
+  colors : Map[String, String]
+  radius : Float?
+  radius_lg : Float?
+  font_size : Float?
+  font_family : String?
+  mono_font_family : String?
+  mono_font_size : Float?
+  shadow : Bool?
+}
+pub fn ThemeConfig::default_dark() -> Self
+pub fn ThemeConfig::default_light() -> Self
+pub fn ThemeConfig::new(String, ThemeMode, Map[String, String], radius? : Float, radius_lg? : Float, font_size? : Float, font_family? : String, mono_font_family? : String, mono_font_size? : Float, shadow? : Bool) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ThemeMode {
+  Light
+  Dark
+}
+pub fn ThemeMode::from_appearance(@ui.WindowAppearance) -> Self
+pub fn ThemeMode::is_dark(Self) -> Bool
+
+// Type aliases
+
+// Traits

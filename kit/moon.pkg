@@ -1,0 +1,9 @@
+import {
+  "xlz-star/gpui-mbt/icons",
+  "xlz-star/gpui-mbt/scene",
+  "xlz-star/gpui-mbt/ui",
+  "moonbitlang/core/math",
+  "moonbitlang/core/string",
+}
+
+supported_targets = "native"

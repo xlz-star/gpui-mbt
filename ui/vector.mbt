@@ -75,7 +75,12 @@ pub impl Element for Svg with fn prepaint(_, _, _) {
 
 ///|
 pub impl Element for Svg with fn paint(self, bounds, window) {
-  window.paint_svg(self.source, bounds, self.resolved_color)
+  // 没自己设颜色时跟着外层的文字颜色（悬停等状态样式可能改了它）
+  let color = match self.color {
+    Some(color) => color
+    None => window.inherited_text_color(self.resolved_color)
+  }
+  window.paint_svg(self.source, bounds, color)
 }
 
 ///|

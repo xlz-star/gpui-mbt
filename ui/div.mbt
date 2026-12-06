@@ -45,16 +45,18 @@ pub fn ScrollHandle::scroll_by(self : ScrollHandle, delta : Float) -> Unit {
 }
 
 ///|
-/// 悬停、按下或获得焦点时覆盖的外观。
+/// 悬停、按下或获得焦点时覆盖的外观。`text_color` 改的是本元素里继承下来的
+/// 文字和图标颜色，里面自己设了颜色的元素不受影响。
 #derive(Eq, Debug)
 pub(all) struct StyleRefinement {
   mut background : @scene.Rgba?
   mut border_color : @scene.Rgba?
+  mut text_color : @scene.Rgba?
 }
 
 ///|
 pub fn StyleRefinement::new() -> StyleRefinement {
-  { background: None, border_color: None, }
+  { background: None, border_color: None, text_color: None, }
 }
 
 ///|
@@ -76,6 +78,15 @@ pub fn StyleRefinement::border_color(
 }
 
 ///|
+pub fn StyleRefinement::text_color(
+  self : StyleRefinement,
+  color : @scene.Rgba,
+) -> StyleRefinement {
+  self.text_color = Some(color)
+  self
+}
+
+///|
 /// 元素的交互设置：事件处理、状态样式、焦点和按键上下文。
 priv struct Interactivity {
   mut id : String?
@@ -87,6 +98,8 @@ priv struct Interactivity {
   mouse_down : Array[(MouseButton, (MouseDownEvent, Window, App) -> Unit)]
   mouse_up : Array[(MouseButton, (MouseUpEvent, Window, App) -> Unit)]
   mouse_move : Array[(MouseMoveEvent, Window, App) -> Unit]
+  /// 鼠标进入、离开命中区域时调用，见 `Div::on_hover`
+  hover_listeners : Array[(Bool, Window, App) -> Unit]
   scroll_wheel : Array[(ScrollWheelEvent, Window, App) -> Unit]
   click : Array[(ClickEvent, Window, App) -> Unit]
   mouse_down_out : Array[(MouseDownEvent, Window, App) -> Unit]
@@ -101,6 +114,10 @@ priv struct Interactivity {
   mut drag_over : StyleRefinement?
   mut active : StyleRefinement?
   mut focus_style : StyleRefinement?
+  /// 组名：组里的元素可以按这个元素的悬停、按下状态改外观，见 `Div::group`
+  mut group : String?
+  mut group_hover : (String, StyleRefinement)?
+  mut group_active : (String, StyleRefinement)?
 }
 
 ///|
@@ -114,6 +131,7 @@ fn Interactivity::new() -> Interactivity {
     mouse_down: [],
     mouse_up: [],
     mouse_move: [],
+    hover_listeners: [],
     scroll_wheel: [],
     click: [],
     mouse_down_out: [],
@@ -128,6 +146,9 @@ fn Interactivity::new() -> Interactivity {
     active: None,
     drag_over: None,
     focus_style: None,
+    group: None,
+    group_hover: None,
+    group_active: None,
   }
 }
 
@@ -199,12 +220,14 @@ fn Div::needs_hitbox(self : Div) -> Bool {
   !ia.mouse_down.is_empty() ||
   !ia.mouse_up.is_empty() ||
   !ia.mouse_move.is_empty() ||
+  !ia.hover_listeners.is_empty() ||
   !ia.scroll_wheel.is_empty() ||
   !ia.click.is_empty() ||
   !ia.mouse_down_out.is_empty() ||
   !ia.drag.is_empty() ||
   !ia.drop.is_empty() ||
-  ia.drag_over is Some(_)
+  ia.drag_over is Some(_) ||
+  ia.group is Some(_)
 }
 
 ///|
@@ -359,22 +382,29 @@ fn with_element_transform(
 }
 
 ///|
-fn refine(
-  background : @scene.Rgba?,
-  border_color : @scene.Rgba,
+/// 这一帧外观的覆盖值：背景、边框色、继承的文字颜色。
+priv struct Refined {
+  mut background : @scene.Rgba?
+  mut border_color : @scene.Rgba
+  mut text_color : @scene.Rgba?
+}
+
+///|
+fn Refined::apply(
+  self : Refined,
   refinement : StyleRefinement?,
   apply : Bool,
-) -> (@scene.Rgba?, @scene.Rgba) {
-  match refinement {
-    Some(r) if apply =>
-      (
-        match r.background {
-          Some(bg) => Some(bg)
-          None => background
-        },
-        r.border_color.unwrap_or(border_color),
-      )
-    _ => (background, border_color)
+) -> Unit {
+  if refinement is Some(r) && apply {
+    if r.background is Some(bg) {
+      self.background = Some(bg)
+    }
+    if r.border_color is Some(color) {
+      self.border_color = color
+    }
+    if r.text_color is Some(color) {
+      self.text_color = Some(color)
+    }
   }
 }
 
@@ -410,32 +440,28 @@ fn Div::paint_contents(
     None => false
   }
   let pressed = hovered && window.is_pressed(ia.global_id)
-  // 状态样式按 焦点 < 悬停 < 文件拖过 < 按下 的顺序叠加；拖文件时鼠标不算在
-  // 悬停，悬停样式让给 `drag_over`
-  let (background, border_color) = refine(
-    style.background,
-    style.border_color,
-    ia.focus_style,
-    focused,
-  )
-  let (background, border_color) = refine(
-    background,
-    border_color,
-    ia.hover,
-    hovered && !file_drag,
-  )
-  let (background, border_color) = refine(
-    background,
-    border_color,
-    ia.drag_over,
-    hovered && file_drag,
-  )
-  let (background, border_color) = refine(
-    background,
-    border_color,
-    ia.active,
-    pressed,
-  )
+  // 状态样式按 焦点 < 组悬停 < 悬停 < 文件拖过 < 组按下 < 按下 的顺序叠加；拖文件
+  // 时鼠标不算在悬停，悬停样式让给 `drag_over`
+  let refined : Refined = {
+    background: style.background,
+    border_color: style.border_color,
+    text_color: None,
+  }
+  refined.apply(ia.focus_style, focused)
+  if ia.group_hover is Some((group, refinement)) {
+    refined.apply(
+      Some(refinement),
+      window.is_group_hovered(group) && !file_drag,
+    )
+  }
+  refined.apply(ia.hover, hovered && !file_drag)
+  refined.apply(ia.drag_over, hovered && file_drag)
+  if ia.group_active is Some((group, refinement)) {
+    refined.apply(Some(refinement), window.is_group_active(group))
+  }
+  refined.apply(ia.active, pressed)
+  let background = refined.background
+  let border_color = refined.border_color
   for shadow in style.box_shadows {
     window.paint_shadow(bounds, style.corner_radii, shadow)
   }
@@ -469,11 +495,29 @@ fn Div::paint_contents(
     window.register_tab_stop(handle.id)
   }
   let clip = self.clip_mask(bounds)
+  // 状态样式改了文字颜色时，或者本元素自己设了颜色时，压进绘制阶段的颜色栈：
+  // 里面继承颜色的文字和图标按栈顶画
+  let text_color = match refined.text_color {
+    Some(color) => Some(color)
+    None => style.text.color
+  }
+  if text_color is Some(color) {
+    window.paint_text_colors.push(color)
+  }
+  if ia.group is Some(name) && ia.hitbox is Some(hitbox) {
+    window.push_group(name, hitbox, ia.global_id)
+  }
   with_optional_mask(window, clip, () => {
     for child in self.children {
       child.paint(window)
     }
   })
+  if ia.group is Some(name) && ia.hitbox is Some(_) {
+    window.pop_group(name)
+  }
+  if text_color is Some(_) {
+    window.paint_text_colors.pop() |> ignore
+  }
   if self.scroll is Some(scroll) &&
     clip is Some(clip) &&
     ia.hitbox is Some(hitbox) &&
@@ -536,6 +580,19 @@ fn Div::register_mouse_listeners(
       }
     })
   }
+  for handler in ia.hover_listeners {
+    // 以本帧绘制时的悬停状态为起点，之后每次移动比较一次，变了才调用
+    let was_hovered = Ref(window.is_hovered(hitbox))
+    window.on_mouse_event((event, phase, window, app) => {
+      if phase is Bubble && event is Move(_) {
+        let hovered = window.is_hovered(hitbox)
+        if hovered != was_hovered.val {
+          was_hovered.val = hovered
+          handler(hovered, window, app)
+        }
+      }
+    })
+  }
   for handler in ia.scroll_wheel {
     window.on_mouse_event((event, phase, window, app) => {
       if phase is Bubble && event is ScrollWheel(e) && window.is_hovered(hitbox) {
@@ -581,7 +638,7 @@ fn Div::register_mouse_listeners(
         _ => ()
       }
     })
-  } else if ia.active is Some(_) {
+  } else if ia.active is Some(_) || ia.group is Some(_) {
     let global_id = ia.global_id
     window.on_mouse_event((event, phase, window, _) => {
       if phase is Bubble &&

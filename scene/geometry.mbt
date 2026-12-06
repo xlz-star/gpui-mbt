@@ -91,6 +91,25 @@ pub fn Corners::all(radius : Float) -> Corners {
 }
 
 ///|
+/// 把每个圆角限制在 `bounds` 短边的一半以内（与 CSS、GPUI 相同）：给很大的
+/// 半径（例如 9999）就得到正圆或胶囊。没有超出时返回自己。
+pub fn Corners::clamp_to(self : Corners, bounds : Bounds) -> Corners {
+  let max = bounds.width.min(bounds.height).max(0.0) / 2.0
+  if self.top_left <= max &&
+    self.top_right <= max &&
+    self.bottom_right <= max &&
+    self.bottom_left <= max {
+    return self
+  }
+  {
+    top_left: self.top_left.min(max),
+    top_right: self.top_right.min(max),
+    bottom_right: self.bottom_right.min(max),
+    bottom_left: self.bottom_left.min(max),
+  }
+}
+
+///|
 /// 四条边的宽度（边框等）。
 #derive(Eq, Debug)
 pub(all) struct Edges {
@@ -118,7 +137,7 @@ pub fn ContentMask::new(
   bounds : Bounds,
   corner_radii~ : Corners = Corners::all(0.0),
 ) -> ContentMask {
-  { bounds, corner_radii, }
+  { bounds, corner_radii: corner_radii.clamp_to(bounds), }
 }
 
 ///|
@@ -151,35 +170,33 @@ pub fn ContentMask::intersect(
   let top = bounds.y
   let right = bounds.right()
   let bottom = bounds.bottom()
-  {
-    bounds,
-    corner_radii: {
-      top_left: corner(
-        near(a.x, left) && near(a.y, top),
-        ar.top_left,
-        near(b.x, left) && near(b.y, top),
-        br.top_left,
-      ),
-      top_right: corner(
-        near(a.right(), right) && near(a.y, top),
-        ar.top_right,
-        near(b.right(), right) && near(b.y, top),
-        br.top_right,
-      ),
-      bottom_right: corner(
-        near(a.right(), right) && near(a.bottom(), bottom),
-        ar.bottom_right,
-        near(b.right(), right) && near(b.bottom(), bottom),
-        br.bottom_right,
-      ),
-      bottom_left: corner(
-        near(a.x, left) && near(a.bottom(), bottom),
-        ar.bottom_left,
-        near(b.x, left) && near(b.bottom(), bottom),
-        br.bottom_left,
-      ),
-    },
+  let radii : Corners = {
+    top_left: corner(
+      near(a.x, left) && near(a.y, top),
+      ar.top_left,
+      near(b.x, left) && near(b.y, top),
+      br.top_left,
+    ),
+    top_right: corner(
+      near(a.right(), right) && near(a.y, top),
+      ar.top_right,
+      near(b.right(), right) && near(b.y, top),
+      br.top_right,
+    ),
+    bottom_right: corner(
+      near(a.right(), right) && near(a.bottom(), bottom),
+      ar.bottom_right,
+      near(b.right(), right) && near(b.bottom(), bottom),
+      br.bottom_right,
+    ),
+    bottom_left: corner(
+      near(a.x, left) && near(a.bottom(), bottom),
+      ar.bottom_left,
+      near(b.x, left) && near(b.bottom(), bottom),
+      br.bottom_left,
+    ),
   }
+  { bounds, corner_radii: radii.clamp_to(bounds), }
 }
 
 ///|

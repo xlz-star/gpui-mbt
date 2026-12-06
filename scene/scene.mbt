@@ -290,10 +290,14 @@ pub fn Scene::insert_quad(self : Scene, quad : Quad) -> Unit {
     return
   }
   self.push_batch(Quad, self.quads.length())
+  let radii = quad.corner_radii.clamp_to(quad.bounds)
   self.quads.push(
-    if self.opacity < 1.0 || !self.stamped(quad.transform, quad.clip) {
+    if self.opacity < 1.0 ||
+      !self.stamped(quad.transform, quad.clip) ||
+      !physical_equal(radii, quad.corner_radii) {
       {
         ..quad,
+        corner_radii: radii,
         background: quad.background.opacity(self.opacity),
         border_color: quad.border_color.opacity(self.opacity),
         transform: self.transform,
@@ -312,10 +316,14 @@ pub fn Scene::insert_shadow(self : Scene, shadow : Shadow) -> Unit {
     return
   }
   self.push_batch(Shadow, self.shadows.length())
+  let radii = shadow.corner_radii.clamp_to(shadow.bounds)
   self.shadows.push(
-    if self.opacity < 1.0 || !self.stamped(shadow.transform, shadow.clip) {
+    if self.opacity < 1.0 ||
+      !self.stamped(shadow.transform, shadow.clip) ||
+      !physical_equal(radii, shadow.corner_radii) {
       {
         ..shadow,
+        corner_radii: radii,
         color: shadow.color.opacity(self.opacity),
         transform: self.transform,
         clip: self.clip,

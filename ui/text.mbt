@@ -91,7 +91,12 @@ pub impl Element for Text with fn prepaint(self, bounds, window) {
 ///|
 pub impl Element for Text with fn paint(self, bounds, window) {
   if self.layout is Some(layout) {
-    window.paint_text(layout, bounds.x, bounds.y, self.resolved.color)
+    window.paint_text(
+      layout,
+      bounds.x,
+      bounds.y,
+      window.inherited_text_color(self.resolved.color),
+    )
   }
 }
 
@@ -141,6 +146,8 @@ struct StyledText {
   /// 交给文本系统的分段样式和各段颜色，布局阶段按继承到的样式算出
   runs : Array[@text.TextRun]
   colors : Array[@scene.Rgba]
+  /// 各段的颜色是不是继承来的：继承的段在绘制时跟着外层状态样式的文字颜色走
+  inherited : Array[Bool]
   mut layout : @text.TextLayout?
   mut global_id : String
   /// 可点击区间的命中区域：(区间下标, 命中区域)，一个区间折成几行就有几个
@@ -159,6 +166,7 @@ pub fn styled_text(content : String) -> StyledText {
     resolved: default_text,
     runs: [],
     colors: [],
+    inherited: [],
     layout: None,
     global_id: "",
     hitboxes: [],
@@ -208,13 +216,19 @@ pub fn StyledText::hover_color(
 }
 
 ///|
-/// 本帧各段文字的颜色：鼠标悬停在可点击区间上并设了 `hover_color` 时，整段
-/// 落在这个区间里的文字换成悬停色。
+/// 本帧各段文字的颜色：继承颜色的段用绘制时外层的文字颜色（悬停等状态样式
+/// 可能改了它）；鼠标悬停在可点击区间上并设了 `hover_color` 时，整段落在这个
+/// 区间里的文字换成悬停色。
 fn StyledText::paint_colors(
   self : StyledText,
   window : Window,
 ) -> Array[@scene.Rgba] {
-  guard self.hover_color is Some(color) else { return self.colors }
+  let base = window.inherited_text_color(self.resolved.color)
+  let mut colors = self.colors
+  if base != self.resolved.color {
+    colors = colors.mapi((i, c) => if self.inherited[i] { base } else { c })
+  }
+  guard self.hover_color is Some(color) else { return colors }
   let mut hovered = -1
   for entry in self.hitboxes {
     if window.is_hovered(entry.1) {
@@ -222,9 +236,9 @@ fn StyledText::paint_colors(
       break
     }
   }
-  guard hovered >= 0 else { return self.colors }
+  guard hovered >= 0 else { return colors }
   let (start, end) = self.click_ranges[hovered]
-  let colors = self.colors.copy()
+  let colors = colors.copy()
   let mut pos = 0
   for i, run in self.runs {
     let run_end = pos + run.len
@@ -249,6 +263,7 @@ pub extend StyledText with IntoElement::{into_any}
 fn StyledText::resolve_runs(self : StyledText) -> Unit {
   self.runs.clear()
   self.colors.clear()
+  self.inherited.clear()
   let base = self.resolved.style
   let length = self.content.length()
   let mut pos = 0
@@ -259,6 +274,7 @@ fn StyledText::resolve_runs(self : StyledText) -> Unit {
     if start > pos {
       self.runs.push({ len: start - pos, style: base, })
       self.colors.push(self.resolved.color)
+      self.inherited.push(true)
     }
     if end > start {
       self.runs.push({
@@ -273,6 +289,7 @@ fn StyledText::resolve_runs(self : StyledText) -> Unit {
         },
       })
       self.colors.push(h.color.unwrap_or(self.resolved.color))
+      self.inherited.push(h.color is None)
     }
     pos = end
   }
@@ -395,7 +412,7 @@ pub impl Element for StyledText with fn paint(self, bounds, window) {
     layout,
     bounds.x,
     bounds.y,
-    self.resolved.color,
+    window.inherited_text_color(self.resolved.color),
     run_colors=self.paint_colors(window),
   )
   guard self.on_click is Some(handler) && !self.hitboxes.is_empty() else {

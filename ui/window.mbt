@@ -44,6 +44,10 @@ priv struct NodeLayout {
 /// 元素看到的坐标和尺寸都是逻辑像素；写进场景时按 `scale` 换算成设备像素。
 struct Window {
   app : App
+  /// 窗口编号（应用内唯一）
+  id : Int32
+  /// 画过的帧数，每画一帧加一
+  mut frame_count : Int32
   atlas : @scene.Atlas
   /// 矢量图形（路径、SVG 图标）的光栅化缓存，图块放在 `atlas` 里
   vectors : @vector.VectorCache
@@ -60,6 +64,11 @@ struct Window {
   mut transform : @scene.Transform
   /// 变换之后按窗口坐标（逻辑像素）再做的裁剪：进入变换前外层的裁剪区域
   mut clip : @scene.ContentMask
+  /// 绘制阶段外层的文字颜色（状态样式改的或元素自己设的），见
+  /// `Window::inherited_text_color`
+  paint_text_colors : Array[@scene.Rgba]
+  /// 绘制阶段外层的组：组名 -> (命中区域, 全局元素编号) 的栈，见 `Div::group`
+  groups : @hashmap.HashMap[String, Array[(HitboxId, String)]]
   // ---- 每帧重建的交互数据，事件分发时使用上一帧的结果 ----
   hitboxes : Array[Hitbox]
   /// 下一个命中区域的编号：跨帧递增，缓存视图重放的监听者拿着的编号仍然有效
@@ -106,6 +115,12 @@ struct Window {
   active_observers : Array[(Int32, (Bool, Window, App) -> Unit)]
   /// 正在拖进窗口的文件（路径），没有拖动时为 `None`，见 `Window::dispatch_file_drop`
   mut file_drag : Array[String]?
+  /// 最近一次输入来自键盘（而不是鼠标按下），见 `Window::last_input_was_keyboard`
+  mut keyboard_input : Bool
+  /// 系统外观（浅色或深色），平台层按系统设置更新，见 `Window::appearance`
+  mut appearance : WindowAppearance
+  /// 外观变化的观察者（订阅编号, 回调）
+  appearance_observers : Array[(Int32, (WindowAppearance, Window, App) -> Unit)]
   // ---- 重绘调度 ----
   mut dirty : Bool
   mut on_invalidate : (() -> Unit)?
@@ -133,6 +148,8 @@ pub let default_text : ResolvedText = {
 pub fn Window::new(app : App) -> Window {
   let window = {
     app,
+    id: app.next_id(),
+    frame_count: 0,
     atlas: @scene.Atlas::new(),
     vectors: @vector.VectorCache::new(),
     images: @hashmap.HashMap([]),
@@ -144,6 +161,8 @@ pub fn Window::new(app : App) -> Window {
     hitboxes: [],
     transform: @scene.Transform::identity(),
     clip: @scene.unmasked,
+    paint_text_colors: [],
+    groups: @hashmap.HashMap([]),
     next_hitbox_id: 0,
     mouse_listeners: [],
     drop_listeners: [],
@@ -171,6 +190,9 @@ pub fn Window::new(app : App) -> Window {
     active: true,
     active_observers: [],
     file_drag: None,
+    keyboard_input: false,
+    appearance: Light,
+    appearance_observers: [],
     dirty: true,
     on_invalidate: None,
     root: None,
@@ -408,6 +430,7 @@ fn Window::draw_frame(
   )
   // 绘制过程中再有通知，会把它重新标脏，下一帧继续重绘
   self.dirty = false
+  self.frame_count += 1
   self.last_frame = (width, height, scale)
   // 需要定时重绘的元素在本帧绘制时重新请求
   self.next_frame_at = None
@@ -421,6 +444,8 @@ fn Window::draw_frame(
     @scene.ContentMask::new(@scene.Bounds::new(0.0, 0.0, width, height)),
   )
   self.text_styles.clear()
+  self.paint_text_colors.clear()
+  self.groups.clear()
   self.text_styles.push(default_text)
   self.begin_interaction_frame()
   self.deferred_draws.clear()

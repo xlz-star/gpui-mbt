@@ -159,3 +159,38 @@ test "录制和重放：录制前没有图元、录制期间什么也没插入" 
   assert_eq(replayed.quads().length(), 1)
   assert_eq(replayed.batches()[0].len, 1)
 }
+
+///|
+test "圆角大于短边一半时按短边一半算：给 9999 得到胶囊或正圆，阴影和遮罩同样处理" {
+  let scene = @scene.Scene::new()
+  scene.insert_quad(
+    @scene.Quad::new(
+      @scene.Bounds::new(0.0, 0.0, 40.0, 10.0),
+      corner_radii=@scene.Corners::all(9999.0),
+    ),
+  )
+  assert_eq(scene.quads()[0].corner_radii, @scene.Corners::all(5.0))
+  scene.insert_shadow(
+    @scene.Shadow::new(
+      @scene.Bounds::new(0.0, 0.0, 10.0, 30.0),
+      @scene.rgb(0),
+      corner_radii={
+        top_left: 2.0,
+        top_right: 100.0,
+        bottom_right: 5.0,
+        bottom_left: 0.0,
+      },
+    ),
+  )
+  assert_eq(scene.shadows()[0].corner_radii, {
+    top_left: 2.0,
+    top_right: 5.0,
+    bottom_right: 5.0,
+    bottom_left: 0.0,
+  })
+  let mask = @scene.ContentMask::new(
+    @scene.Bounds::new(0.0, 0.0, 20.0, 20.0),
+    corner_radii=@scene.Corners::all(50.0),
+  )
+  assert_eq(mask.corner_radii, @scene.Corners::all(10.0))
+}

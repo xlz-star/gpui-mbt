@@ -962,3 +962,80 @@ test "img：shrink_to_fit 超宽的图片按宽高比缩到父元素宽度，窄
   // 400 宽的图在 300 宽的行里放不下 40 + 间距 10 + 400：换到下一行，缩成 300 宽
   assert_eq(bounds[3], @scene.Bounds::new(0.0, 220.0, 300.0, 150.0))
 }
+
+///|
+/// 小标题 + `flex_1` 的折行容器（组件展示页的一行）：`n` 个带文字的标签。
+fn labeled_wrap_row(n : Int32) -> @ui.Div {
+  let content = @ui.div()
+    .flex()
+    .flex_row()
+    .flex_wrap()
+    .gap(8.0)
+    .flex_1()
+    .min_w(0.0)
+    .bg(color(2))
+  for i in 0..<n {
+    content.child(
+      @ui.div()
+      .flex()
+      .flex_row()
+      .items_center()
+      .flex_none()
+      .px(8.0)
+      .border(1.0)
+      .line_height(18.0)
+      .bg(color(10 + i.reinterpret_as_uint()))
+      .child("标签\{i}"),
+    )
+    |> ignore
+  }
+  @ui.div()
+  .flex()
+  .flex_row()
+  .items_center()
+  .gap(8.0)
+  .bg(color(1))
+  .child(@ui.div().w(64.0).flex_none().child("小标题"))
+  .child(content)
+}
+
+///|
+test "flex_1 的折行容器：高度按最终宽度排出的行数算，每项只拉伸到所在行的高度" {
+  let app = fonts()
+  for n in [4, 9] {
+    let window = draw(
+      @ui.div()
+      .w(400.0)
+      .flex()
+      .flex_row()
+      .items_start()
+      .child(
+        @ui.div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w(0.0)
+        .child(labeled_wrap_row(n)),
+      ),
+      app~,
+    )
+    let content = bounds_of(window, color(2))
+    assert_eq(content.width, 328.0)
+    let tops : Array[Float] = []
+    for i in 0..<n {
+      let item = bounds_of(window, color(10 + i.reinterpret_as_uint()))
+      // 一行文字 18 + 上下边框各 1
+      assert_eq(item.height, 20.0)
+      assert_true(item.y + item.height <= content.y + content.height)
+      if !tops.contains(item.y) {
+        tops.push(item.y)
+      }
+    }
+    // 4 项一行放得下；9 项折成两行。原先 flex_1 先按基准宽度量出的高度偏大，
+    // 伸到最终宽度后不再改小，每项还被拉伸到整个容器的高度
+    let lines = Float::from_int(tops.length())
+    assert_eq(tops.length(), if n == 4 { 1 } else { 2 })
+    assert_eq(content.height, lines * 20.0 + (lines - 1.0) * 8.0)
+    assert_eq(bounds_of(window, color(1)).height, content.height)
+  }
+}
