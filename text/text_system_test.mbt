@@ -413,3 +413,17 @@ test "单行截短：放得下原样返回；放不下截到字形簇边界再�
     ),
   )
 }
+
+///|
+test "emoji 字体：“✓”“★”有现成字形时不加载；真正的 emoji 或带 U+FE0F 时才加载" {
+  let text = system_text()
+  let style = @text.TextStyle::new()
+  let base = text.font_count()
+  text.layout("✓ 读代码\n★ 改代码 ⚠ 注意", style) |> ignore
+  assert_eq(text.font_count(), base)
+  text.layout("完成 😀", style) |> ignore
+  assert_true(text.font_count() > base)
+  let other = system_text()
+  other.layout("❤\u{FE0F}", style) |> ignore
+  assert_true(other.font_count() > base)
+}

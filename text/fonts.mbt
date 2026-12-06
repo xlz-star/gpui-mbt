@@ -23,7 +23,8 @@ let mac_cjk_fallbacks : Array[String] = [
 ]
 
 ///|
-/// 按需加载的回退字体：文本里第一次出现 `covers` 认可的字符时才加载。
+/// 按需加载的回退字体：文本里出现 `covers` 认可、而已加载的字体里又没有字形的
+/// 字符时才加载。
 priv struct PendingFont {
   path : String
   covers : (Int32) -> Bool
@@ -32,6 +33,8 @@ priv struct PendingFont {
 ///|
 /// macOS 的回退字体，都在文本里第一次用到时才加载。彩色 emoji 字体（sbix
 /// 位图）约 190 MB；希伯来文和阿拉伯文 SF 不包含，没有它们会画成方块。
+/// “✓”“★”这类符号也在 emoji 的范围里，但 SF 和苹方有它们的字形，不会因此
+/// 加载 emoji 字体；带 U+FE0F（要求按 emoji 显示）时才加载。
 let mac_pending_fonts : Array[PendingFont] = [
   { path: "/System/Library/Fonts/Apple Color Emoji.ttc", covers: is_emoji, },
   { path: "/System/Library/Fonts/SFHebrew.ttf", covers: is_hebrew, },
@@ -83,8 +86,27 @@ fn find_pingfang() -> String? {
 }
 
 ///|
+#borrow(path)
+extern "C" fn map_file_ffi(path : Bytes) -> Bytes = "gpui_text_map_file"
+
+///|
+/// 读字体文件：优先只读映射进内存（见 `map_file.c`），映射失败时整份读进来。
+fn read_font_file(path : String) -> Bytes? {
+  let c_path = Buffer()
+  c_path.write_bytesview(@utf8.encode(path))
+  c_path.write_byte(b'\x00')
+  let mapped = map_file_ffi(c_path.to_bytes())
+  if mapped.length() > 0 {
+    return Some(mapped)
+  }
+  Some(@fs.read_file_to_bytes(path)) catch {
+    _ => None
+  }
+}
+
+///|
 fn TextSystem::load_font_file(self : TextSystem, path : String) -> Bool {
-  let data = @fs.read_file_to_bytes(path) catch { _ => return false }
+  guard read_font_file(path) is Some(data) else { return false }
   self.load_font(data)
   true
 }
@@ -93,11 +115,10 @@ fn TextSystem::load_font_file(self : TextSystem, path : String) -> Bool {
 /// 加载 macOS 系统字体：SF（拉丁文字）、SF Mono（等宽）和苹方（中文），苹方
 /// 缺失时退回冬青黑体或华文黑体。加载到 SF 时把它设为默认字体。返回成功
 /// 加载的文件数。斜体、emoji、希伯来文和阿拉伯文字体只记下路径，第一次用到
-/// 时再加载（不计入返回值）。
+/// 时再加载（不计入返回值）。字体文件都是映射进来的，只有读到的部分占内存。
 pub fn TextSystem::load_system_fonts(self : TextSystem) -> Int32 {
   let mut loaded = 0
-  let sf = Some(@fs.read_file_to_bytes(mac_ui_font)) catch { _ => None }
-  if sf is Some(data) {
+  if read_font_file(mac_ui_font) is Some(data) {
     self.load_font(data)
     loaded += 1
     self.default_family = Name(".SF NS")

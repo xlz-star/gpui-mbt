@@ -278,6 +278,9 @@ struct TextSystem {
   mut tracking : Tracking?
   /// 斜体字体：第一次排斜体文字时才加载
   pending_italic : Array[String]
+  /// 已加载的字体里有没有某个字符的字形，按需查过的记在这里；加载新字体时
+  /// 清空
+  coverage : @hashmap.HashMap[Int32, Bool]
 }
 
 ///|
@@ -293,6 +296,7 @@ pub fn TextSystem::new() -> TextSystem {
     pending_fonts: [],
     tracking: None,
     pending_italic: [],
+    coverage: @hashmap.HashMap([]),
   }
 }
 
@@ -300,6 +304,27 @@ pub fn TextSystem::new() -> TextSystem {
 /// 加载一份字体文件（TTF / OTF / TTC）。
 pub fn TextSystem::load_font(self : TextSystem, data : Bytes) -> Unit {
   self.font_system = self.font_system.load_font_data(data)
+  self.coverage.clear()
+}
+
+///|
+/// 已加载的字体里有没有 `code` 的字形。
+fn TextSystem::has_glyph(self : TextSystem, code : Int32) -> Bool {
+  if self.coverage.get(code) is Some(found) {
+    return found
+  }
+  let found = self.font_system
+    .fonts()
+    .iter()
+    .any(font => {
+      font
+      .charmap_proxy()
+      .materialize(font.font())
+      .map(code.reinterpret_as_uint()) !=
+      0
+    })
+  self.coverage.set(code, found)
+  found
 }
 
 ///|
@@ -482,12 +507,19 @@ fn TextSystem::shape(
 }
 
 ///|
-/// 加载 `text` 用得到、还没加载的回退字体。
+/// 加载 `text` 用得到、还没加载的回退字体：字符在它的范围里，而且已加载的字体
+/// 都没有这个字形；U+FE0F 要求前一个字符按 emoji 显示，见到它就加载 emoji 字体。
 fn TextSystem::load_pending_fonts(self : TextSystem, text : String) -> Unit {
   let mut i = 0
   while i < self.pending_fonts.length() {
     let font = self.pending_fonts[i]
-    if text.iter().any(c => (font.covers)(c.to_int())) {
+    let needed = text
+      .iter()
+      .any(c => {
+        let code = c.to_int()
+        (font.covers)(code) && (code == 0xFE0F || !self.has_glyph(code))
+      })
+    if needed {
       self.pending_fonts.remove(i) |> ignore
       self.load_font_file(font.path) |> ignore
     } else {
