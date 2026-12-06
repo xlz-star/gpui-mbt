@@ -439,7 +439,8 @@ fn Workspace::menu_do(
       self.show_toast("已复制路径", cx)
     }
     DoDelete => {
-      self.confirm = Some({ thread, remove_worktree: false, })
+      let shared = self.worktree_users_after_delete(thread, cx.app())
+      self.confirm = Some({ thread, remove_worktree: false, shared, })
       cx.notify()
     }
   }
@@ -591,7 +592,8 @@ fn confirm_overlay(
         ),
       ),
     )
-  if chat.repo is Repo({ root, worktree: Some(worktree), .. }) {
+  if chat.repo is Repo({ root, worktree: Some(worktree), .. }) &&
+    confirm.shared == 0 {
     let checked = confirm.remove_worktree
     let detail = (label : String, value : String) => {
       @ui.div()
@@ -652,6 +654,32 @@ fn confirm_overlay(
         .child(@ui.div().child("同时删除 worktree 和分支"))
         .child(detail("目录", root))
         .child(detail("分支", worktree.branch)),
+      ),
+    )
+    |> ignore
+  } else if chat.repo is Repo({ worktree: Some(worktree), .. }) {
+    // 分叉出来的线程和原线程共用一个 worktree：还有线程在用就不能删
+    card.child(
+      @ui.div()
+      .flex_row()
+      .items_start()
+      .gap(8.0)
+      .p(10.0)
+      .rounded(8.0)
+      .bg(panel_bg)
+      .border(1.0)
+      .border_color(border)
+      .text_size(12.0)
+      .line_height(18.0)
+      .text_color(text_muted)
+      .child(@icons.icon(GitFork).size(14.0).text_color(text_subtle))
+      .child(
+        @ui.div()
+        .flex_1()
+        .min_w(0.0)
+        .child(
+          "worktree 和分支 \{worktree.branch} 还有 \{confirm.shared} 个线程在用（分叉出来的线程和原线程共用），这次不会删除。",
+        ),
       ),
     )
     |> ignore

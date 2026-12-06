@@ -20,6 +20,7 @@ test "state.json：项目、线程、worktree 和每轮的用时、快照原样�
         archived: false,
         last_active: 1780000000000.0,
         unread: true,
+        side: None,
       },
       {
         id: "t2",
@@ -35,6 +36,7 @@ test "state.json：项目、线程、worktree 和每轮的用时、快照原样�
         archived: true,
         last_active: 0.0,
         unread: false,
+        side: Some(("t1", 2)),
       },
     ],
     active: Some("t2"),
@@ -67,6 +69,9 @@ test "state.json：项目、线程、worktree 和每轮的用时、快照原样�
   assert_eq(t2.custom_title, None)
   assert_eq((t2.pinned, t2.archived, t2.unread), (false, true, false))
   assert_eq(t2.last_active, 0.0)
+  // 旁聊的来历：主线程编号和分出来时主线程的轮数
+  assert_eq(t1.side, None)
+  assert_eq(t2.side, Some(("t1", 2)))
 }
 
 ///|
@@ -117,6 +122,21 @@ test "state.json：没有侧栏字段的旧文件读出来取默认值，再存�
   assert_false(json.contains("pinned"))
   assert_false(json.contains("custom_title"))
   assert_false(json.contains("last_active"))
+  assert_eq(thread.side, None)
+  assert_false(json.contains("side"))
+}
+
+///|
+test "state.json：旁聊字段缺一半当作不是旁聊" {
+  let state = parse_state(
+    parse(
+      (
+        #|{"threads":[{"id":"a","project":"/a","cwd":"/a","session":"s","side":{"parent":"t1"}},
+        #|            {"id":"b","project":"/a","cwd":"/a","session":"s","side":{"parent":"t1","skip":0}}]}
+      ),
+    ),
+  )
+  assert_eq(state.threads.map(t => t.side), [None, Some(("t1", 0))])
 }
 
 ///|

@@ -310,6 +310,69 @@ pub fn Transcript::finish_replay(
 }
 
 ///|
+/// 去掉前 `count` 轮和它们的记录：旁聊的会话是从主线程分叉出来的，`session/load`
+/// 回放时前面是主线程的轮次，不属于旁聊。剩下的轮次的 `start` 和附件的下标跟着
+/// 前移，第一轮之前的界面说明留着。
+fn Transcript::drop_turns(self : Transcript, count : Int32) -> Unit {
+  let count = count.min(self.turns.length())
+  guard count > 0 else { return }
+  let from = self.turns[0].start
+  let to = if count < self.turns.length() {
+    self.turns[count].start
+  } else {
+    self.entries.length()
+  }
+  let removed = to - from
+  let entries = [..self.entries[:from], ..self.entries[to:]]
+  self.entries.clear()
+  self.entries.append(entries)
+  let turns = self.turns[count:].map(turn => {
+    start: turn.start - removed,
+    started_at: turn.started_at,
+    duration: turn.duration,
+  })
+  self.turns.clear()
+  self.turns.append(turns)
+  let attachments : Map[Int32, Array[String]] = Map([])
+  for index, paths in self.attachments {
+    if index < from {
+      attachments.set(index, paths)
+    } else if index >= to {
+      attachments.set(index - removed, paths)
+    }
+  }
+  self.attachments.clear()
+  for index, paths in attachments {
+    self.attachments.set(index, paths)
+  }
+}
+
+///|
+/// 复制一份：记录、轮次、附件和用量各自独立。分叉出来的线程在这份上接着写，
+/// 不能影响原来的线程。
+fn Transcript::copy(self : Transcript) -> Transcript {
+  let attachments : Map[Int32, Array[String]] = Map([])
+  for index, paths in self.attachments {
+    attachments.set(index, paths.copy())
+  }
+  {
+    entries: self.entries.map(entry => {
+      kind: entry.kind,
+      key: entry.key,
+      text: entry.text,
+      status: entry.status,
+    }),
+    turns: self.turns.map(turn => {
+      start: turn.start,
+      started_at: turn.started_at,
+      duration: turn.duration,
+    }),
+    usage: self.usage,
+    attachments,
+  }
+}
+
+///|
 /// 把一段文字接到同类、同编号的最后一条后面，否则另起一条。只处理文字内容。
 fn Transcript::append_chunk(
   self : Transcript,

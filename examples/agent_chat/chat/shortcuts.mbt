@@ -179,7 +179,7 @@ fn Workspace::perform(
     }
     TogglePanel => {
       self.panel_open = !self.panel_open
-      self.sync_diff(cx)
+      self.sync_panel(cx)
       cx.notify()
     }
     ShowFiles => self.show_files(window, cx)

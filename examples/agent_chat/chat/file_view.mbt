@@ -191,7 +191,7 @@ fn Workspace::open_file(
   })
   self.panel_open = true
   self.panel_tab = Files
-  self.sync_diff(cx)
+  self.sync_panel(cx)
   cx.notify()
 }
 

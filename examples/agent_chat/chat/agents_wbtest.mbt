@@ -296,3 +296,124 @@ test "路径显示：/private/tmp 开头的路径在 /tmp 下的项目里显示�
   assert_eq(display_path("/tmp/p/", "/tmp/p/a.txt"), "a.txt")
   assert_eq(display_path("/tmp/p", "/etc/hosts"), "/etc/hosts")
 }
+
+///|
+fn claude_spec() -> AgentSpec {
+  {
+    id: "claude",
+    name: "Claude Code",
+    command: ["true"],
+    needs: [],
+    login: "在终端里运行 `claude`",
+    missing: [],
+  }
+}
+
+///|
+fn saved_thread(agent : String, session : String) -> SavedThread {
+  {
+    id: "t1",
+    project: "/p",
+    cwd: "/tmp",
+    session,
+    agent,
+    title: "标题",
+    worktree: None,
+    turns: [{ duration: 1.0, before: None, after: None, }],
+    custom_title: None,
+    pinned: false,
+    archived: false,
+    last_active: 0.0,
+    unread: false,
+    side: None,
+  }
+}
+
+///|
+/// 恢复一个线程（嵌在 `update` 里：创建输入框时的通知等聊天登记好之后才处理）。
+fn restored(
+  app : @ui.App,
+  spec : AgentSpec,
+  saved : SavedThread,
+) -> @ui.Entity[Chat] {
+  app.update(() => {
+    app.new_entity(cx => {
+      Chat::restore(cx, spec, saved, Preferences::new(), idle_timeout=1000.0)
+    })
+  })
+}
+
+///|
+test "分叉的线程和旁聊沿用父线程的 agent，存盘的 agent 编号一致" {
+  let app = @ui.App::new()
+  let parent = restored(app, claude_spec(), saved_thread("claude", "s1"))
+  assert_eq(parent.read(app).saved("/p").map(t => t.agent), Some("claude"))
+  let (fork, side) = app.update(() => {
+    let fork = app.new_entity(cx => {
+      Chat::forked(
+        cx,
+        parent.read(app),
+        copy=true,
+        side=None,
+        prompt=None,
+        idle_timeout=1000.0,
+      )
+    })
+    let side = app.new_entity(cx => {
+      Chat::forked(
+        cx,
+        parent.read(app),
+        copy=false,
+        side=Some({ parent: "t1", parent_title: "标题", skip: 0, }),
+        prompt=Some("问一句"),
+        idle_timeout=1000.0,
+      )
+    })
+    (fork, side)
+  })
+  assert_eq(fork.read(app).agent_spec.id, "claude")
+  assert_eq(fork.read(app).command, ["true"])
+  assert_eq(side.read(app).agent_spec.id, "claude")
+  assert_eq(side.read(app).command, ["true"])
+}
+
+///|
+test "不认识的 agent：线程留着、能存盘，启动时说明原因而不是启动" {
+  let app = @ui.App::new()
+  let saved = saved_thread("gemini", "s9")
+  let unknown = restored(app, AgentSpec::unknown("gemini"), saved)
+  unknown.update(app, (chat, cx) => chat.wake(cx))
+  let chat = unknown.read(app)
+  assert_true(chat.phase is Failed)
+  assert_true(chat.child is None)
+  assert_true(
+    chat.transcript.entries().iter().any(e => e.text.contains("gemini")),
+  )
+  // 还能存盘：下次装了它的版本能接着恢复
+  assert_eq(
+    chat.saved("/p").map(t => (t.agent, t.session, t.turns.length())),
+    Some(("gemini", "s9", 1)),
+  )
+}
+
+///|
+test "已知但本机没装的 agent：线程留着，启动时说明缺什么而不是启动" {
+  let app = @ui.App::new()
+  let missing : AgentSpec = { ..claude_spec(), missing: ["claude"], }
+  let blocked = restored(app, missing, saved_thread("claude", "s2"))
+  blocked.update(app, (chat, cx) => chat.wake(cx))
+  let chat = blocked.read(app)
+  assert_true(chat.phase is Failed)
+  assert_true(chat.child is None)
+  assert_true(
+    chat.transcript.entries().iter().any(e => e.text.contains("`claude`")),
+  )
+  assert_eq(chat.saved("/p").map(t => t.agent), Some("claude"))
+}
+
+///|
+test "各 agent 的设置项偏好互不影响：键里带 agent 编号" {
+  let app = @ui.App::new()
+  let chat = restored(app, claude_spec(), saved_thread("claude", "s3"))
+  assert_eq(chat.read(app).pref_key("model"), "claude/model")
+}

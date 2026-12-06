@@ -127,6 +127,10 @@ fn Workspace::palette_entries(
 ) -> Array[PaletteEntry] {
   let entries = []
   for i, thread in self.threads {
+    // 旁聊不在线程列表里
+    if thread.chat.read(app).side is Some(_) {
+      continue
+    }
     entries.push({
       target: Thread(i),
       candidate: {

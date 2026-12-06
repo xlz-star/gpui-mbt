@@ -105,8 +105,10 @@ fn Workspace::sync_badge(self : Workspace, cx : @ui.Context[Workspace]) -> Unit 
   let app = cx.app()
   let mut count = 0
   for thread in self.threads {
-    if !thread.archived &&
-      (thread.unread || thread.chat.read(app).permission is Some(_)) {
+    let chat = thread.chat.read(app)
+    // 旁聊不在侧栏里，不算未读，只有等审批的才提醒
+    let unread = thread.unread && chat.side is None
+    if !thread.archived && (unread || chat.permission is Some(_)) {
       count += 1
     }
   }
@@ -263,6 +265,8 @@ priv struct Thread {
   mut activity : Activity
   /// 对聊天的订阅（事件、通知），线程删除时取消
   subscriptions : Array[@ui.Subscription]
+  /// 面板的“旁聊”页里选中的旁聊（这个线程的旁聊之一）
+  mut side_pick : Thread?
 }
 
 ///|
@@ -282,6 +286,7 @@ fn Thread::new(
     unread: false,
     activity,
     subscriptions: [],
+    side_pick: None,
   }
 }
 
@@ -327,6 +332,8 @@ priv struct ThreadInfo {
   archived : Bool
   group : ThreadGroup
   last_active : Double
+  /// 是旁聊：不出现在侧栏里
+  side : Bool
 }
 
 ///|
@@ -358,6 +365,10 @@ fn build_sections(
   let by_project : Array[Array[Int32]] = Array::makei(projects, _ => [])
   let by_status : Array[Array[Int32]] = thread_groups.map(_ => [])
   for i, info in infos {
+    // 旁聊不在侧栏里，由主线程的“旁聊”页显示
+    if info.side {
+      continue
+    }
     if info.archived {
       archived.push(i)
     } else if info.pinned {
@@ -413,6 +424,7 @@ fn Workspace::thread_infos(
     pinned: thread.pinned,
     archived: thread.archived,
     group: thread.chat.read(app).attention(),
+    side: thread.chat.read(app).side is Some(_),
     last_active: thread.last_active,
   })
 }
@@ -517,8 +529,13 @@ fn Workspace::set_archived(
 ) -> Unit {
   guard self.index_of(thread) is Some(index) else { return }
   guard thread.archived != archived else { return }
+  // 旁聊跟着主线程归档、取消归档
+  let sides = self.sides_of(thread, cx.app())
   if !archived {
     thread.archived = false
+    for side in sides {
+      side.archived = false
+    }
     self.save(cx)
     cx.notify()
     return
@@ -530,7 +547,12 @@ fn Workspace::set_archived(
   }
   thread.archived = true
   thread.pinned = false
+  thread.side_pick = None
   thread.chat.update(cx.app(), (chat, cx) => chat.shut_down(cx))
+  for side in sides {
+    side.archived = true
+    side.chat.update(cx.app(), (chat, cx) => chat.shut_down(cx))
+  }
   if index == self.active {
     self.switch_after_removal(index, next, thread.project, cx)
   } else {
@@ -563,7 +585,7 @@ fn Workspace::neighbor(
     return Some(order[position - 1])
   }
   for i, thread in self.threads {
-    if i != index && !thread.archived {
+    if i != index && !thread.archived && thread.chat.read(app).side is None {
       return Some(i)
     }
   }
@@ -655,6 +677,9 @@ priv struct DeleteConfirm {
   thread : Thread
   /// 同时删除 worktree 和分支（只有开在 worktree 里的线程有这个选项）
   mut remove_worktree : Bool
+  /// 删掉这个线程后，还有几个别的线程在用它的 worktree（分叉出来的线程和原线程
+  /// 共用一个）：不是 0 时不能删 worktree 和分支
+  shared : Int32
 }
 
 ///|
@@ -725,17 +750,24 @@ fn Chat::dispose(
 }
 
 ///|
-/// 删除线程：结束它的 agent，从列表和 state.json 去掉，删它的临时 index；
-/// `remove_worktree` 时再删 worktree 和分支。删掉的是当前线程时切到相邻的线程，
-/// 一个都不剩时开新线程。
+/// 删除线程：结束它的 agent，从列表和 state.json 去掉，删它的临时 index；它的
+/// 旁聊一起删。`remove_worktree` 时再删 worktree 和分支，别的线程（分叉出来的）
+/// 还在用同一个 worktree 时不删。删掉的是当前线程时切到相邻的线程，一个都不剩时
+/// 开新线程。
 fn Workspace::delete_thread(
   self : Workspace,
   thread : Thread,
   remove_worktree : Bool,
   cx : @ui.Context[Workspace],
 ) -> Unit {
+  guard self.index_of(thread) is Some(_) else { return }
+  for side in self.sides_of(thread, cx.app()) {
+    self.delete_thread(side, false, cx)
+  }
   guard self.index_of(thread) is Some(index) else { return }
   let app = cx.app()
+  let remove_worktree = remove_worktree &&
+    self.worktree_users_after_delete(thread, app) == 0
   let was_active = index == self.active
   let next = if was_active { self.neighbor(index, app) } else { None }
   let project = self.projects[thread.project].path
@@ -754,6 +786,12 @@ fn Workspace::delete_thread(
     subscription.unsubscribe()
   }
   self.threads.remove(index) |> ignore
+  // 主线程的旁聊页里选中的是它的话，不再选
+  for other in self.threads {
+    if other.side_pick is Some(picked) && physical_equal(picked, thread) {
+      other.side_pick = None
+    }
+  }
   self.hovered = None
   self.menu = None
   self.confirm = None

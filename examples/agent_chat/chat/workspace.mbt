@@ -1,7 +1,7 @@
 // 主窗口（T3 Code 的组织方式）：左侧栏按项目分组列出线程，项目是一个文件夹；
-// 中间是当前线程的对话；右侧是可开关的面板，分“改动”和“详情”两页。新线程开
-// 在项目目录里，或者开在新的 worktree 里（独立的分支和目录）。拖动侧栏和面板
-// 的边缘改宽度。
+// 中间是当前线程的对话；右侧是可开关的面板，分“改动”“详情”“旁聊”几页。新线程
+// 开在项目目录里，或者开在新的 worktree 里（独立的分支和目录），也可以从最新的
+// 回复分叉出来（见 `fork.mbt`）。拖动侧栏和面板的边缘改宽度。
 
 ///|
 let sidebar_min : Float = 180.0
@@ -32,6 +32,8 @@ priv enum PanelTab {
   Details
   /// 只读查看的文件（打开了文件才有这一页）
   Files
+  /// 这个线程的旁聊，见 `fork.mbt`
+  Side
 }
 
 ///|
@@ -95,6 +97,8 @@ struct Workspace {
   mut attached : Bool
   /// Dock 图标上显示的角标，见 `Workspace::sync_badge`
   mut badge : String
+  /// 下一帧把输入焦点交给面板里选中的旁聊（新建的空旁聊）
+  mut focus_side : Bool
 }
 
 ///|
@@ -189,6 +193,7 @@ pub fn Workspace::new(
     toast_timer: None,
     tz_offset: 0.0,
     attached: false,
+    focus_side: false,
   }
   let saved = load_state()
   if saved is Some(state) {
@@ -227,6 +232,11 @@ pub fn Workspace::new(
   let mut reopen : (Int32, Bool)? = None
   if saved is Some(state) {
     for saved_thread in state.threads {
+      // 主线程没了的旁聊（主线程没发过消息就没存）没有上下文可言，丢掉
+      if saved_thread.side is Some((parent, _)) &&
+        !state.threads.iter().any(other => other.id == parent) {
+        continue
+      }
       let project = workspace.add_project(saved_thread.project, cx)
       let spec = find_agent(agents, saved_thread.agent).unwrap_or(
         AgentSpec::unknown(saved_thread.agent),
@@ -243,6 +253,7 @@ pub fn Workspace::new(
       // 上次用的线程优先，没有时用这个项目最后一个线程
       if project == first &&
         !saved_thread.archived &&
+        saved_thread.side is None &&
         !(reopen is Some((_, true))) {
         reopen = Some(
           (
@@ -250,6 +261,13 @@ pub fn Workspace::new(
             state.active == Some(saved_thread.id),
           ),
         )
+      }
+    }
+    // 旁聊开头的说明里要主线程的标题
+    for thread in workspace.threads {
+      if thread.chat.read(cx.app()).side is Some(side) &&
+        workspace.thread_by_id(side.parent, cx.app()) is Some(parent) {
+        side.parent_title = parent.display_title(cx.app())
       }
     }
   }
@@ -330,12 +348,15 @@ fn Workspace::pick_project(
 
 ///|
 /// 登记线程，订阅它的事件：点了改动卡就打开面板的改动页，要存盘的状态变了
-/// 就存盘；观察它的通知，记最后活动的时间和未读（见 `Workspace::chat_changed`）。
+/// 就存盘，要分叉或开旁聊就交给 `fork_thread`、`start_side`；观察它的通知，记最后
+/// 活动的时间和未读（见 `Workspace::chat_changed`）。给了 `at` 时插在列表的这个
+/// 位置，否则加在末尾。
 fn Workspace::add_thread(
   self : Workspace,
   project : Int32,
   chat : @ui.Entity[Chat],
   cx : @ui.Context[Workspace],
+  at? : Int32,
 ) -> Thread {
   let app = cx.app()
   let thread = Thread::new(
@@ -344,18 +365,30 @@ fn Workspace::add_thread(
     chat.read(app).activity(),
     wall_clock(),
   )
-  self.threads.push(thread)
+  match at {
+    Some(index) => {
+      self.threads.insert(index, thread)
+      if self.active >= index {
+        self.active += 1
+      }
+    }
+    None => self.threads.push(thread)
+  }
   thread.subscriptions.push(
     cx.subscribe(chat.read(app).events, (this, event, cx) => {
       match event {
-        OpenChanges => {
-          this.panel_open = true
-          this.panel_tab = Changes
-          this.sync_diff(cx)
-          cx.notify()
-        }
+        // 旁聊的改动在主线程的改动页里看，这里没有对应的页
+        OpenChanges =>
+          if chat.read(cx.app()).side is None {
+            this.panel_open = true
+            this.panel_tab = Changes
+            this.sync_panel(cx)
+            cx.notify()
+          }
         OpenFile(path, line) => this.open_file(path, cx, line?)
         Changed => this.save(cx)
+        Fork => this.fork_thread(thread, cx)
+        Side(question) => this.start_side(thread, question, cx)
       }
     }),
   )
@@ -424,7 +457,7 @@ fn Workspace::activate(
   self.threads[index].chat.update(app, (chat, cx) => {
     chat.set_foreground(true, cx)
   })
-  self.sync_diff(cx)
+  self.sync_panel(cx)
   self.save(cx)
   cx.notify()
 }
@@ -459,8 +492,9 @@ fn Workspace::save(self : Workspace, cx : @ui.Context[Workspace]) -> Unit {
 }
 
 ///|
-/// 告诉各线程面板是不是正显示着它的改动页：只有那个线程去取改动。
-fn Workspace::sync_diff(self : Workspace, cx : @ui.Context[Workspace]) -> Unit {
+/// 面板的状态变了（开关、换页、换线程）：告诉各线程面板是不是正显示着它的改动页
+/// （只有那个线程去取改动），和旁聊是不是显示着（见 `Workspace::sync_sides`）。
+fn Workspace::sync_panel(self : Workspace, cx : @ui.Context[Workspace]) -> Unit {
   let app = cx.app()
   for i, thread in self.threads {
     let visible = self.panel_open &&
@@ -468,6 +502,8 @@ fn Workspace::sync_diff(self : Workspace, cx : @ui.Context[Workspace]) -> Unit {
       i == self.active
     thread.chat.update(app, (chat, cx) => chat.set_diff_visible(visible, cx))
   }
+  self.sync_sides(cx)
+  cx.notify()
 }
 
 ///|
@@ -479,6 +515,13 @@ pub impl @ui.Render for Workspace with fn render(self, window, cx) {
   if self.focus_active {
     self.focus_active = false
     state.input.read(app).focus_handle().focus(window)
+  }
+  if self.focus_side {
+    self.focus_side = false
+    if thread.side_pick is Some(side) {
+      let input = side.chat.read(app).input
+      input.read(app).focus_handle().focus(window)
+    }
   }
   if self.focus_rename {
     self.focus_rename = false
@@ -828,7 +871,7 @@ fn Workspace::top_bar(
     icon_button("toggle-panel", PanelRight).on_click(
       cx.listener((this, _, _, cx) => {
         this.panel_open = !this.panel_open
-        this.sync_diff(cx)
+        this.sync_panel(cx)
         cx.notify()
       }),
     ),
@@ -850,7 +893,7 @@ fn Workspace::panel(
       self.panel_tab == value,
       cx.listener((this, _, _, cx) => {
         this.panel_tab = value
-        this.sync_diff(cx)
+        this.sync_panel(cx)
         cx.notify()
       }),
     )
@@ -863,6 +906,7 @@ fn Workspace::panel(
         Some(view) => file_page_view(view, cx)
         None => hint_text("在侧栏的文件列表里点一个文件查看")
       }
+    Side => self.side_panel(self.threads[self.active], cx)
   }
   let tabs = @ui.div()
     .flex_none()
@@ -876,6 +920,7 @@ fn Workspace::panel(
     .border_color(border)
     .child(tab("tab-changes", "改动", Changes))
     .child(tab("tab-details", "详情", Details))
+    .child(tab("tab-side", "旁聊", Side))
   if self.file_view is Some(_) {
     tabs.child(tab("tab-files", "文件", Files)) |> ignore
   }
@@ -892,7 +937,7 @@ fn Workspace::panel(
       icon_button("close-panel", X).on_click(
         cx.listener((this, _, _, cx) => {
           this.panel_open = false
-          this.sync_diff(cx)
+          this.sync_panel(cx)
           cx.notify()
         }),
       ),
