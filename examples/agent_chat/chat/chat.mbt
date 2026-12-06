@@ -18,7 +18,8 @@ let edit_cancel : @ui.Action = @ui.action("chat::edit_cancel")
 
 ///|
 /// 聊天窗口的按键：输入框里按回车发送（Shift+回车换行由输入框处理），回复中
-/// 按回车排队、Cmd+回车插话；菜单打开时上下键、回车、Tab、Esc 给菜单。
+/// 按回车排队、Cmd+回车插话；菜单打开时上下键、回车、Tab、Esc 给菜单；改动页
+/// 里批注框和提交信息框的按键见 `git_bindings`。
 pub fn bind_keys(app : @ui.App) -> Unit {
   app.bind_keys(
     [
@@ -26,6 +27,7 @@ pub fn bind_keys(app : @ui.App) -> Unit {
       @ui.KeyBinding::new("cmd-enter", steer_action, context="Chat"),
       @ui.KeyBinding::new("escape", edit_cancel, context="ChatEdit"),
       ..menu_bindings(),
+      ..git_bindings(),
     ],
   )
 }
@@ -983,6 +985,17 @@ fn Chat::send(self : Chat, cx : @ui.Context[Chat]) -> Unit {
     return self.submit_edit(cx)
   }
   guard self.take_input(cx) is Some(message) else { return }
+  self.submit(message, cx) |> ignore
+}
+
+///|
+/// 发出一条消息：空闲时直接发，回复中排到队里，agent 空闲退出了先恢复会话。
+/// agent 还没就绪（启动中、已退出）时不发，返回 `false`。
+fn Chat::submit(
+  self : Chat,
+  message : Outgoing,
+  cx : @ui.Context[Chat],
+) -> Bool {
   match self.phase {
     Ready => {
       // 停止后暂停的队列，发了新消息就接着发
@@ -993,9 +1006,11 @@ fn Chat::send(self : Chat, cx : @ui.Context[Chat]) -> Unit {
       self.queued = Some(message)
       self.wake(cx)
     }
-    _ => self.queue.push(message)
+    Prompting => self.queue.push(message)
+    _ => return false
   }
   cx.notify()
+  true
 }
 
 ///|

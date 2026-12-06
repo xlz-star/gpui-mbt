@@ -171,10 +171,9 @@ let diff_args : Array[String] = [
 ]
 
 ///|
-/// 快照脚本：`sh -c 脚本 sh <临时 index> [比较的起点]`。先输出快照的 tree；给了
-/// 起点时接着输出起点和快照之间的 diff，起点是 `head` 时取 HEAD（还没有提交
-/// 时取空树）。临时 index 不存在时从 HEAD 建。
-let snapshot_script : String =
+/// 快照脚本的前半：`sh -c 脚本 sh <临时 index> ...`。临时 index 不存在时从 HEAD
+/// 建，`git add -A` 之后 `$tree` 是工作区快照的 tree。
+let snapshot_setup : String =
   #|set -e
   #|export GIT_INDEX_FILE="$1"
   #|g() { git -c core.quotePath=false -c core.splitIndex=false -c diff.relative=false "$@"; }
@@ -184,6 +183,10 @@ let snapshot_script : String =
   #|fi
   #|g add -A
   #|tree=$(g write-tree)
+
+///|
+/// 快照脚本的后半：输出 tree，给了比较的起点时再输出 diff。
+let snapshot_tail : String =
   #|echo "$tree"
   #|case "$2" in
   #|  "") exit 0 ;;
@@ -191,6 +194,12 @@ let snapshot_script : String =
   #|  *) from="$2" ;;
   #|esac
   #|g diff --no-color --no-ext-diff --no-textconv -M --src-prefix=a/ --dst-prefix=b/ "$from" "$tree"
+
+///|
+/// 快照脚本：`sh -c 脚本 sh <临时 index> [比较的起点]`。先输出快照的 tree；给了
+/// 起点时接着输出起点和快照之间的 diff，起点是 `head` 时取 HEAD（还没有提交
+/// 时取空树）。
+let snapshot_script : String = snapshot_setup + "\n" + snapshot_tail
 
 ///|
 /// 建 worktree：`sh -c 脚本 sh <项目目录> <worktree 目录> <分支>`。输出起点
@@ -275,6 +284,8 @@ fn Chat::detect_repo(self : Chat, cx : @ui.Context[Chat]) -> Unit {
           worktree: None,
         })
         this.snapshot((_, _, _) => (), cx)
+        this.ensure_diff(cx)
+        this.refresh_git_status(cx)
       } else {
         this.repo = NotRepo
       }
@@ -316,6 +327,8 @@ fn Chat::create_worktree(
       this.phase = Starting
       this.start_agent(cx)
       this.snapshot((_, _, _) => (), cx)
+      this.ensure_diff(cx)
+      this.refresh_git_status(cx)
       cx.notify()
     },
     cx,
@@ -375,6 +388,7 @@ fn Chat::finish_turn_git(self : Chat, cx : @ui.Context[Chat]) -> Unit {
       if !(this.diff.source is Turn) {
         this.refresh_diff(cx)
       }
+      this.refresh_git_status(cx)
       cx.emit(this.events, Changed)
       cx.notify()
     },
