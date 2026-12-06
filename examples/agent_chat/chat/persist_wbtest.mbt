@@ -8,6 +8,7 @@ test "state.json：项目、线程、worktree 和每轮的用时、快照原样�
         project: "/a",
         cwd: "/wt/sub",
         session: "s1",
+        agent: "claude",
         title: "改一下",
         worktree: Some(("/wt", "agent-chat/t1", "abc123")),
         turns: [
@@ -25,6 +26,7 @@ test "state.json：项目、线程、worktree 和每轮的用时、快照原样�
         project: "/b",
         cwd: "/b",
         session: "s2",
+        agent: "codex",
         title: "新线程",
         worktree: None,
         turns: [{ duration: 20.0, before: None, after: None, }],
@@ -38,6 +40,7 @@ test "state.json：项目、线程、worktree 和每轮的用时、快照原样�
     active: Some("t2"),
     group: ByStatus,
     archive_open: true,
+    agent: Some("codex"),
   }
   let back = parse_state(parse(state.to_json().stringify()))
   assert_eq(back.projects, [("/a", false), ("/b", true)])
@@ -54,6 +57,9 @@ test "state.json：项目、线程、worktree 和每轮的用时、快照原样�
   assert_eq(back.threads[1].worktree, None)
   assert_eq(back.group.name(), "status")
   assert_eq(back.archive_open, true)
+  assert_eq(back.agent, Some("codex"))
+  assert_eq(t1.agent, "claude")
+  assert_eq(back.threads[1].agent, "codex")
   assert_eq(t1.custom_title, Some("登录页"))
   assert_eq((t1.pinned, t1.archived, t1.unread), (true, false, true))
   assert_eq(t1.last_active, 1780000000000.0)
@@ -96,7 +102,10 @@ test "state.json：没有侧栏字段的旧文件读出来取默认值，再存�
   let state = parse_state(parse(old))
   assert_eq(state.group.name(), "project")
   assert_eq(state.archive_open, false)
+  // 没有 agent 字段的旧文件：线程按 omp，默认 agent 没有记录
+  assert_eq(state.agent, None)
   let thread = state.threads[0]
+  assert_eq(thread.agent, "omp")
   assert_eq(thread.custom_title, None)
   assert_eq(
     (thread.pinned, thread.archived, thread.unread),
@@ -115,4 +124,22 @@ test "state.json：不认识的分组方式按项目分组" {
   assert_eq(GroupMode::parse(Some("status")).name(), "status")
   assert_eq(GroupMode::parse(Some("whatever")).name(), "project")
   assert_eq(GroupMode::parse(None).name(), "project")
+}
+
+///|
+test "state.json：最后选的 agent 存了才有，读回来原样" {
+  let empty : SavedState = {
+    projects: [],
+    threads: [],
+    active: None,
+    group: ByProject,
+    archive_open: false,
+    agent: None,
+  }
+  assert_false(empty.to_json().stringify().contains("\"agent\""))
+  let chosen = { ..empty, agent: Some("opencode"), }
+  assert_eq(
+    parse_state(parse(chosen.to_json().stringify())).agent,
+    Some("opencode"),
+  )
 }
