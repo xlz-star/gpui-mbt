@@ -91,6 +91,9 @@ test "启动中的状态：npx 启动的适配器慢了才提示在下载" {
   assert_eq(agents[0].starting_text(true), "正在启动 omp…")
   assert_true(agents[2].startup_stalled(90000.0).contains("90 秒"))
   assert_true(agents[2].startup_stalled(90000.0).contains("codex-acp"))
+  // 不经 npx 的 agent 不会下载适配器
+  assert_false(agents[0].startup_stalled(90000.0).contains("下载"))
+  assert_true(agents[2].startup_stalled(90000.0).contains("下载"))
 }
 
 ///|

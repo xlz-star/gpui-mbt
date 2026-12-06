@@ -202,7 +202,13 @@ fn AgentSpec::login_notice(self : AgentSpec) -> String {
 ///|
 /// 启动超时的说明。
 fn AgentSpec::startup_stalled(self : AgentSpec, timeout : Double) -> String {
-  "\{self.name} 启动超过 \{(timeout / 1000.0).to_int()} 秒还没有响应。第一次运行要下载适配器；一直没有反应时，在终端里手动运行 `\{self.command.join(" ")}` 看看哪里出错"
+  let seconds = (timeout / 1000.0).to_int()
+  let download = if self.command[0] == "npx" {
+    "第一次运行要下载适配器；"
+  } else {
+    ""
+  }
+  "\{self.name} 启动超过 \{seconds} 秒还没有响应。\{download}一直没有反应时，在终端里手动运行 `\{self.command.join(" ")}` 看看哪里出错"
 }
 
 ///|

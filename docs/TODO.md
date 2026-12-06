@@ -292,7 +292,7 @@ Windows / Linux / Web 留好接口，后续再接。
 
 ### Agent 聊天（`examples/agent_chat`）
 
-agent 作为子进程运行，通过 ACP（Agent Client Protocol：标准输入输出上的 JSON-RPC 2.0，一行一条消息）对话。先接 omp（`omp --mode acp`）；opencode 也原生支持 ACP，Claude Code、Codex 要走适配器。
+agent 作为子进程运行，通过 ACP（Agent Client Protocol：标准输入输出上的 JSON-RPC 2.0，一行一条消息）对话。omp（`omp --mode acp`）和 OpenCode（`opencode acp`）原生支持 ACP；Claude Code、Codex 经 npm 上的适配器（`npx -y @agentclientprotocol/claude-agent-acp`、`@agentclientprotocol/codex-acp`）连接。每个线程可以挑一个。
 
 界面和功能对标 [T3 Code](https://github.com/pingdotgg/t3code) 和 [Orca](https://github.com/stablyai/orca)，只取“够用”的部分。走 T3 Code 的路线：以线程为中心，新建线程时可选放进独立 worktree（Orca 以 worktree 为中心，概念更多）。两家共同的界面：
 
@@ -340,7 +340,7 @@ P0（这一轮的范围）：
   - 验收：state.json 读写和回放合并的单测；剧本 agent（支持 load / resume，会话记录存在文件里）离屏驱动三轮重启：恢复、空闲退出后 resume、不支持 resume 时 load 丢掉回放、会话丢失时开新会话，核对 agent 收到的调用顺序和截图。真实 omp 回放的格式和预期一致：用户消息整条一块、带 `messageId`，实时对话时不回显用户消息
   - 真实窗口验收（computer use，后台操作，真实 omp）：多行输入（Shift+回车换行，输入框随内容长高）、`/` 命令菜单（上下键、Esc）、权限胶囊菜单、改一个文件后的改动卡和改动面板、开新线程再切回；关掉窗口后 omp 随之退出，重新打开时自动选中上次的线程，`session/load` 回放出提问、折起的工作过程（用时取自存档）、回复和改动卡，接着问“刚才写了哪个文件”能答对。标题栏的上下文用量要等下一轮才回来（omp 回放时不发 `usage_update`）
 
-P1：接 Claude Code 和 Codex。（@ 引用文件、/ 命令菜单、用量显示、Commit / Push / PR、只读文件查看、Cmd+K 搜索线程、从最新回复分叉和旁聊已完成；从旧回复分叉做不了：`session/fork` 总是复制整个会话）
+P1：已完成。（@ 引用文件、/ 命令菜单、用量显示、Commit / Push / PR、只读文件查看、Cmd+K 搜索线程、从最新回复分叉和旁聊、接 Claude Code / Codex / OpenCode；从旧回复分叉做不了：`session/fork` 总是复制整个会话）
 
 不做：手机端和远程访问、机器人、内嵌浏览器、模拟器、语音、自动化、插件、任意分栏（右侧一个面板够用）；终端暂不做（要自己写终端模拟器，量大）。
 
@@ -428,13 +428,30 @@ P1：接 Claude Code 和 Codex。（@ 引用文件、/ 命令菜单、用量显�
   - 生命周期：删除、归档原线程时它的旁聊一起删除、归档（agent 退出），取消归档时一起放回；不显示的旁聊和不显示的线程一样，空闲超时后 agent 退出
   - state.json 新增线程字段（缺了取默认值）：旁聊的 `side`（`parent` 是原线程的编号，`skip` 是分出来时原线程已有的轮数，包括正在进行的一轮）。恢复时旁聊先不启动 agent，在页里选中才 `session/load`，回放出的前 `skip` 轮是原线程的，去掉后按存下的用时和快照重建；原线程没存下来的旁聊丢掉
   - 验收：能不能分叉 / 开旁聊的规则、`/fork` `/side` `/btw` 的解析、回放时去掉原线程的轮次（含附件下标前移）、聊天记录复制后互不影响、worktree 共用的判定、引用格式、旁聊不进分组、state.json 往返和旧文件兼容的单测；剧本 agent（会话存在文件里，支持 `session/fork`、`session/load`）离屏驱动截图检查：最新回复下的“分叉”、分叉线程里复制来的对话和接着回答（agent 记得分叉前的提问）、原线程回复中 `/side` 的旁聊在面板里回答而原线程继续、“加到对话”填进原线程输入框、关闭没问过的旁聊、共用 worktree 时的删除确认（删掉原线程后 worktree 还在，最后一个线程才有勾选项）、分叉失败的说明、重启后旁聊懒恢复且不显示原线程的轮次、重启后分叉线程回放完整。真实 omp 离屏跑（临时目录，微小提示）：`/fork` 出的线程和 `/side` 开的旁聊都答对了原线程里让记住的数字，模型和思考强度沿用
+- [x] 多 agent：每个线程可以挑 omp、Claude Code、Codex 或 OpenCode
+  - 内置 agent（`agents.mbt`）：启动命令加上要在 PATH 里找到的程序（omp、opencode；Claude Code 要 `npx` 和 `claude`，Codex 要 `npx` 和 `codex`）。启动时只查文件在不在，不启动进程，耗时可以忽略，所以不放到后台；从访达打开时 PATH 已经换成登录 shell 的。它们用 CLI 已有的登录（Claude Code 的登录、`~/.codex`）
+  - 项目“+”菜单里选新线程用哪个 agent（对勾标出当前的，没装的变灰并写明缺什么）；最后的选择存在 state.json 顶层的 `agent`，新线程、worktree 线程、Cmd+N 都用它；命令行 `--agent <编号>`（`omp`、`claude`、`codex`、`opencode`）给第一个线程用。有不止一个 agent 能用时，侧栏的线程行标出它用的 agent，标题栏一直标着；设置项偏好按 agent 分开（键是 `claude/model` 这样），Claude Code 的模式不会带到 Codex 去
+  - 线程存盘带 `agent`（旧文件没有按 omp），恢复时用这个 agent 的命令（`Chat.command` 还是线程自己的启动命令）；认不出的编号或本机没装的 agent：线程留在侧栏、照常存盘（装了再恢复），用到时在对话里写明原因而不启动。分叉和旁聊沿用原线程的 agent
+  - 适配器兼容，用真实的 claude-agent-acp 0.115.0、codex-acp 2.13.0、opencode 摸出来的：
+    - 设置项：三家都给 `configOptions`（Claude Code：model / effort / fast / ultracode / mode；Codex：model / reasoning_effort / mode / collaboration_mode；OpenCode：model / effort / mode），原有的胶囊直接可用；只给旧写法 `modes` / `models` 时（或 `configOptions` 里缺了模式、模型）转成设置项，用 `session/set_mode`、`session/set_model` 改，`current_mode_update` 同步当前模式
+    - 没登录：适配器回 `-32000 Authentication required`（Claude Code 在 `session/prompt`，Codex 在 `session/new`），显示“X 还没有登录：在终端里运行 …，登录后重新发送”，不卡住
+    - 启动慢：`npx` 第一次要下载适配器（约 20 秒），5 秒还没起来状态里写“可能在下载适配器”，90 秒还没响应在对话里提示并给出手动运行的命令
+    - Codex 连不上模型：适配器重试 5 次（约 3 分钟）才放弃，期间用 `session_info_update` 的 `_meta.codex.error` 报“Reconnecting... 2/5”，状态里显示出来；放弃后错误文字当回复发来，同时 `threadStatus` 是 `systemError`，这一轮结束时提示“出错了”
+    - 工具调用：Claude Code 的 `rawOutput` 是字符串、`content` 文字外面包着 ``` 围栏；Codex 的开头 `tool_call` 标题是空串；都改了。OpenCode 的格式原有解析就能用
+    - 自动批准编辑：Claude Code 报的路径是 `/private/tmp/…`，项目目录是 `/tmp/…`（macOS 的符号链接），原先比不上，“自动批准编辑”对它一直不生效；比较前去掉 `/private`（`/tmp`、`/var`、`/etc`），改动的相对路径显示同理
+    - 审批卡：按钮按 agent 给的类别画（`allow_once` 实心、`allow_always` 描边、拒绝灰色），名字长时换行；标题下面列出要执行的命令、改的文件和增删行数；标题为空时用命令
+  - 验收：注册表、PATH 查找和可用性、默认 agent、没登录的判断、旧协议的模式和模型、Codex 状态、工具输出和围栏、空标题、路径比较、state.json 的 agent 往返和旧文件、分叉和旁聊沿用 agent、不认识 / 没装的 agent 恢复的单测。真实运行（临时目录和仓库，`AGENT_CHAT_DATA` 指到临时目录，只发“只回复 ok”这类微小提示），离屏驱动截图：
+    - Claude Code：答了 ok；重启后 `session/load` 回放恢复；切到 Manual 模式让它用 Edit 改文件，弹出审批卡，选项是适配器给的“Yes”“Yes, allow all edits in … during this session”“No”：点“Yes”后文件改成了 world，点“No”文件保持原样，“自动批准编辑”档位自动选“Yes”；空的 `CLAUDE_CONFIG_DIR` 下显示登录提示
+    - OpenCode：答了 ok，bash、read、write 工具调用格式正常（这次它改文件没有发权限请求）
+    - Codex：握手、`session/new`、命令、模式 / 模型胶囊正常，空的 `CODEX_HOME` 下显示登录提示；这台机器配置的模型网关一直返回 502，没有拿到真正的回答，截图里是重试说明和最后的出错提示
+    - 菜单里的 agent 选择、PATH 里没有 `claude` / `codex` / `opencode` 时的灰色条目、认不出和没装的 agent 恢复、启动 90 秒没响应的提示
 
 ## 其余待做
 
 按 agent 聊天客户端的需要排：
 
 - Agent 聊天的 P0、P1（见上）
-- 真实窗口里没测到的：拼音输入法组字（要切换系统输入法、把窗口拿到前台）；审批卡（这次 omp 在 Default 模式下写工作目录里的文件没有发权限请求）
+- 真实窗口里没测到的：拼音输入法组字（要切换系统输入法、把窗口拿到前台）；审批卡只用离屏驱动在真实 Claude Code 上验过，没有在真实窗口里点；Codex 的审批请求没碰到（模型网关不通），OpenCode 这次也没发权限请求
 
 暂不做（agent 聊天用不到）：多窗口、菜单、托盘；无障碍（AccessKit 平台适配）；Windows / Linux / Web 后端；完整的代码编辑器
 
