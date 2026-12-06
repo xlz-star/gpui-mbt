@@ -45,3 +45,39 @@ test "StyledText：区间按覆盖的样式着色，底色画在文字后面，�
   release_at(window, x, y)
   assert_eq(log, [0])
 }
+
+///|
+test "StyledText：设了 hover_color 后，鼠标在可点击区间上时区间的文字换成悬停色，移开恢复" {
+  let app = fonts()
+  let window = @ui.Window::new(app)
+  // "docs" 在 4..8
+  let content = "see docs and code"
+  let tree = () => {
+    @ui.div()
+    .text_color(color(1))
+    .child(
+      @ui.styled_text(content)
+      .highlight(4, 8, @ui.HighlightStyle::new(color=color(2)))
+      .on_click("text", [(4, 8)], (_, _, _) => ())
+      .hover_color(color(4)),
+    )
+  }
+  let count = (c : @scene.Rgba) => {
+    window.scene().sprites().iter().filter(s => s.color == c).count()
+  }
+  frame(window, tree())
+  assert_eq(count(color(2)), 4)
+  assert_eq(count(color(4)), 0)
+  let layout = app.text_system().layout(content, @ui.default_text.style)
+  let docs = layout.range_bounds(4, 8)[0]
+  move_to(window, docs.x + docs.width / 2.0, docs.y + 5.0)
+  frame(window, tree())
+  assert_eq(count(color(2)), 0)
+  assert_eq(count(color(4)), 4)
+  // 其余的文字不变
+  assert_eq(count(color(1)), 10)
+  move_to(window, 300.0, 200.0)
+  frame(window, tree())
+  assert_eq(count(color(2)), 4)
+  assert_eq(count(color(4)), 0)
+}

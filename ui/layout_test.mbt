@@ -929,3 +929,36 @@ test "truncate：子孙文字只排一行，超宽截短；flex 行里能缩窄�
     )
   }
 }
+
+///|
+test "img：shrink_to_fit 超宽的图片按宽高比缩到父元素宽度，窄的不放大，都靠起始边" {
+  let app = @ui.App::new()
+  let wide = png_source("wide", 400, 200)
+  let narrow = png_source("narrow", 40, 20)
+  let root = () => {
+    @ui.div()
+    .w(300.0)
+    .flex_col()
+    .gap(10.0)
+    .child(@ui.img(wide).shrink_to_fit())
+    .child(@ui.img(narrow).shrink_to_fit())
+    // 在换行的 flex 行里：一行放不下两张时各自缩窄，高度跟着算
+    .child(
+      @ui.div()
+      .flex_row()
+      .flex_wrap()
+      .gap(10.0)
+      .child(@ui.img(narrow).shrink_to_fit())
+      .child(@ui.img(wide).shrink_to_fit()),
+    )
+  }
+  let window = draw(root(), app~)
+  app.wait_background()
+  window.draw(root().into_any(), 400.0, 300.0, 1.0)
+  let bounds = window.scene().images().map(i => i.bounds)
+  assert_eq(bounds[0], @scene.Bounds::new(0.0, 0.0, 300.0, 150.0))
+  assert_eq(bounds[1], @scene.Bounds::new(0.0, 160.0, 40.0, 20.0))
+  assert_eq(bounds[2], @scene.Bounds::new(0.0, 190.0, 40.0, 20.0))
+  // 400 宽的图在 300 宽的行里放不下 40 + 间距 10 + 400：换到下一行，缩成 300 宽
+  assert_eq(bounds[3], @scene.Bounds::new(0.0, 220.0, 300.0, 150.0))
+}
