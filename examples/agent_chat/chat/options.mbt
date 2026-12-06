@@ -204,27 +204,49 @@ fn auto_approve(
 }
 
 ///|
-/// 工具调用的类别、涉及的文件和对文件的改动，从 `tool_call` /
-/// `tool_call_update` 里记下：审批请求里不一定带全。
+/// 工具调用的类别、涉及的文件、对文件的改动、参数、输出和子 agent，从
+/// `tool_call` / `tool_call_update` 里记下：审批请求里不一定带全。
 priv struct ToolMeta {
   mut kind : String
+  /// 工具名（omp 带 `name`，比如 `bash`、`task`、`wait`；其它 agent 可能没有）
+  mut name : String
   paths : Array[String]
   /// 内容里的 `diff`，一个文件一条
   mut diffs : Array[FileDiff]
+  /// 要执行的命令（`rawInput.command`）
+  mut command : String?
+  /// 其余参数：名字和显示用的值，见 `input_params`
+  mut params : Array[(String, String)]
+  /// 最新的输出文字，见 `tool_output`
+  mut output : String
+  /// 派出的子 agent 和各自的进度（omp 的 `task` 工具）
+  mut subagents : Array[Subagent]
 }
 
 ///|
 fn ToolMeta::new() -> ToolMeta {
-  { kind: "", paths: [], diffs: [], }
+  {
+    kind: "",
+    name: "",
+    paths: [],
+    diffs: [],
+    command: None,
+    params: [],
+    output: "",
+    subagents: [],
+  }
 }
 
 ///|
 /// 把 `tool_call`、`tool_call_update` 或审批请求里的 `toolCall` 并进 `meta`。
-/// 协议里更新的 `content` 整份替换；这里只在新内容带 `diff` 时替换改动，后面
-/// 只报结果文字的更新不把改动冲掉。
+/// 协议里更新的 `content` 整份替换；这里只在新内容带 `diff` 时替换改动、带
+/// 文字时替换输出，后面只报状态的更新不把它们冲掉。
 fn ToolMeta::merge(self : ToolMeta, tool : Json) -> Unit {
   if get_string(tool, "kind") is Some(kind) {
     self.kind = kind
+  }
+  if get_string(tool, "name") is Some(name) {
+    self.name = name
   }
   for location in get_array(tool, "locations") {
     if get_string(location, "path") is Some(path) && !self.paths.contains(path) {
@@ -234,6 +256,23 @@ fn ToolMeta::merge(self : ToolMeta, tool : Json) -> Unit {
   let diffs = parse_diffs(get_array(tool, "content"))
   if !diffs.is_empty() {
     self.diffs = diffs
+  }
+  if field(tool, "rawInput") is Some(Object(input)) {
+    self.command = match input.get("command") {
+      Some(String(command)) => Some(command)
+      _ => self.command
+    }
+    if self.name != "task" {
+      self.params = input_params(input)
+    }
+  }
+  if tool_output(tool, self.command) is Some(output) {
+    self.output = output
+  }
+  if field(tool, "rawOutput") is Some(raw) &&
+    field(raw, "details") is Some(details) &&
+    field(details, "progress") is Some(Array(progress)) {
+    self.subagents = progress.map(parse_subagent)
   }
 }
 

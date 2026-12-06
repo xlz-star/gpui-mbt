@@ -347,14 +347,19 @@ fn Chat::reveal_menu_item(self : Chat, count : Int32) -> Unit {
 }
 
 ///|
-/// 输入框的按键上下文跟着菜单走：有菜单时挂上 `ChatMenu`。模型列表的搜索框
-/// 一直挂着（它只在模型菜单里出现）。
+/// 输入框的按键上下文跟着菜单走：有菜单时挂上 `ChatMenu`，编辑旧消息时挂上
+/// `ChatEdit`（Esc 取消编辑）。模型列表的搜索框一直挂着（它只在模型菜单里出现）。
 fn Chat::sync_menu_context(self : Chat, cx : @ui.Context[Chat]) -> Unit {
   let open = self.completion is Some(_) ||
     (self.popover is Some(popover) && popover != Model)
-  self.input.update(cx.app(), (input, cx) => {
-    input.set_key_context(if open { "ChatMenu" } else { "" }, cx)
-  })
+  let context = if open {
+    "ChatMenu"
+  } else if self.editing is Some(_) {
+    "ChatEdit"
+  } else {
+    ""
+  }
+  self.input.update(cx.app(), (input, cx) => input.set_key_context(context, cx))
 }
 
 ///|
@@ -968,10 +973,24 @@ fn Chat::queue_view(self : Chat, cx : @ui.Context[Chat]) -> @ui.Div {
         .text_color(text_muted)
         .child(text),
       )
-    if self.phase is Ready {
-      row.child(
-        @ui.div()
+    // 回复结束后可以立即发；回复中可以插话，不等这一轮结束
+    let action = match self.phase {
+      Ready =>
+        Some(
+          ("发送", cx.listener((this, _, _, cx) => this.send_queued(i, cx))),
+        )
+      Prompting =>
+        Some(
+          ("插话", cx.listener((this, _, _, cx) => this.steer_queued(i, cx))),
+        )
+      _ => None
+    }
+    if action is Some((label, handler)) {
+      let button = @ui.div()
         .id("queue-send-\{i}")
+        .flex_row()
+        .items_center()
+        .gap(4.0)
         .px(8.0)
         .py(2.0)
         .rounded(6.0)
@@ -979,10 +998,11 @@ fn Chat::queue_view(self : Chat, cx : @ui.Context[Chat]) -> @ui.Div {
         .text_color(accent)
         .cursor_pointer()
         .hover(s => s.bg(surface_hover))
-        .on_click(cx.listener((this, _, _, cx) => this.send_queued(i, cx)))
-        .child("发送"),
-      )
-      |> ignore
+        .on_click(handler)
+      if self.phase is Prompting {
+        button.child(@icons.icon(CornerDownRight).size(12.0)) |> ignore
+      }
+      row.child(button.child(label)) |> ignore
     }
     row.child(
       @ui.div()
@@ -1044,6 +1064,9 @@ fn Chat::composer(self : Chat, cx : @ui.Context[Chat]) -> @ui.Div {
       ),
     )
     |> ignore
+  }
+  if self.editing is Some(turn) {
+    card.child(self.edit_banner(turn, cx)) |> ignore
   }
   card.child(self.input).child(self.composer_toolbar(cx)) |> ignore
   @ui.div()

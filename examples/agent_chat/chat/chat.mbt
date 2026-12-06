@@ -9,12 +9,22 @@
 pub let send_action : @ui.Action = @ui.action("chat::send")
 
 ///|
-/// 聊天窗口的按键：输入框里按回车发送（Shift+回车换行由输入框处理）；菜单打开
-/// 时上下键、回车、Tab、Esc 给菜单。
+/// 回复中把输入框里的文字作为插话发出，不在回复时同发送。
+let steer_action : @ui.Action = @ui.action("chat::steer")
+
+///|
+/// 编辑旧消息时按 Esc 取消编辑。
+let edit_cancel : @ui.Action = @ui.action("chat::edit_cancel")
+
+///|
+/// 聊天窗口的按键：输入框里按回车发送（Shift+回车换行由输入框处理），回复中
+/// 按回车排队、Cmd+回车插话；菜单打开时上下键、回车、Tab、Esc 给菜单。
 pub fn bind_keys(app : @ui.App) -> Unit {
   app.bind_keys(
     [
       @ui.KeyBinding::new("enter", send_action, context="Chat"),
+      @ui.KeyBinding::new("cmd-enter", steer_action, context="Chat"),
+      @ui.KeyBinding::new("escape", edit_cancel, context="ChatEdit"),
       ..menu_bindings(),
     ],
   )
@@ -64,7 +74,8 @@ priv enum Pending {
   NewSession
   LoadSession
   ResumeSession
-  Prompt
+  /// 第几轮的提示（插话后，被顶掉的那一轮的回复要忽略）
+  Prompt(Int32)
   /// 改设置项：编号、改之前的值、失败时是否不提示（沿用上次的选择时）
   SetConfig(String, String, Bool)
 }
@@ -169,8 +180,22 @@ struct Chat {
   clock : () -> Double
   /// 展开了工作过程的轮次
   expanded : Map[Int32, Bool]
+  /// 展开了详情的工具调用，和输出显示全部的工具调用（按工具调用编号）
+  tool_open : Map[String, Bool]
+  tool_full_output : Map[String, Bool]
   /// 刚复制的回复（下标）和复制的时间
   mut copied : (Int32, Double)?
+  /// 最后一轮怎么结束的（`stopReason`：`end_turn`、`cancelled` 等），还在回复
+  /// 或者没有回复时是 `None`
+  mut last_stop : String?
+  // ---- 编辑旧消息、回退 ----
+  /// 正在编辑的轮次（输入框里是它的消息）
+  mut editing : Int32?
+  /// 回退掉的轮次，见 `apply_rewinds`
+  hidden_turns : Map[Int32, Bool]
+  /// 回退后重发的轮次撤销了哪些文件（`git diff --name-status` 的行）；没撤销
+  /// 文件时是 `None`。只在这次运行里有，重启后不显示文件数
+  rewound_files : Map[Int32, Array[String]?]
   // ---- git ----
   mut repo : Repo
   /// 排队的 git 任务，一次执行一个
@@ -327,7 +352,13 @@ fn Chat::create(
       () => app.now()
     },
     expanded: Map([]),
+    tool_open: Map([]),
+    tool_full_output: Map([]),
     copied: None,
+    last_stop: None,
+    editing: None,
+    hidden_turns: Map([]),
+    rewound_files: Map([]),
     repo: Checking,
     git_jobs: [],
     git_busy: false,
@@ -509,6 +540,7 @@ fn Chat::finish_replay(self : Chat, cx : @ui.Context[Chat]) -> Unit {
       _ => ()
     }
   }
+  self.apply_rewinds()
 }
 
 ///|
@@ -683,11 +715,13 @@ fn Chat::on_response(
   if field(message, "error") is Some(error) {
     let text = get_string(error, "message").unwrap_or(error.stringify())
     match kind {
-      Prompt => {
-        self.phase = Ready
-        self.finish_turn(cx)
-        self.transcript.push(Notice, "agent 返回错误：\{text}")
-      }
+      // 被插话顶掉的那一轮早就结束了，它的错误不用管
+      Prompt(turn) =>
+        if turn == self.transcript.turns().length() - 1 {
+          self.phase = Ready
+          self.finish_turn(cx)
+          self.transcript.push(Notice, "agent 返回错误：\{text}")
+        }
       SetConfig(id, previous, quiet) => {
         self.restore_config(id, previous)
         if !quiet {
@@ -754,10 +788,13 @@ fn Chat::on_response(
         self.config = config
       }
     }
-    Prompt => {
+    // 插话时这一轮已经结束、新的一轮已经开始，被顶掉的那一轮的回复不用处理
+    Prompt(turn) if turn != self.transcript.turns().length() - 1 => ()
+    Prompt(_) => {
       self.phase = Ready
       self.finish_turn(cx)
-      match get_string(result, "stopReason") {
+      self.last_stop = get_string(result, "stopReason")
+      match self.last_stop {
         Some("end_turn") => ()
         Some("cancelled") => {
           self.queue_paused = true
@@ -858,6 +895,7 @@ fn Chat::prompt(self : Chat, text : String, cx : @ui.Context[Chat]) -> Unit {
   guard self.session is Some(session) else { return }
   self.transcript.start_turn(text, (self.clock)())
   self.turn_git.push(TurnGit::new())
+  self.last_stop = None
   let turn = self.turn_git.length() - 1
   let content : Array[Json] = [{ "type": "text", "text": Json::string(text) }]
   for link in self.files.links(text, self.cwd) {
@@ -870,7 +908,7 @@ fn Chat::prompt(self : Chat, text : String, cx : @ui.Context[Chat]) -> Unit {
   self.phase = Prompting
   self.list.scroll_to_end()
   if self.repo is NotRepo {
-    self.request(Prompt, "session/prompt", params)
+    self.request(Prompt(turn), "session/prompt", params)
     cx.emit(self.events, Changed)
     return
   }
@@ -881,7 +919,7 @@ fn Chat::prompt(self : Chat, text : String, cx : @ui.Context[Chat]) -> Unit {
       // 快照期间点了停止或者 agent 退出了：不发了
       if this.sending is Some(params) {
         this.sending = None
-        this.request(Prompt, "session/prompt", params)
+        this.request(Prompt(turn), "session/prompt", params)
       }
       this.ensure_diff(cx)
       cx.emit(this.events, Changed)
@@ -896,6 +934,9 @@ fn Chat::prompt(self : Chat, text : String, cx : @ui.Context[Chat]) -> Unit {
 /// 恢复会话再发。只有空白、或 agent 还没就绪时不发。
 fn Chat::send(self : Chat, cx : @ui.Context[Chat]) -> Unit {
   guard self.phase is (Ready | Prompting | Idle) else { return }
+  if self.editing is Some(_) {
+    return self.submit_edit(cx)
+  }
   let app = cx.app()
   let text = self.input.read(app).text().trim().to_owned()
   guard !text.is_empty() else { return }
@@ -929,6 +970,55 @@ fn Chat::send_queued(
 }
 
 ///|
+/// 插话（与 T3 Code 的 Steer 相同）：回复中把 `text` 插进来，不等这一轮结束。
+/// 先通知 agent 取消当前这一轮，再发新的提示；这一轮在这里结束（标上“已插话”），
+/// 新的一轮从 `text` 开始，agent 带着被打断那一轮的上下文接着做。被取消的那
+/// 一轮的回复回来时不再处理（见 `on_response`）。
+fn Chat::steer(self : Chat, text : String, cx : @ui.Context[Chat]) -> Unit {
+  guard self.phase is Prompting && self.session is Some(session) else { return }
+  // 上一条提示还在等快照、没发出去：不发了
+  if self.sending is Some(_) {
+    self.sending = None
+  } else {
+    if self.permission is Some(permission) {
+      self.respond(permission.id, { "outcome": { "outcome": "cancelled" } })
+      self.permission = None
+    }
+    self.write_message({
+      "jsonrpc": "2.0",
+      "method": "session/cancel",
+      "params": { "sessionId": Json::string(session) },
+    })
+  }
+  self.finish_turn(cx)
+  self.transcript.push(Notice, "已插话")
+  self.prompt(text, cx)
+  cx.notify()
+}
+
+///|
+/// 输入框里的文字：回复中作为插话发出，否则照常发送（Cmd+回车）。
+fn Chat::steer_input(self : Chat, cx : @ui.Context[Chat]) -> Unit {
+  guard self.phase is Prompting else { return self.send(cx) }
+  let app = cx.app()
+  let text = self.input.read(app).text().trim().to_owned()
+  guard !text.is_empty() else { return }
+  self.input.update(app, (input, cx) => input.set_text("", cx))
+  self.steer(text, cx)
+}
+
+///|
+/// 把排队的第 `index` 条作为插话发出（回复中）。
+fn Chat::steer_queued(
+  self : Chat,
+  index : Int32,
+  cx : @ui.Context[Chat],
+) -> Unit {
+  guard self.phase is Prompting && index < self.queue.length() else { return }
+  self.steer(self.queue.remove(index), cx)
+}
+
+///|
 /// 停止当前回复：通知 agent 取消，等着的权限请求按取消回复。
 fn Chat::cancel(self : Chat, cx : @ui.Context[Chat]) -> Unit {
   guard self.phase is Prompting && self.session is Some(session) else { return }
@@ -937,6 +1027,7 @@ fn Chat::cancel(self : Chat, cx : @ui.Context[Chat]) -> Unit {
     self.sending = None
     self.phase = Ready
     self.queue_paused = true
+    self.last_stop = Some("cancelled")
     self.finish_turn(cx)
     self.transcript.push(Notice, "已停止")
     cx.notify()
@@ -1092,24 +1183,9 @@ fn Chat::title(self : Chat) -> String {
 }
 
 ///|
-/// 线程在侧栏里的状态：图标、颜色和文字。
+/// 线程在侧栏里的状态：图标、颜色和文字，见 `ThreadStatus`。
 fn Chat::thread_state(self : Chat) -> (@icons.IconName, @scene.Rgba, String) {
-  if self.permission is Some(_) {
-    return (ShieldExclamationPoint, warning, "要审批")
-  }
-  match self.phase {
-    Preparing => (LoaderCircle, text_subtle, "准备中")
-    Starting => (LoaderCircle, text_subtle, "连接中")
-    Prompting => (LoaderCircle, accent, "运行中")
-    Ready | Idle =>
-      if self.transcript.entries().iter().any(e => e.kind is Agent) {
-        (CircleCheck, success, "完成")
-      } else {
-        (MessageSquare, text_subtle, "")
-      }
-    Exited(0) => (Circle, text_subtle, "已退出")
-    Exited(_) | Failed => (CircleExclamationPoint, danger, "出错")
-  }
+  self.status_kind().look()
 }
 
 ///|
@@ -1165,7 +1241,7 @@ pub impl @ui.Render for Chat with fn render(self, window, cx) {
   self.list.set_count(turns + 1)
   let transcript = @ui.list(self.list, @ui.div().flex_1().min_h(0.0).style(), i => {
     if i == 0 {
-      self.prelude_item()
+      self.prelude_item(cx)
     } else {
       self.turn_item(i - 1, window, cx)
     }
@@ -1176,6 +1252,7 @@ pub impl @ui.Render for Chat with fn render(self, window, cx) {
     .flex_col()
     .key_context("Chat")
     .on_action(send_action, cx.handler((this, _, cx) => this.send(cx)))
+    .on_action(steer_action, cx.handler((this, _, cx) => this.steer_input(cx)))
     .on_action(menu_up, cx.handler((this, _, cx) => this.move_menu(-1, cx)))
     .on_action(menu_down, cx.handler((this, _, cx) => this.move_menu(1, cx)))
     .on_action(
@@ -1186,6 +1263,7 @@ pub impl @ui.Render for Chat with fn render(self, window, cx) {
       menu_close,
       cx.handler((this, window, cx) => this.close_menus(window, cx)),
     )
+    .on_action(edit_cancel, cx.handler((this, _, cx) => this.cancel_edit(cx)))
     .child(transcript)
   if self.permission is Some(permission) {
     root.child(permission_view(permission, cx)) |> ignore
@@ -1327,22 +1405,14 @@ fn open_link(url : String, _window : @ui.Window, _app : @ui.App) -> Unit {
 }
 
 ///|
-fn Chat::entry_view(self : Chat, index : Int32, entry : Entry) -> @ui.Div {
+fn Chat::entry_view(
+  self : Chat,
+  index : Int32,
+  entry : Entry,
+  cx : @ui.Context[Chat],
+) -> @ui.Div {
   match entry.kind {
-    User =>
-      @ui.div()
-      .flex_row()
-      .justify_end()
-      .child(
-        @ui.div()
-        .max_w(600.0)
-        .px(14.0)
-        .py(10.0)
-        .rounded(16.0)
-        .bg(surface_hover)
-        .line_height(22.0)
-        .child(message_text(entry.text)),
-      )
+    User => self.user_message(index, entry, cx)
     Agent =>
       @ui.div()
       .id("entry-\{index}")
@@ -1362,18 +1432,7 @@ fn Chat::entry_view(self : Chat, index : Int32, entry : Entry) -> @ui.Div {
       .child(@ui.div().flex_none().pt(2.0).child(@icons.icon(Brain).size(14.0)))
       // agent 的思考末尾常带空行（omp 以 "\n\n" 结尾），原样显示会多出空白
       .child(@ui.div().flex_1().child(entry.text.trim().to_owned()))
-    Tool => {
-      let (color, label) = tool_status(entry.status)
-      @ui.div()
-      .flex_row()
-      .items_center()
-      .gap(8.0)
-      .text_size(13.0)
-      .text_color(text_muted)
-      .child(@icons.icon(Wrench).size(14.0).text_color(color))
-      .child(@ui.div().flex_1().child(entry.text))
-      .child(@ui.div().text_size(12.0).text_color(text_subtle).child(label))
-    }
+    Tool => self.tool_view(index, entry, cx)
     Plan =>
       @ui.div()
       .flex_col()

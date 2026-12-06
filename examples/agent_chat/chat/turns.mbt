@@ -48,7 +48,7 @@ fn item_column() -> @ui.Div {
 ///|
 /// 对话区的第 0 项：第一轮之前的记录（只会有界面的说明，比如启动失败），
 /// 一条记录都没有时是空状态。
-fn Chat::prelude_item(self : Chat) -> @ui.Div {
+fn Chat::prelude_item(self : Chat, cx : @ui.Context[Chat]) -> @ui.Div {
   let entries = self.transcript.entries()
   let turns = self.transcript.turns()
   let column = item_column().pt(20.0)
@@ -57,7 +57,7 @@ fn Chat::prelude_item(self : Chat) -> @ui.Div {
   }
   let first = if turns.is_empty() { entries.length() } else { turns[0].start }
   for i in 0..<first {
-    column.child(self.entry_view(i, entries[i])) |> ignore
+    column.child(self.entry_view(i, entries[i], cx)) |> ignore
   }
   if first > 0 {
     column.pb(16.0) |> ignore
@@ -78,6 +78,13 @@ fn Chat::turn_item(
   let entries = transcript.entries()
   let turns = transcript.turns()
   let turn = turns[t]
+  // 回退掉的轮次：连续的几轮折成一行，只在第一轮显示
+  if self.is_hidden(t) {
+    if t > 0 && self.is_hidden(t - 1) {
+      return @ui.div()
+    }
+    return item_column().pb(16.0).child(self.hidden_turns_row(t))
+  }
   let column = item_column().pb(
     if t == turns.length() - 1 {
       20.0
@@ -85,14 +92,16 @@ fn Chat::turn_item(
       16.0
     },
   )
-  column.child(self.entry_view(turn.start, entries[turn.start])) |> ignore
+  column.child(self.entry_view(turn.start, entries[turn.start], cx)) |> ignore
   let (start, end) = transcript.turn_range(t)
   guard turn.duration is Some(duration) else {
     for i in start..<end {
-      column.child(self.entry_view(i, entries[i])) |> ignore
+      column.child(self.entry_view(i, entries[i], cx)) |> ignore
     }
     if self.phase is Prompting {
-      column.child(working_row(turn, window, cx.app().now())) |> ignore
+      let subagents = self.subagent_counts()
+      column.child(working_row(turn, subagents, window, cx.app().now()))
+      |> ignore
     }
     return column
   }
@@ -122,7 +131,7 @@ fn Chat::turn_item(
         @ui.div()
         .flex_col()
         .gap(6.0)
-        .child(self.entry_view(i, entries[i]))
+        .child(self.entry_view(i, entries[i], cx))
         .child(self.copy_button(i, entries[i].text, window, cx)),
       )
       |> ignore
@@ -130,7 +139,7 @@ fn Chat::turn_item(
         column.child(self.changes_card(changes, card_turn, cx)) |> ignore
       }
     } else {
-      column.child(self.entry_view(i, entries[i])) |> ignore
+      column.child(self.entry_view(i, entries[i], cx)) |> ignore
     }
   }
   if answer is None && !changes.is_empty() {
@@ -190,12 +199,24 @@ fn worked_row(
 }
 
 ///|
-/// 回复中：“工作中 · 12 秒”，每过一秒重画一次。
-fn working_row(turn : Turn, window : @ui.Window, now : Double) -> @ui.Div {
+/// 回复中：“工作中 · 12 秒”，派了子 agent 时加上“子 agent 1/2 完成”；每过一秒
+/// 重画一次。`subagents` 是还在跑的个数和总数。
+fn working_row(
+  turn : Turn,
+  subagents : (Int32, Int32),
+  window : @ui.Window,
+  now : Double,
+) -> @ui.Div {
   let elapsed = now - turn.started_at
   window.request_frame_at(
     turn.started_at + ((elapsed / 1000.0).floor() + 1.0) * 1000.0,
   )
+  let (running, total) = subagents
+  let label = if total > 0 {
+    "工作中 · \{duration_text(elapsed)} · 子 agent \{total - running}/\{total} 完成"
+  } else {
+    "工作中 · \{duration_text(elapsed)}"
+  }
   @ui.div()
   .flex_row()
   .items_center()
@@ -204,7 +225,7 @@ fn working_row(turn : Turn, window : @ui.Window, now : Double) -> @ui.Div {
   .text_size(12.0)
   .text_color(text_subtle)
   .child(@icons.icon(LoaderCircle).size(14.0))
-  .child("工作中 · \{duration_text(elapsed)}")
+  .child(label)
 }
 
 ///|
