@@ -1,144 +1,1576 @@
 # gpui-mbt
 
-GPUI-style GPU-accelerated UI framework for MoonBit.
+MoonBit 的 GPU 加速桌面 UI 框架，设计取自 Zed 编辑器的 [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui)：
 
-Current stage: M5 — text input. UI is written as a tree of elements
-(`div`, text, components, views) with GPUI's three-phase element model
-(request layout → prepaint → paint), laid out with flexbox by `chicle` and
-painted into a `Scene`. State lives in entities owned by an `App`; views call
-`cx.notify()` and only then is the element tree rebuilt and redrawn. Mouse
-events are hit-tested against hitboxes (capture and bubble phases), keys go
-through a focus path with actions and context-scoped key bindings.
-`TextInput` is a single- or multi-line input (`multiline=true`, grows up to
-`max_lines`) with grapheme-aware editing, selection, undo, clipboard and IME
-preedit (marked text), fed by the focused element's `InputHandler`.
-Text is shaped with `moon_cosmic` (SF + PingFang on macOS), wrapped with
-UAX #14 line breaking and drawn from a glyph atlas. Rendering goes through
-`wgpu-native` (`Milky2018/wgpu_mbt`) into a native macOS window
-(`Milky2018/window`) or an offscreen texture.
+- 状态放在 `App` 管理的**实体**里；
+- 视图每次重画都重新生成一棵**元素树**；
+- 元素依次经过布局、预绘制、绘制三个阶段，写进**场景**；
+- 场景由 wgpu 按图元种类合批，交给 GPU 画出来。
+
+界面用链式调用描述，写法接近 Tailwind：
 
 ```moonbit
 impl @ui.Render for Counter with fn render(self, _window, cx) {
   @ui.div()
-  .flex_row()
-  .gap(8.0)
-  .child("\{self.count}")
+  .flex_col()
+  .items_center()
+  .gap(16.0)
+  .child(@ui.div().text_size(48.0).child("\{self.count}"))
   .child(
     @ui.div()
-    .id("inc")
-    .px(12.0)
+    .id("increment")
+    .px(16.0)
+    .py(8.0)
     .rounded(8.0)
     .bg(@scene.rgb(0x2563EBU))
     .hover(s => s.bg(@scene.rgb(0x1D4ED8U)))
-    .on_click(cx.listener((this, _, _, cx) => {
-      this.count += 1
-      cx.notify()
-    }))
-    .child("+1"),
+    .on_click(
+      cx.listener((this, _, _, cx) => {
+        this.count += 1
+        cx.notify()
+      }),
+    )
+    .child("加一"),
   )
   .into_any()
 }
 ```
 
-See [docs/TODO.md](docs/TODO.md) for the roadmap.
+![showcase 示例：侧栏、统计卡片、虚拟列表、混排文字](docs/images/showcase.png)
 
-## Packages
+## 特性
 
-- `scene`: geometry, colors, primitives (quad, shadow, monochrome sprite,
-  polychrome sprite, image), scene-wide opacity, draw-order batching,
-  recording and replaying primitives, the glyph atlas and the image registry
-  (pure MoonBit).
-- `ui`: `App`, entities, contexts and the effect queue; elements (`div`,
-  `text`, `styled_text`, `svg`, `canvas`, `img`, `view`, `component`,
-  `deferred`), cached views (`cached_view` replays the previous frame when
-  nothing changed; hover, press and scroll only redraw the view they belong
-  to), styles and opacity, animations (`with_animation`, easing functions),
-  virtual lists (`uniform_list` for equal rows, `list` for rows measured on
-  the fly), timers (`App::after`), input events, dragging, focus,
-  actions and keymaps; `TextInput`, `InputHandler` and the app clipboard;
-  `Window`, which lays out and paints an element tree into a `Scene` and
-  dispatches events.
-- `text`: font loading, shaping, rich text runs (per-run font family, weight,
-  italic and color), line wrapping, layout caches, caret ↔ offset mapping,
-  range bounds, underline / strikethrough, glyph rasterization into the atlas.
-- `markdown`: Markdown documents that can be appended to while streaming
-  (parsed with `moonbitstack/moonmd`, only the unsettled tail is re-parsed),
-  rendered as an element tree: headings, rich paragraphs, lists, task lists,
-  syntax-highlighted code blocks with a copy button, quotes, tables, inline
-  images (local files, or any source the caller resolves), clickable file
-  names in inline code; a whole document can be split into items for a
-  virtualized `list`.
-- `highlight`: syntax highlighting for 121 languages (via
-  `bobzhang/codemirror-lang`): language detection from paths and Markdown
-  fences, a small `Token` set with dark / light themes, and `Highlighter`,
-  which tokenizes lazily up to the lines being shown.
-- `vector`: `Path` builder and a raster cache that turns paths (via
-  `moon_zeno`) and SVG icons (via `Milky2018/svg`) into atlas masks drawn as
-  tinted sprites.
-- `icons`: Lucide icons (`icon(Plus)`), a pinned subset embedded as SVG
-  strings; ISC license in `icons/LICENSE`.
-- `image`: decodes PNG, JPEG, GIF, BMP and WebP (via Wuffs, `vendor/wuffs`)
-  into premultiplied RGBA with a mipmap chain for GPU sampling; decoding runs
-  as a background job.
-- `background`: C worker thread pool for background jobs, and message streams
-  fed by C threads. Jobs and stream producers run only C; `App::spawn_background`
-  and `App::listen` deliver results and messages on the main thread.
-- `process`: child processes: writes stdin, reads stdout and stderr line by
-  line on a C thread and delivers them as message streams.
-- `gpu`: wgpu pipelines; `Renderer` draws a `Scene` to a window,
-  `render_offscreen` draws it to RGBA bytes.
-- `platform`: macOS event loop: runs an `App` in a window, forwards input and
-  IME events, positions the IME candidate window, wires the system clipboard
-  and redraws when the window is dirty.
-- `vendor/chicle`: patched copy of `Milky2018/chicle` (workspace member, see
-  docs/TODO.md).
-- `vendor/window`: patched copy of `Milky2018/window` (`unmarkText` commits
-  the marked text instead of dropping it; `ControlFlow::WaitUntil` arms a
-  `CFRunLoopTimer` so timed redraws fire while the window is idle).
-- `vendor/moon_cosmic`: patched copy of `Milky2018/moon_cosmic`
-  (`Attrs::optical_size` drives the `opsz` axis in shaping and rasterization;
-  word wrapping splits words at UAX #14 break opportunities; shaping runs are
-  split where span attributes change, so bold and monospace spans get their
-  own font).
-- `vendor/wuffs`: unmodified Wuffs v0.4 single-file C release (see its
-  README for version and checksum).
-- `examples/showcase`: the demo views (component showcase, counter, todo)
-  shared by the examples.
-- `examples/hello_window`: shows the showcase in a window.
-- `examples/counter`: the M4 counter demo (mouse, key bindings, Tab focus).
-- `examples/todo`: the M5 todo demo (text input with pinyin IME, list, buttons).
-- `examples/snapshot`: renders a view offscreen and writes a BMP.
-- `examples/frame_bench`: per-frame element tree rebuild cost.
-- `examples/agent_chat`: chat with ACP agents (`omp --mode acp`) running as
-  child processes: dark three-column layout, threads grouped by project
-  folder, optional git worktree per thread, collapsible work log per turn,
-  changed-files card and a diff panel (turn / uncommitted / branch changes
-  from git snapshots), model / mode / permission pickers, `/` commands and
-  `@` file mentions, queued messages. Threads are saved to
-  `~/.agent-chat/state.json` and restored on restart (`session/load`);
-  agents of idle background threads exit and resume on demand.
-- `examples/text_bench`: text layout and rasterization benchmark.
+- **声明式元素树**：`div` 加链式样式，flexbox 布局（`chicle`），GPUI 式三阶段元素模型，可以自己实现元素。
+- **显式的状态管理**：实体加 `notify`，效果排队到最外层更新结束再处理，避免重入；支持观察、类型化事件和弱引用。
+- **输入**：
+  - 鼠标：命中测试分捕获和冒泡两个阶段，支持拖动和从访达拖入文件。
+  - 键盘：动作加按上下文生效的按键绑定，配合焦点和 Tab 切换。
+- **文字**：
+  - 排版：塑形，按 UAX #14 折行，富文本，单行截短，双向文字，彩色 emoji。
+  - 输入框：单行和多行，支持中文输入法的预编辑、撤销重做和剪贴板。
+- **大界面**：等高和不等高两种虚拟列表、滚动、缓存视图（没变化的子树沿用上一帧的绘制结果）、动画、定时器。
+- **图像**：
+  - 图片：PNG、JPEG、GIF、BMP、WebP，在后台线程解码。
+  - 矢量：SVG、矢量路径，以及 Lucide 图标。
+- **内容**：可以边接收边追加的 Markdown，121 种语言的语法高亮。
+- **系统集成**：
+  - 子进程，输出在后台线程逐行读取，交回主线程处理。
+  - 系统剪贴板（文字、图片、文件）、系统通知、Dock 角标。
+- **可测试**：不开窗口也能完整地布局、绘制、分发事件，离屏渲染出像素。
 
-## Run
+目前只支持 macOS。
+
+## 目录
+
+- [快速开始](#快速开始)
+- [核心概念](#核心概念)
+- [教程](#教程)
+  1. [计数器：状态和事件](#1-计数器状态和事件)
+  2. [布局与样式](#2-布局与样式)
+  3. [组件](#3-组件)
+  4. [视图之间通信](#4-视图之间通信)
+  5. [文本输入](#5-文本输入)
+  6. [键盘：动作、按键绑定和焦点](#6-键盘动作按键绑定和焦点)
+  7. [列表与滚动](#7-列表与滚动)
+  8. [图片、图标与自定义绘制](#8-图片图标与自定义绘制)
+  9. [动画与定时器](#9-动画与定时器)
+  10. [弹出层](#10-弹出层)
+  11. [子进程与后台任务](#11-子进程与后台任务)
+  12. [Markdown 与代码高亮](#12-markdown-与代码高亮)
+  13. [自定义元素](#13-自定义元素)
+  14. [测试与离屏渲染](#14-测试与离屏渲染)
+- [性能](#性能)
+- [包一览](#包一览)
+- [示例](#示例)
+- [开发](#开发)
+- [现状与路线](#现状与路线)
+
+## 快速开始
+
+### 环境要求
+
+- macOS。
+- MoonBit 工具链：用 `moon 0.1.20261126` 测试过。
+- Node.js：第一次构建时，`wgpu_mbt` 的预构建脚本用它下载 wgpu-native 静态库，所以需要联网。
+
+### 运行自带示例
+
+在仓库目录下：
 
 ```bash
-moon run examples/hello_window --target native
-moon run examples/counter --target native
-moon run examples/todo --target native
-moon run examples/snapshot --target native -- out.bmp 2 [showcase|counter|todo]
-moon run examples/frame_bench --target native --release
-moon run examples/text_bench --target native --release
-moon run examples/agent_chat --target native -- [dir...] [--prompt text]
-moon test --target native
+moon run examples/hello_window --target native   # 上面截图里的组件演示
+moon run examples/counter --target native        # 计数器：鼠标、按键绑定、Tab 切换焦点
+moon run examples/todo --target native           # 待办：输入框（支持拼音输入法）和列表
 ```
 
-Requires macOS. The first build downloads the pinned `wgpu-native` static
-library through the `wgpu_mbt` prebuild hook (needs Node.js).
+### 新建自己的项目
 
-The module is built as a workspace (`moon.work`) so that `vendor/chicle`,
-`vendor/window` and `vendor/moon_cosmic` replace the registry versions; built
-executables land under
-`_build/native/<mode>/build/local/gpui-mbt/examples/`.
+gpui-mbt 还没有发布到 mooncakes，需要通过工作区（`moon.work`）引用本地仓库。另外，仓库里有三个打过补丁的依赖（`vendor/` 下的 `chicle`、`window` 和 `moon_cosmic`），要一起加进工作区，替换注册表里的版本。不加的话，输入法提交文字、空闲时的定时重绘、粗体和等宽字体的切换都会出问题。
 
-Set `GPUI_MBT_TRACE_LATENCY=1` to print input-to-present latency statistics
-every 30 input frames.
+目录结构如下，把 gpui-mbt 和你的项目放在同一级：
+
+```text
+workspace/
+├── gpui-mbt/          # 本仓库
+└── my-app/
+    ├── moon.work
+    ├── moon.mod
+    └── main/
+        ├── moon.pkg
+        └── main.mbt
+```
+
+`my-app/moon.work`：
+
+```moonbit
+members = [
+  ".",
+  "../gpui-mbt",
+  "../gpui-mbt/vendor/chicle",
+  "../gpui-mbt/vendor/window",
+  "../gpui-mbt/vendor/moon_cosmic",
+]
+```
+
+`my-app/moon.mod`：
+
+```moonbit
+name = "demo/my-app"
+
+version = "0.1.0"
+
+preferred_target = "native"
+
+import {
+  "local/gpui-mbt@0.1.0",
+}
+```
+
+`my-app/main/moon.pkg`：
+
+```moonbit
+import {
+  "local/gpui-mbt/platform",
+  "local/gpui-mbt/scene",
+  "local/gpui-mbt/ui",
+}
+
+supported_targets = "native"
+
+pkgtype(kind: "executable")
+```
+
+`my-app/main/main.mbt`：
+
+```moonbit
+///|
+/// 根视图：一段问候语。
+struct Hello {
+  name : String
+}
+
+///|
+impl @ui.Render for Hello with fn render(self, _window, _cx) {
+  @ui.div()
+  .size_full()
+  .flex_col()
+  .items_center()
+  .justify_center()
+  .gap(8.0)
+  .bg(@scene.rgb(0xF8FAFCU))
+  .child(
+    @ui.div()
+    .text_size(28.0)
+    .font_weight(700)
+    .text_color(@scene.rgb(0x0F172AU))
+    .child("你好，\{self.name}"),
+  )
+  .child(
+    @ui.div()
+    .text_color(@scene.rgb(0x64748BU))
+    .child("这是 gpui-mbt 画出来的第一个窗口"),
+  )
+  .into_any()
+}
+
+///|
+fn main {
+  let app = @ui.App::new()
+  if app.text_system().load_system_fonts() == 0 {
+    println("没有找到系统字体，文字不会显示")
+  }
+  let options = @platform.WindowOptions::new(
+    title="Hello",
+    width=480.0,
+    height=320.0,
+  )
+  @platform.run(app, options, (window, app) => {
+    window.set_root(app.new_entity(_ => Hello::{ name: "MoonBit", }))
+  })
+}
+```
+
+运行：
+
+```bash
+cd my-app
+moon run main --target native
+```
+
+`moon run main` 只编译你的包和它依赖的包。如果在工作区根目录直接执行 `moon build`，gpui-mbt 自带的示例也会一起编译。
+
+程序的骨架就是上面这几步：
+
+1. 新建 `App`，并加载系统字体（不加载的话文字不会显示）。
+2. 用 `@platform.run` 打开窗口，进入 macOS 事件循环。
+3. 在回调里新建根视图的实体，交给 `window.set_root`。
+
+## 核心概念
+
+| 概念 | 说明 |
+|---|---|
+| `App` | 全局的状态容器：持有所有实体，以及按键绑定、剪贴板、定时器和后台任务 |
+| `Entity[T]` | 实体句柄。状态 `T` 由 `App` 持有：用 `read(app)` 读，用 `update(app, (state, cx) => ...)` 改 |
+| `Context[T]` | 更新实体时拿到的上下文。`notify`、`listener`、`handler`、`observe`、`subscribe`、`emit`、`after`、`listen`、`new_entity` 都在它上面 |
+| `Render` | 有状态的视图：实体的类型实现 `render(self, window, cx) -> AnyElement`，每次重画都会调用 |
+| `RenderOnce` | 无状态的组件：一个结构体渲染一次就丢弃，见[组件](#3-组件) |
+| 元素 | 每帧新建的界面节点，`div`、文字、`img`、`svg`、`canvas`、列表都是元素。实现了 `IntoElement` 的值都能放进 `child`，`String` 也可以 |
+| `Window` | 负责布局、绘制、命中测试、焦点和事件分发。`@platform.run` 把它接到真实窗口上；测试里可以直接 `Window::new(app)` |
+
+### 一帧是怎么画出来的
+
+```mermaid
+flowchart LR
+  A[输入事件<br/>定时器<br/>后台结果] --> B[在实体的更新里<br/>修改状态]
+  B -->|cx.notify| C[窗口标脏]
+  C --> D[Render::render<br/>生成元素树]
+  D --> E[request_layout<br/>flexbox 布局]
+  E --> F[prepaint<br/>定位、命中区域]
+  F --> G[paint<br/>写入 Scene]
+  G --> H[wgpu 合批绘制]
+```
+
+- 只有调用过 `notify` 的视图会重新 `render`。
+- 悬停、按下和滚动只重画它们所在的视图。
+- 用 `cached_view` 接入的子视图，没有变化时直接重放上一帧的绘制结果。
+
+### 三条规则
+
+1. **只在实体的更新里改状态。** 事件回调用 `cx.listener` 或 `cx.handler` 包一层，回调里拿到的 `this` 就是可变的状态；在实体外面改时用 `entity.update(app, ...)`。不要修改 `read` 读出来的值，那样改了也不会通知任何人。同一个实体的 `update` 不能嵌套，嵌套会直接中止程序。
+2. **改完状态调用 `cx.notify()`。** 忘了调用的话，画面不会变。
+3. **`render` 只描述界面。** 每一帧都可能调用它，所以不要在里面做 I/O 或重计算。耗时的事放进定时器、子进程或后台任务，结果回来以后再 `notify`。
+
+## 教程
+
+教程里的代码都可以照抄编译。用到哪个包，就在 `moon.pkg` 的 `import` 里加上，例如 `"local/gpui-mbt/icons"`。
+
+### 1. 计数器：状态和事件
+
+视图的状态就是结构体的字段：
+
+```moonbit
+///|
+/// 计数器：状态就是视图结构体自己的字段。
+struct Counter {
+  mut count : Int32
+}
+
+///|
+impl @ui.Render for Counter with fn render(self, _window, cx) {
+  @ui.div()
+  .size_full()
+  .flex_col()
+  .items_center()
+  .justify_center()
+  .gap(16.0)
+  .bg(@scene.rgb(0xF8FAFCU))
+  .text_color(@scene.rgb(0x0F172AU))
+  .child(@ui.div().text_size(48.0).font_weight(700).child("\{self.count}"))
+  .child(
+    @ui.div()
+    .id("increment") // 要响应点击的元素必须有 id
+    .px(16.0)
+    .py(8.0)
+    .rounded(8.0)
+    .bg(@scene.rgb(0x2563EBU))
+    .hover(s => s.bg(@scene.rgb(0x1D4ED8U)))
+    .active(s => s.bg(@scene.rgb(0x1E40AFU)))
+    .text_color(@scene.rgb(0xFFFFFFU))
+    .cursor_pointer()
+    .on_click(
+      cx.listener((this, _event, _window, cx) => {
+        this.count += 1
+        cx.notify() // 状态变了：重画这个视图
+      }),
+    )
+    .child("加一"),
+  )
+  .into_any()
+}
+```
+
+把[快速开始](#新建自己的项目)里的根视图换成 `app.new_entity(_ => Counter::{ count: 0 })` 就能运行。
+
+- `cx.listener(f)` 把 `f` 包装成元素能用的事件回调：事件到来时，在 `Counter` 的更新里调用 `f(this, event, window, cx)`。
+- `id` 在同一个父元素下要唯一。点击、拖动这类跨帧的交互靠它识别元素：按下和松开可能发生在不同的帧里。
+- `hover` 和 `active` 是交互状态下的外观覆盖，只能改底色和边框颜色。
+
+常用事件：
+
+| 方法 | 触发时机 |
+|---|---|
+| `on_click` | 左键在同一元素上按下又松开（需要 `id`）。`window.click_count()` 可以区分双击 |
+| `on_mouse_down(button, f)` / `on_mouse_up(button, f)` | 指定按键按下或松开 |
+| `on_mouse_move` / `on_scroll_wheel` | 鼠标移动、滚轮 |
+| `on_mouse_down_out` | 鼠标在元素外面按下，常用来关闭弹出层 |
+| `on_drag` | 按住拖动：`Start`、`Move`、`End`（需要 `id`） |
+| `on_drop` | 从访达拖进来的文件放到元素上；`drag_over` 设置文件经过时的外观 |
+| `on_key_down` / `on_action` / `capture_action` | 键盘，见[第 6 节](#6-键盘动作按键绑定和焦点) |
+
+鼠标事件分两个阶段：捕获阶段按绘制顺序调用，冒泡阶段反过来。在回调里调用 `window.stop_propagation()` 可以停止传递；`occlude()` 让元素挡住下层，下层元素不算悬停，也收不到冒泡上来的鼠标事件。
+
+### 2. 布局与样式
+
+尺寸单位是逻辑像素，数值都写成 `Float` 字面量（`16.0`）。颜色用 `@scene.rgb(0xRRGGBBU)` 或 `@scene.rgba(0xRRGGBBAAU)`，`.opacity(0.5)` 可以调透明度。
+
+`div` 默认是块级布局：子元素从上往下排，每个都占满宽度。调用 `flex_row()` 或 `flex_col()` 以后才是 flex 布局。下面这张成员卡片用到了最常见的几种写法：
+
+```moonbit
+///|
+/// 一张成员卡片：左边圆形头像，中间名字和角色，右边状态标签。
+fn member_card(
+  initial : String,
+  name : String,
+  role : String,
+  online : Bool,
+) -> @ui.Div {
+  let (badge_bg, badge_fg, badge) = if online {
+    (@scene.rgb(0xDCFCE7U), @scene.rgb(0x15803DU), "在线")
+  } else {
+    (@scene.rgb(0xF1F5F9U), @scene.rgb(0x64748BU), "离开")
+  }
+  @ui.div()
+  .flex_row()
+  .items_center()
+  .gap(12.0)
+  .p(16.0)
+  .rounded(12.0)
+  .bg(@scene.rgb(0xFFFFFFU))
+  .border(1.0)
+  .border_color(@scene.rgb(0xE2E8F0U))
+  .shadow_sm()
+  .child(
+    // 头像定宽定高，flex_none 保证它不被挤压
+    @ui.div()
+    .size(40.0)
+    .flex_none()
+    .rounded(20.0)
+    .flex_row()
+    .items_center()
+    .justify_center()
+    .bg(@scene.rgb(0xDBEAFEU))
+    .text_color(@scene.rgb(0x1D4ED8U))
+    .font_weight(600)
+    .child(initial),
+  )
+  .child(
+    // 中间一列占满剩下的宽度；min_w(0.0) 让它能缩窄，长名字才会被截短
+    @ui.div()
+    .flex_1()
+    .min_w(0.0)
+    .flex_col()
+    .child(@ui.div().font_weight(600).truncate().child(name))
+    .child(
+      @ui.div().text_size(12.0).text_color(@scene.rgb(0x64748BU)).child(role),
+    ),
+  )
+  .child(
+    @ui.div()
+    .px(8.0)
+    .py(2.0)
+    .rounded(10.0)
+    .bg(badge_bg)
+    .text_size(12.0)
+    .text_color(badge_fg)
+    .child(badge),
+  )
+}
+```
+
+样式方法速查：
+
+| 类别 | 方法 |
+|---|---|
+| 布局方式 | `flex_row`、`flex_col`、`flex_wrap`；`hidden()` 既不参与布局也不绘制 |
+| 对齐 | `items_start` / `items_center` / `items_end` / `items_stretch`，`justify_start` / `justify_center` / `justify_end` / `justify_between` / `justify_around`，`self_center` |
+| 伸缩 | `flex_1`、`flex_grow`、`flex_none` |
+| 尺寸 | `w`、`h`、`size`、`w_full`、`h_full`、`size_full`、`min_w`、`min_h`、`max_w`、`max_h` |
+| 间距 | `p`、`px`、`py`、`pt`、`pr`、`pb`、`pl`，`m`、`mx`、`my`、`mt`、`mb`、`ml_auto`，`gap`、`gap_x`、`gap_y` |
+| 定位 | `absolute()` 加上 `top`、`right`、`bottom`、`left`、`bottom_full`，相对父元素定位 |
+| 外观 | `bg`，`border`、`border_t` / `border_r` / `border_b` / `border_l`，`border_color`，`rounded`、`corner_radii`，`shadow_sm` / `shadow_md` / `shadow_lg`、`shadow`，`opacity` |
+| 文字（子元素继承） | `text_size`、`text_color`、`font_weight`、`font_family`、`line_height`、`italic`、`underline`、`line_through`、`truncate` |
+| 溢出 | `overflow_hidden`、`overflow_y_scroll(scroll)` |
+| 交互状态 | `hover`、`active`、`focus`、`drag_over`：只能改 `bg` 和 `border_color` |
+| 光标 | `cursor_pointer`、`cursor(...)` |
+
+几个容易踩的地方：
+
+- **边框颜色默认透明。** 只写 `border(1.0)` 什么也画不出来，要同时写 `border_color`。
+- **flex 子项的最小尺寸默认是内容的尺寸。** 想让中间一列能缩窄、让文字截短，或者让一个子项在内部滚动，要给它加 `min_w(0.0)` 或 `min_h(0.0)`。
+- **块级容器里的子元素会占满整行。** 按钮想按内容定宽时，把它放进 `flex_row()` 的容器里。
+- **文字样式会向下继承。** 在外层写一次 `text_color`，里面的文字都会用这个颜色。
+
+### 3. 组件
+
+界面可以按三种粒度拆分：
+
+| 写法 | 适用场景 |
+|---|---|
+| 返回 `@ui.Div` 的普通函数 | 没有状态的片段，最简单，比如上面的 `member_card` |
+| 实现 `RenderOnce` 的结构体，用 `@ui.component(...)` 放进树里 | 没有状态的组件，属性写成字段；渲染时还能拿到 `Window` 和 `App` |
+| 实现 `Render` 的实体 | 有自己状态的视图，比如输入框、列表、面板 |
+
+`RenderOnce` 组件的回调也写成字段，由使用它的视图传进来：
+
+```moonbit
+///|
+/// 按钮组件：属性是结构体的字段，点击回调也是一个字段。
+struct Button {
+  id : String
+  label : String
+  primary : Bool
+  on_click : (@ui.ClickEvent, @ui.Window, @ui.App) -> Unit
+}
+
+///|
+impl @ui.RenderOnce for Button with fn render(self, _window, _app) {
+  let button = @ui.div()
+    .id(self.id)
+    .px(14.0)
+    .py(7.0)
+    .rounded(8.0)
+    .font_weight(600)
+    .cursor_pointer()
+    .on_click(self.on_click)
+    .child(self.label)
+  if self.primary {
+    button
+    .bg(@scene.rgb(0x2563EBU))
+    .hover(s => s.bg(@scene.rgb(0x1D4ED8U)))
+    .text_color(@scene.rgb(0xFFFFFFU))
+    .into_any()
+  } else {
+    button
+    .bg(@scene.rgb(0xFFFFFFU))
+    .border(1.0)
+    .border_color(@scene.rgb(0xCBD5E1U))
+    .hover(s => s.bg(@scene.rgb(0xF8FAFCU)))
+    .into_any()
+  }
+}
+
+///|
+/// 用到按钮组件的视图。
+struct Dialog {
+  mut answer : String
+}
+
+///|
+impl @ui.Render for Dialog with fn render(self, _window, cx) {
+  @ui.div()
+  .size_full()
+  .flex_col()
+  .gap(16.0)
+  .p(24.0)
+  .child("保存修改吗？\{self.answer}")
+  .child(
+    @ui.div()
+    .flex_row()
+    .gap(8.0)
+    .child(
+      @ui.component(Button::{
+        id: "cancel",
+        label: "取消",
+        primary: false,
+        on_click: cx.listener((this, _, _, cx) => {
+          this.answer = "已取消"
+          cx.notify()
+        }),
+      }),
+    )
+    .child(
+      @ui.component(Button::{
+        id: "save",
+        label: "保存",
+        primary: true,
+        on_click: cx.listener((this, _, _, cx) => {
+          this.answer = "已保存"
+          cx.notify()
+        }),
+      }),
+    ),
+  )
+  .into_any()
+}
+```
+
+有状态的子视图是另一个实体：父视图在字段里持有它的 `Entity`，渲染时直接 `.child(entity)`，或者写成 `@ui.view(entity)`。子视图 `notify` 的时候，只有它自己重新 `render`。
+
+#### 缓存视图
+
+如果一块界面很大、又不常变化（比如侧栏和设置面板），可以用 `cached_view` 接入：
+
+```moonbit
+.child(@ui.cached_view(self.sidebar, @ui.div().w(240.0).flex_none().style()))
+```
+
+只要这个视图没有 `notify`，并且位置、尺寸、继承来的样式都没变，就直接重放上一帧录下的图元、命中区域和事件监听，不再调用 `render`，也不再布局。
+
+使用时要注意两点：
+
+- 第二个参数必须不靠内容就能定出尺寸（定宽、`flex_1()` 等），视图的根元素一般用 `size_full()` 撑满。
+- 没播完的动画会让所在的缓存视图每帧重画，所以不要把动画放在大块的缓存视图里。
+
+### 4. 视图之间通信
+
+有两种机制：
+
+- **观察（observe）**：被观察的实体每次 `notify`，观察者都会收到回调。适合“对方变了，我跟着更新”。
+- **事件（EventEmitter）**：发出类型化的事件，订阅者在自己的更新里处理。适合“发生了什么事”。
+
+观察的例子：一个搜索框，观察输入框的变化来筛选列表。
+
+```moonbit
+///|
+/// 带搜索框的列表：输入框是一个子实体，观察它就能拿到最新的文字。
+struct Search {
+  input : @ui.Entity[@ui.TextInput]
+  items : Array[String]
+  mut query : String
+}
+
+///|
+fn Search::new(cx : @ui.Context[Search]) -> Search {
+  let input = cx.new_entity(cx => {
+    @ui.TextInput::new(cx, placeholder="搜索水果")
+  })
+  // 输入框的内容或光标一变就会 notify：在本实体的更新里重新筛选
+  cx.observe(input, (this, input, cx) => {
+    this.query = input.read(cx.app()).text().trim().to_owned()
+    cx.notify()
+  })
+  |> ignore
+  {
+    input,
+    items: ["苹果", "香蕉", "橙子", "葡萄", "菠萝"],
+    query: "",
+  }
+}
+
+///|
+impl @ui.Render for Search with fn render(self, window, cx) {
+  // 打开就能输入：还没有元素获得焦点时，把焦点交给输入框
+  if window.focused_id() is None {
+    self.input.read(cx.app()).focus_handle().focus(window)
+  }
+  let list = @ui.div().flex_col().gap(4.0)
+  for item in self.items {
+    if self.query.is_empty() || item.contains(self.query) {
+      list.child(@ui.div().px(8.0).py(4.0).child(item)) |> ignore
+    }
+  }
+  @ui.div()
+  .size_full()
+  .flex_col()
+  .gap(12.0)
+  .p(16.0)
+  .child(self.input) // 子实体直接当子元素放进来
+  .child(list)
+  .into_any()
+}
+```
+
+根视图用 `app.new_entity(Search::new)` 创建。
+
+事件的例子：颜色选择器发出 `Picked`，设置页订阅它。
+
+```moonbit
+///|
+/// 颜色选择器发出的事件。
+enum PickerEvent {
+  Picked(String)
+}
+
+///|
+struct Picker {
+  events : @ui.EventEmitter[PickerEvent]
+  colors : Array[String]
+}
+
+///|
+impl @ui.Render for Picker with fn render(self, _window, cx) {
+  let row = @ui.div().flex_row().gap(8.0)
+  for color in self.colors {
+    row.child(
+      @ui.div()
+      .id(color)
+      .px(10.0)
+      .py(4.0)
+      .rounded(6.0)
+      .border(1.0)
+      .border_color(@scene.rgb(0xCBD5E1U)) // 边框颜色默认透明，要显式给
+      .cursor_pointer()
+      .on_click(
+        cx.listener((this, _, _, cx) => cx.emit(this.events, Picked(color))),
+      )
+      .child(color),
+    )
+    |> ignore
+  }
+  row.into_any()
+}
+
+///|
+/// 父视图：持有选择器，订阅它的事件。
+struct Settings {
+  picker : @ui.Entity[Picker]
+  mut theme : String
+}
+
+///|
+fn Settings::new(cx : @ui.Context[Settings]) -> Settings {
+  let picker = cx.new_entity(_ => Picker::{
+    events: @ui.EventEmitter::new(),
+    colors: ["蓝", "绿", "橙"],
+  })
+  cx.subscribe(picker.read(cx.app()).events, (this, event, cx) => {
+    match event {
+      Picked(color) => this.theme = color
+    }
+    cx.notify()
+  })
+  |> ignore
+  { picker, theme: "蓝", }
+}
+
+///|
+impl @ui.Render for Settings with fn render(self, _window, _cx) {
+  @ui.div()
+  .flex_col()
+  .gap(12.0)
+  .p(16.0)
+  .child("当前主题：\{self.theme}")
+  .child(self.picker)
+  .into_any()
+}
+```
+
+几个相关的细节：
+
+- `observe` 和 `subscribe` 返回 `Subscription`。通过 `Context` 建立的订阅会在实体释放时自动取消，需要提前取消时调用 `unsubscribe()`。
+- `notify` 和 `emit` 不会立刻调用回调，而是先排队，等最外层的更新结束后统一处理。所以回调里看到的状态是完整的，不会是改到一半的。
+- 在异步回调里引用别的实体，用 `entity.downgrade()` 拿到弱引用，用的时候再 `upgrade()`，避免循环持有。`app.release(entity)` 可以主动释放实体。
+
+### 5. 文本输入
+
+`TextInput` 本身就是一个实体：
+
+- 光标按字形簇移动，支持鼠标拖选、双击选词、三击全选。
+- 撤销和重做。
+- 剪贴板。
+- 中文输入法的预编辑（带下划线的拼音）。
+
+默认按键按 macOS 的习惯，`App::new` 会自动登记：
+
+| 按键 | 作用 |
+|---|---|
+| `cmd-z`、`cmd-shift-z` | 撤销、重做 |
+| `cmd-a`、`cmd-c`、`cmd-x`、`cmd-v` | 全选、复制、剪切、粘贴 |
+| `alt-left`、`alt-right` | 按词移动光标 |
+| `alt-backspace`、`cmd-backspace` | 删除一个词、删除到行首 |
+| `shift-enter`、`alt-enter` | 多行输入框里换行 |
+
+**回车不归输入框管。** 外层视图自己绑定回车，比如发送消息：
+
+```moonbit
+///|
+/// 动作：有名字的命令，和具体按键无关。
+let save : @ui.Action = @ui.action("editor::save")
+
+///|
+let send : @ui.Action = @ui.action("editor::send")
+
+///|
+/// 按键绑定：只在焦点位于 `key_context("Editor")` 的元素里时生效。
+fn bind_editor_keys(app : @ui.App) -> Unit {
+  app.bind_keys([
+    @ui.KeyBinding::new("cmd-s", save, context="Editor"),
+    @ui.KeyBinding::new("enter", send, context="Editor"),
+  ])
+}
+
+///|
+struct Editor {
+  input : @ui.Entity[@ui.TextInput]
+  sent : Array[String]
+  mut saved : Int32
+}
+
+///|
+fn Editor::new(cx : @ui.Context[Editor]) -> Editor {
+  {
+    input: cx.new_entity(cx => {
+      @ui.TextInput::new(
+        cx,
+        placeholder="回车发送，Shift+回车换行",
+        multiline=true,
+        max_lines=6,
+      )
+    }),
+    sent: [],
+    saved: 0,
+  }
+}
+
+///|
+fn Editor::send(self : Editor, cx : @ui.Context[Editor]) -> Unit {
+  let app = cx.app()
+  let text = self.input.read(app).text().trim().to_owned()
+  guard !text.is_empty() else { return }
+  self.sent.push(text)
+  self.input.update(app, (input, cx) => input.set_text("", cx))
+  cx.notify()
+}
+
+///|
+impl @ui.Render for Editor with fn render(self, window, cx) {
+  if window.focused_id() is None {
+    self.input.read(cx.app()).focus_handle().focus(window)
+  }
+  let history = @ui.div().flex_1().flex_col().gap(4.0)
+  for text in self.sent {
+    history.child(text) |> ignore
+  }
+  @ui.div()
+  .size_full()
+  .flex_col()
+  .gap(12.0)
+  .p(16.0)
+  .key_context("Editor")
+  .on_action(
+    save,
+    cx.handler((this, _window, cx) => {
+      this.saved += 1
+      cx.notify()
+    }),
+  )
+  .on_action(send, cx.handler((this, _window, cx) => this.send(cx)))
+  .child(history)
+  .child(self.input)
+  .child(
+    @ui.div()
+    .text_size(12.0)
+    .text_color(@scene.rgb(0x64748BU))
+    .child("已保存 \{self.saved} 次"),
+  )
+  .into_any()
+}
+```
+
+在 `main` 里先调用 `bind_editor_keys(app)` 登记按键，再打开窗口。
+
+- `multiline=true` 时，输入框按宽度折行，高度随行数增加；超过 `max_lines` 行以后在框内滚动。
+- 外观用 `TextInputStyle` 定制，例如 `{ ..@ui.TextInputStyle::default(), corner_radius: 10.0 }`，在创建时传进去，或者之后调用 `set_style`。
+- `set_key_context` 给输入框本身再加一个按键上下文，适合让菜单的上下键在输入框里也能生效。
+
+### 6. 键盘：动作、按键绑定和焦点
+
+上一节的 `Editor` 用到了键盘的全部机制：
+
+- **动作（`Action`）**：一个有名字的命令，用 `@ui.action("editor::save")` 定义。
+- **按键绑定**：用 `app.bind_keys` 把按键映射到动作，可以用 `context` 限定生效的范围。
+- **按键上下文**：元素用 `.key_context("Editor")` 声明。只有焦点在这个元素里面时，带这个上下文的绑定才生效。
+- **处理动作**：元素用 `.on_action(action, cx.handler(...))` 处理动作。`cx.handler` 和 `cx.listener` 一样，只是回调没有事件参数。
+
+按键描述的写法是 `修饰键-键名`，例如 `cmd-shift-z`：
+
+- 修饰键：`ctrl`（或 `control`）、`alt`（或 `option`）、`shift`、`cmd`（或 `super`、`platform`）。
+- 键名：小写字母和符号，以及 `enter`、`tab`、`escape`、`backspace`、`delete`、`space`、`left`、`right`、`up`、`down`、`home`、`end`、`pageup`、`pagedown`。
+- 绑定也可以直接写输入出来的字符，比如 `+`，这时忽略 Shift。
+
+按下一个键以后，按下面的顺序分发：
+
+1. **找绑定。** 找出匹配这个键、并且上下文在**焦点路径**（从获得焦点的元素到根元素的那一串元素）上的绑定。上下文所在的元素离焦点越近，绑定越优先；同等时后登记的优先；没写上下文的绑定优先级最低。
+2. **分发动作。** 依次把这些动作交给焦点路径上第一个用 `on_action` 登记了它的元素，有元素处理就停下。在这之前，`capture_action` 从外向内先调用一遍，回调里调用 `window.stop_propagation()` 就把动作拦下了。agent_chat 就是用它在输入框处理粘贴之前，先检查剪贴板里有没有图片。
+3. **兜底。** 如果没有元素处理，`on_key_down` 从焦点向外冒泡；然后 Tab / Shift+Tab 在可停靠的焦点之间切换；最后，可打印的字符交给获得焦点的输入框。
+
+焦点由 `FocusHandle` 表示：
+
+- 元素用 `track_focus(handle)` 和它关联，鼠标按下时获得焦点。
+- `tab_stop(true)` 让它参与 Tab 切换，顺序就是绘制顺序。
+- `focus(...)` 设置获得焦点时的外观。
+
+```moonbit
+///|
+/// 焦点和 Tab：两个能用 Tab 切换的方块，获得焦点时描边变蓝。
+struct Tiles {
+  first : @ui.FocusHandle
+  second : @ui.FocusHandle
+}
+
+///|
+fn Tiles::new(cx : @ui.Context[Tiles]) -> Tiles {
+  {
+    first: cx.focus_handle().tab_stop(true),
+    second: cx.focus_handle().tab_stop(true),
+  }
+}
+
+///|
+fn tile(label : String, focus : @ui.FocusHandle) -> @ui.Div {
+  @ui.div()
+  .size(80.0)
+  .flex_row()
+  .items_center()
+  .justify_center()
+  .rounded(8.0)
+  .border(2.0)
+  .border_color(@scene.rgb(0xE2E8F0U))
+  .focus(s => s.border_color(@scene.rgb(0x2563EBU)))
+  .track_focus(focus)
+  .child(label)
+}
+
+///|
+impl @ui.Render for Tiles with fn render(self, _window, _cx) {
+  @ui.div()
+  .flex_row()
+  .gap(12.0)
+  .p(16.0)
+  .child(tile("一", self.first))
+  .child(tile("二", self.second))
+  .into_any()
+}
+```
+
+还没有元素获得焦点时，按键只到根节点，带上下文的绑定都不会生效。所以像前面几个例子那样，在第一次 `render` 时把焦点交给合适的元素。
+
+### 7. 列表与滚动
+
+内容不多时，给容器加 `overflow_y_scroll`：
+
+```moonbit
+///|
+/// 内容不多时，普通的 div 加 overflow_y_scroll 就能滚动。
+fn notes(scroll : @ui.ScrollHandle, items : Array[String]) -> @ui.Div {
+  let column = @ui.div()
+    .flex_1()
+    .min_h(0.0) // 不清零的话，flex 子项会被内容撑高，滚不起来
+    .flex_col()
+    .gap(8.0)
+    .overflow_y_scroll(scroll)
+  for item in items {
+    column.child(item) |> ignore
+  }
+  column
+}
+```
+
+`ScrollHandle` 保存滚动位置，必须放在视图的状态里跨帧保留，不能每帧新建。代码里可以用 `scroll_to`、`scroll_by` 控制滚动。
+
+条目很多时用虚拟列表：每帧只构建看得见的那部分。
+
+**等高的行用 `uniform_list`**，比如一万行日志：
+
+```moonbit
+///|
+/// 一万行日志：每行一样高，用 uniform_list，每帧只构建看得见的几十行。
+struct Logs {
+  lines : Array[String]
+  scroll : @ui.ScrollHandle
+}
+
+///|
+impl @ui.Render for Logs with fn render(self, _window, _cx) {
+  @ui.div().size_full().font_family("monospace").text_size(12.0)
+  |> @ui.uniform_list(self.scroll, self.lines.length(), 20.0, (start, end) => {
+    Array::makei(end - start, i => {
+      @ui.div().px(8.0).child(self.lines[start + i])
+    })
+  })
+}
+```
+
+**高度不一的条目用 `list`**。它按列表的宽度逐项测量高度，高度不用事先知道，也可以随时变化：
+
+```moonbit
+///|
+/// 聊天记录：每条高度不一，用 list；Bottom 对齐时滚到底后跟着新消息走。
+struct Messages {
+  messages : Array[String]
+  list : @ui.ListState
+}
+
+///|
+fn Messages::new() -> Messages {
+  { messages: [], list: @ui.ListState::new(0, alignment=Bottom), }
+}
+
+///|
+fn Messages::push(
+  self : Messages,
+  text : String,
+  cx : @ui.Context[Messages],
+) -> Unit {
+  self.messages.push(text)
+  self.list.set_count(self.messages.length()) // 项数变了要告诉列表
+  cx.notify()
+}
+
+///|
+impl @ui.Render for Messages with fn render(self, _window, _cx) {
+  @ui.list(self.list, @ui.div().size_full().style(), i => {
+    @ui.div().px(16.0).py(8.0).child(self.messages[i])
+  })
+}
+```
+
+- `list` 的第二个参数决定列表本身占多大，必须不靠内容就能定出尺寸，比如 `div().flex_1().min_h(0.0).style()`。
+- 在末尾增删条目时调用 `set_count`，已有的条目沿用测好的高度；内容整个换掉时调用 `reset`。
+- `Bottom` 对齐的列表在滚到底以后会跟着新内容走，适合聊天和日志。
+- `scroll_to_item` 和 `scroll_to_end` 用来跳转。
+
+### 8. 图片、图标与自定义绘制
+
+```moonbit
+///|
+/// 图片、图标、SVG 和画布。
+fn media_row(photo : String) -> @ui.Div {
+  @ui.div()
+  .flex_row()
+  .items_center()
+  .gap(12.0)
+  .child(
+    // 图片在后台线程解码，解完之前显示 loading，解不出来显示 fallback
+    @ui.img(File(photo))
+    .size(64.0)
+    .object_fit(Cover)
+    .rounded(8.0)
+    .loading(@ui.div().size(64.0).rounded(8.0).bg(@scene.rgb(0xE2E8F0U)))
+    .fallback(@ui.div().size(64.0).child("无图")),
+  )
+  .child(@icons.icon(Plus).size(20.0).text_color(@scene.rgb(0x2563EBU)))
+  .child(@ui.svg(star_svg).size(20.0).text_color(@scene.rgb(0xF59E0BU)))
+  .child(sparkline([3.0, 5.0, 4.0, 7.0, 6.0, 9.0], @scene.rgb(0x16A34AU)))
+}
+
+///|
+let star_svg : String =
+  #|<svg viewBox="0 0 24 24"><path d="M12 2l3 7h7l-5.5 4.5L18.5 21 12 16.5 5.5 21l2-7.5L2 9h7z"/></svg>
+
+///|
+/// 折线图：在画布里用矢量路径描边。
+fn sparkline(values : Array[Float], color : @scene.Rgba) -> @ui.Canvas {
+  @ui.canvas((bounds, window) => {
+    guard values.length() >= 2 else { return }
+    let mut low = values[0]
+    let mut high = values[0]
+    for v in values {
+      low = low.min(v)
+      high = high.max(v)
+    }
+    let range = if high > low { high - low } else { 1.0 }
+    let step = bounds.width / Float::from_int(values.length() - 1)
+    let path = @vector.Path::new()
+    for i, v in values {
+      let x = step * Float::from_int(i)
+      let y = bounds.height * (1.0 - (v - low) / range)
+      if i == 0 {
+        path.move_to(x, y) |> ignore
+      } else {
+        path.line_to(x, y) |> ignore
+      }
+    }
+    window.paint_path(
+      path,
+      bounds.x,
+      bounds.y,
+      color,
+      style=@vector.PathStyle::stroke(2.0),
+    )
+  })
+  .w(72.0)
+  .h(28.0)
+}
+```
+
+这段代码需要导入 `local/gpui-mbt/icons` 和 `local/gpui-mbt/vector`。
+
+**图片来源（`ImageSource`）**：
+
+- `File(path)`：文件路径。
+- `Data(key~, bytes~)`：内存里的编码数据。
+- `Rgba(key~, width~, height~, pixels~)`：程序生成的像素，逐行紧密排列的 RGBA8。
+
+同一窗口里 `key` 相同的图片只解码一次。`object_fit` 可以取 `Fill`、`Contain`、`Cover`、`ScaleDown`、`None`；`shrink_to_fit()` 在图片比容器宽时按比例缩小，窄的不放大。
+
+**图标和 SVG**：
+
+- `@icons.icon(名字)` 是内置的 Lucide 图标，可用的名字见 `icons/pkg.generated.mbti`。
+- `@ui.svg(源码)` 可以画任意 SVG。
+- 两者都按 alpha 通道着色，颜色用 `text_color` 设置。矢量图按设备像素光栅化，并且有缓存。
+
+**画布**：`@ui.canvas` 在布局给定的 `bounds` 里自己画，可以用 `window` 上的这些方法：
+
+- `paint_quad`（矩形，可带边框和圆角）、`paint_shadow`；
+- `paint_path`（填充或描边）、`paint_svg`、`paint_image`；
+- `paint_text`、`paint_underline`（可以画波浪线）；
+- `with_content_mask`（裁剪）、`with_opacity`（不透明度）。
+
+### 9. 动画与定时器
+
+`with_animation` 每帧按进度 `t`（0 到 1，已经过缓动）调用一次动画函数，画出它返回的元素：
+
+```moonbit
+///|
+/// 提示条：显示两秒后自动消失，出现时淡入。
+struct Toast {
+  mut text : String?
+  mut timer : @ui.Timer?
+}
+
+///|
+fn Toast::show(self : Toast, text : String, cx : @ui.Context[Toast]) -> Unit {
+  self.text = Some(text)
+  // 连续显示时，取消上一个还没到点的定时器
+  if self.timer is Some(timer) {
+    timer.cancel()
+  }
+  self.timer = Some(
+    cx.after(2000.0, (this, cx) => {
+      this.text = None
+      cx.notify()
+    }),
+  )
+  cx.notify()
+}
+
+///|
+impl @ui.Render for Toast with fn render(self, _window, _cx) {
+  let root = @ui.div()
+    .size_full()
+    .flex_col()
+    .justify_end()
+    .items_center()
+    .p(24.0)
+  if self.text is Some(text) {
+    root.child(
+      @ui.div()
+      .px(16.0)
+      .py(8.0)
+      .rounded(8.0)
+      .bg(@scene.rgb(0x0F172AU))
+      .text_color(@scene.rgb(0xFFFFFFU))
+      .child(text)
+      |> @ui.with_animation(
+        "toast-in",
+        @ui.Animation::new(250.0).with_easing(@ui.ease_out_quint),
+        (toast, t) => toast.opacity(t),
+      ),
+    )
+    |> ignore
+  }
+  root.into_any()
+}
+
+///|
+/// 一直在呼吸的状态点。
+fn live_dot() -> @ui.AnyElement {
+  @ui.div().size(8.0).rounded(4.0).bg(@scene.rgb(0x22C55EU))
+  |> @ui.with_animation(
+    "live-dot",
+    @ui.Animation::new(1600.0)
+    .repeat()
+    .with_easing(@ui.pulsating_between(0.3, 1.0)),
+    (dot, t) => dot.opacity(t),
+  )
+}
+```
+
+**动画**：
+
+- 第二个参数是动画的 `id`，接在父元素的编号路径后面，用来跨帧记住动画开始的时间。某一帧没画到它，下次出现时会从头播放。
+- `Animation::new(毫秒)` 默认只播一次，`repeat()` 改成循环播放。
+- 缓动函数有 `linear`、`quadratic`、`ease_in_out`、`ease_out_quint`、`bounce(...)`、`pulsating_between(min, max)`。
+- `with_animations` 按顺序播放几段动画。
+
+**定时器**：
+
+- `cx.after(毫秒, 回调)` 到点后在本实体的更新里调用回调，实体已经释放的话就不调用。
+- 它返回 `Timer`，可以 `cancel()`。
+- 光标闪烁这类定时重绘由框架自己安排，空闲时不会占用 CPU。
+
+### 10. 弹出层
+
+下拉菜单、右键菜单和提示框要画在其它元素上面，并且不能被祖先元素裁剪。用 `deferred` 包住它就行：它的位置仍然按布局计算，但是等整棵树画完以后才画，命中区域也在最上层。
+
+```moonbit
+///|
+/// 下拉菜单：菜单用 deferred 画在最上层，点菜单外面时关闭。
+struct Menu {
+  mut open : Bool
+  mut picked : String
+}
+
+///|
+impl @ui.Render for Menu with fn render(self, _window, cx) {
+  let anchor = @ui.div() // 菜单相对它定位
+  .child(
+    @ui.div()
+    .id("menu-button")
+    .px(12.0)
+    .py(6.0)
+    .rounded(6.0)
+    .border(1.0)
+    .border_color(@scene.rgb(0xCBD5E1U))
+    .cursor_pointer()
+    .on_click(
+      cx.listener((this, _, _, cx) => {
+        this.open = !this.open
+        cx.notify()
+      }),
+    )
+    .child("排序：\{self.picked}"),
+  )
+  if self.open {
+    let menu = @ui.div()
+      .absolute()
+      .top(36.0)
+      .left(0.0)
+      .w(160.0)
+      .flex_col()
+      .p(4.0)
+      .rounded(8.0)
+      .bg(@scene.rgb(0xFFFFFFU))
+      .shadow_md()
+      .occlude() // 挡住下层：鼠标在菜单上时，下面的元素不算悬停
+      .on_mouse_down_out(
+        cx.listener((this, _, window, cx) => {
+          this.open = false
+          window.stop_propagation() // 这次按下只用来关菜单
+          cx.notify()
+        }),
+      )
+    for option in ["名称", "时间", "大小"] {
+      menu.child(
+        @ui.div()
+        .id(option)
+        .px(8.0)
+        .py(6.0)
+        .rounded(4.0)
+        .hover(s => s.bg(@scene.rgb(0xF1F5F9U)))
+        .on_click(
+          cx.listener((this, _, _, cx) => {
+            this.picked = option
+            this.open = false
+            cx.notify()
+          }),
+        )
+        .child(option),
+      )
+      |> ignore
+    }
+    anchor.child(@ui.deferred(menu)) |> ignore
+  }
+  // 横向 flex 里按钮按内容定宽；块级容器里它会占满整行
+  @ui.div()
+  .size_full()
+  .flex_row()
+  .items_start()
+  .p(16.0)
+  .child(anchor)
+  .into_any()
+}
+```
+
+`on_mouse_down_out` 里的 `stop_propagation()` 很重要：没有它的话，点击打开菜单的按钮时，菜单会先被关掉，然后又被这次点击重新打开。
+
+### 11. 子进程与后台任务
+
+MoonBit 代码都在主线程上运行。需要等待的事情交给后台线程，结果再回到主线程。
+
+**子进程**：`@process.spawn` 启动程序，标准输出和标准错误在后台线程上按行读取，每一行在主线程的一次更新里交给回调：
+
+```moonbit
+///|
+/// 运行一个命令，把输出逐行显示出来。
+struct Runner {
+  cwd : String
+  lines : Array[String]
+}
+
+///|
+fn Runner::run(
+  self : Runner,
+  program : String,
+  args : Array[String],
+  cx : @ui.Context[Runner],
+) -> Unit {
+  let child = @process.spawn(program, args, cwd=self.cwd) catch {
+    @process.ProcessError(message) => {
+      self.lines.push("启动失败：\{message}")
+      cx.notify()
+      return
+    }
+  }
+  child.close_stdin() // 不需要往标准输入写东西
+  // 子进程的输出在后台线程上读，每一行在主线程的一次更新里交给回调
+  cx.listen(
+    child.stdout(),
+    (this, line, cx) => {
+      this.lines.push(@utf8.decode_lossy(line))
+      cx.notify()
+    },
+    on_finished=(this, code, cx) => {
+      this.lines.push("退出状态 \{code}")
+      cx.notify()
+    },
+  )
+}
+
+///|
+impl @ui.Render for Runner with fn render(self, _window, _cx) {
+  let column = @ui.div().size_full().flex_col().p(12.0).font_family("monospace")
+  for line in self.lines {
+    column.child(line) |> ignore
+  }
+  column.into_any()
+}
+```
+
+这段代码需要导入 `local/gpui-mbt/process` 和 `moonbitlang/core/encoding/utf8`。
+
+- 程序名里不含 `/` 时按 `PATH` 查找。从访达打开的程序拿不到 shell 里配置的 `PATH`，agent_chat 的 `main.mbt` 演示了怎么从登录 shell 取。
+- `write_line` 往标准输入写一行。写入在后台线程进行，不会阻塞界面，可以用来跑行协议，比如 JSON-RPC。
+- `kill()` 向子进程所在的进程组发送 SIGTERM，它启动的子进程也会一起结束。
+- 结束码：正常退出时是退出码，被信号终止时是 128 加信号编号。
+
+**后台任务**：`cx.spawn_background(job, 回调)` 把任务交给 C 线程池，完成后在主线程调用回调；返回的 `BackgroundTask` 可以 `cancel()`。
+
+- 任务必须由 C 代码创建，工作线程上不执行 MoonBit 代码。内置的任务有图片解码（`@image.decode_file_job` 等），`img` 元素在内部用的就是它。
+- 纯 MoonBit 的重计算，目前只能在主线程上分段做，或者放进子进程。
+
+### 12. Markdown 与代码高亮
+
+`@markdown.Markdown` 适合流式到来的文本。每次追加时，已经定型的块不再解析，只重新解析末尾还没写完的那一块：
+
+```moonbit
+///|
+/// 流式到来的回答：文字一段段追加，只重新解析还没写完的最后一块。
+struct Answer {
+  doc : @markdown.Markdown
+}
+
+///|
+fn Answer::receive(
+  self : Answer,
+  chunk : String,
+  cx : @ui.Context[Answer],
+) -> Unit {
+  self.doc.append(chunk)
+  cx.notify()
+}
+
+///|
+impl @ui.Render for Answer with fn render(self, _window, _cx) {
+  @ui.div()
+  .size_full()
+  .p(16.0)
+  .child(self.doc.render(@markdown.MarkdownStyle::default()))
+  .into_any()
+}
+```
+
+支持标题、段落里的富文本、列表、任务列表、带复制按钮的高亮代码块、引用、表格和图片。
+
+`render` 还有这些可选参数：
+
+- `on_link`：点击链接时调用。
+- `syntax`：代码块的配色。
+- `base_dir`：相对路径图片的基准目录；`resolve_image`：自己决定网络图片等的来源。
+- `is_file_ref` 和 `on_file_ref`：把行内代码里的文件名变成可点击的链接。
+
+文档很长时，用 `item_count()` 和 `render_item(i, ...)` 配合虚拟列表 `list`，每帧只渲染看得见的块。
+
+代码高亮用 `@highlight`：
+
+```moonbit
+///|
+/// 一段代码按文件名认出语言后上色；不认识的语言原样显示。
+fn code_view(path : String, source : String) -> @ui.Div {
+  let block = @ui.div().p(12.0).font_family("monospace").text_size(13.0)
+  let highlighter = match @highlight.language_for_path(path) {
+    Some(language) => @highlight.Highlighter::new(language, source)
+    None => None
+  }
+  match highlighter {
+    Some(h) => block.child(h.styled_text(@highlight.Theme::light()))
+    None => block.child(source)
+  }
+}
+```
+
+- `Highlighter` 是惰性的：只计算到被请求的那一行，并且缓存结果。长文件配合 `uniform_list` 逐行调用 `styled_line(i, theme)`。
+- `language_for_fence` 从 Markdown 代码块的围栏信息识别语言。
+- 配色有 `Theme::dark()`（GitHub Dark）和 `Theme::light()`，也可以用 `Theme::new` 自定义。
+
+### 13. 自定义元素
+
+内置元素不够用时，可以自己实现 `Element` trait，对应一帧里的三个阶段：
+
+```moonbit
+///|
+/// 自定义元素：固定大小的色块，自己登记布局、自己画。
+struct Swatch {
+  color : @scene.Rgba
+  size : Float
+}
+
+///|
+impl @ui.Element for Swatch with fn request_layout(self, window) {
+  // 第一阶段：告诉布局引擎自己要多大（叶子节点，没有子节点）
+  let style = @ui.Style::new()
+  style.width = Px(self.size)
+  style.height = Px(self.size)
+  window.request_layout(style, [])
+}
+
+///|
+impl @ui.Element for Swatch with fn prepaint(_self, _bounds, _window) {
+  // 第二阶段：位置已经算好；有子元素、命中区域时在这里安排，色块不需要
+  ()
+}
+
+///|
+impl @ui.Element for Swatch with fn paint(self, bounds, window) {
+  // 第三阶段：往场景里写图元，bounds 是布局算出的位置和大小
+  window.paint_quad(
+    bounds,
+    background=self.color,
+    corner_radii=@scene.Corners::all(self.size / 4.0),
+  )
+}
+
+///|
+impl @ui.IntoElement for Swatch with fn into_any(self) {
+  @ui.AnyElement::new(self)
+}
+
+///|
+fn palette() -> @ui.Div {
+  @ui.div()
+  .flex_row()
+  .gap(8.0)
+  .child(Swatch::{ color: @scene.rgb(0xEF4444U), size: 24.0, })
+  .child(Swatch::{ color: @scene.rgb(0x22C55EU), size: 24.0, })
+  .child(Swatch::{ color: @scene.rgb(0x3B82F6U), size: 24.0, })
+}
+```
+
+三个阶段各自的职责：
+
+| 阶段 | 做什么 |
+|---|---|
+| `request_layout` | 登记布局节点。子元素先登记：对每个子元素调用 `AnyElement::request_layout`，把拿到的 `LayoutId` 交给 `window.request_layout(style, children)`。尺寸由内容决定的叶子节点（比如文字）用 `request_measured_layout`，并给一个 `key` 缓存测量结果 |
+| `prepaint` | 布局已经算好。在这里调用 `AnyElement::prepaint_at(x, y, window)` 安排子元素的位置，计算滚动偏移，用 `insert_hitbox` 登记命中区域 |
+| `paint` | 用 `window.paint_*` 写图元，对子元素调用 `AnyElement::paint`。要响应鼠标时用 `window.on_mouse_event` 登记监听，用 `is_hovered(hitbox)` 判断悬停 |
+
+元素本身是可变对象，阶段之间要传递的状态直接存在字段里。框架里的 `uniform_list`、`list`、`StyledText` 都是这样实现的，源码在 `ui/` 下，可以参考。
+
+### 14. 测试与离屏渲染
+
+`Window::new(app)` 创建的窗口不接平台层，照样能布局、绘制、分发事件，所以界面逻辑可以直接写成单元测试。教程里的结构体都是包内私有的，测试要写在同一个包的白盒测试文件（`*_wbtest.mbt`）里：
+
+```moonbit
+///|
+test "点击“加一”，计数变成 1" {
+  let app = @ui.App::new()
+  app.text_system().load_system_fonts() |> ignore
+  let window = @ui.Window::new(app) // 不接平台层：没有真窗口，照样布局、绘制、分发事件
+  let counter = app.new_entity(_ => Counter::{ count: 0, })
+  window.set_root(counter)
+  window.render_root(400.0, 300.0, 1.0) |> ignore
+  // 在画出来的场景里按底色找到按钮，点它的中心
+  let blue = @scene.rgb(0x2563EBU)
+  guard window.scene().quads().iter().find_first(q => q.background == blue)
+    is Some(button) else {
+    fail("没有画出按钮")
+  }
+  let center : @ui.Point = {
+    x: button.bounds.x + button.bounds.width / 2.0,
+    y: button.bounds.y + button.bounds.height / 2.0,
+  }
+  let modifiers = @ui.Modifiers::none()
+  window.dispatch_mouse_event(
+    Down({ button: Left, position: center, modifiers, }),
+  )
+  window.dispatch_mouse_event(
+    Up({ button: Left, position: center, modifiers, }),
+  )
+  assert_eq(counter.read(app).count, 1)
+  assert_true(window.is_dirty()) // notify 之后窗口等着重画
+}
+
+///|
+test "回车发出输入框里的文字，Cmd+S 记一次保存" {
+  let app = @ui.App::new()
+  app.text_system().load_system_fonts() |> ignore
+  bind_editor_keys(app)
+  let window = @ui.Window::new(app)
+  let editor = app.new_entity(Editor::new)
+  window.set_root(editor)
+  window.render_root(400.0, 300.0, 1.0) |> ignore // 第一帧把焦点交给输入框
+  window.dispatch_ime_commit("你好") // 和输入法提交文字走同一条路
+  let press = (keys : String) => {
+    window.dispatch_key_down({
+      keystroke: @ui.Keystroke::parse(keys),
+      is_held: false,
+    })
+    |> ignore
+  }
+  press("enter")
+  press("cmd-s")
+  assert_eq(editor.read(app).sent, ["你好"])
+  assert_eq(editor.read(app).saved, 1)
+}
+
+///|
+test "提示条两秒后消失" {
+  let app = @ui.App::new()
+  let mut now = 0.0
+  app.set_clock(() => now) // 换成假时钟，测试里自己拨时间
+  let toast = app.new_entity(_ => Toast::{ text: None, timer: None, })
+  toast.update(app, (toast, cx) => toast.show("已保存", cx))
+  now = 1000.0
+  app.poll_background() |> ignore
+  assert_true(toast.read(app).text is Some(_))
+  now = 2500.0
+  app.poll_background() |> ignore // 到点的定时器在这里调用
+  assert_true(toast.read(app).text is None)
+}
+```
+
+测试里可以用的工具：
+
+| 需要 | 用法 |
+|---|---|
+| 鼠标、键盘、输入法 | `dispatch_mouse_event`、`dispatch_key_down`、`dispatch_ime_commit`、`dispatch_ime_preedit` |
+| 文件拖放 | `dispatch_file_drop(Entered(...))`，然后 `dispatch_file_drop(Submit(...))` |
+| 时间 | `app.set_clock` 换成假时钟；`app.poll_background()` 调用到点的定时器，并交付已完成的后台任务 |
+| 后台任务（图片解码等） | `app.wait_background()` 阻塞到全部完成；它不等消息流，子进程的输出要自己循环调用 `poll_background` |
+| 剪贴板、通知、Dock | `app.set_clipboard`、`set_clipboard_media`、`set_desktop` 换成假的实现 |
+| 画出来的结果 | `window.scene()` 里的图元（`quads()` 等）；`@gpu.render_offscreen(scene, atlas, 背景色, 宽, 高)` 得到 RGBA 像素 |
+
+离屏渲染的完整例子见 `examples/snapshot`：渲染一个视图，并写成 BMP 文件。这个仓库里的界面改动都是这样截图核对的，不需要打开窗口。
+
+## 性能
+
+下面的数据用 release 构建测得，测量方法和场景细节见 [docs/TODO.md](docs/TODO.md)：
+
+| 场景 | 数据 |
+|---|---|
+| 每帧重建元素树（约 200 个元素，布局没变） | 约 0.23 ms |
+| agent_chat 有 100 轮对话时重画一帧 | 0.30 ms |
+| agent_chat 有 100 轮对话时的内存（活动监视器里的“内存”） | 30 MB |
+| 纯 MoonBit 文字塑形 | 约 5 µs / 字形，排版结果有两级缓存 |
+
+写界面时的几条建议：
+
+- `render` 里不做 I/O 和重计算。需要的数据先算好，存在状态里。
+- 条目多时用 `uniform_list` 或 `list`。
+- 大块、不常变的子树用 `cached_view`；动画不要放进大块的缓存视图里。
+- 状态变了只对相关的实体 `notify`，不要靠刷新整个窗口。
+- 测性能用 `--release`。设置环境变量 `GPUI_MBT_TRACE_LATENCY=1`，程序会每 30 帧输入打印一次从输入到上屏的延迟统计。
+
+## 包一览
+
+| 包 | 内容 |
+|---|---|
+| `ui` | `App`、实体、上下文和效果队列；元素（`div`、`text`、`styled_text`、`svg`、`canvas`、`img`、`view`、`component`、`deferred`、`cached_view`）；样式、动画、虚拟列表、定时器；输入事件、拖动、焦点、动作和按键绑定；`TextInput`；`Window` |
+| `scene` | 几何、颜色、图元（矩形、阴影、单色和彩色精灵、图片）、按绘制顺序合批、字形图集和图片登记 |
+| `text` | 字体加载、塑形、富文本、折行、排版缓存、光标和偏移的换算、区间范围、下划线和删除线、字形光栅化 |
+| `markdown` | 可追加的 Markdown 文档（用 `moonbitstack/moonmd` 解析），渲染成元素树 |
+| `highlight` | 121 种语言的语法高亮（用 `bobzhang/codemirror-lang`），语言识别、深浅两套配色、惰性的 `Highlighter` |
+| `icons` | Lucide 图标子集，以 SVG 字符串内嵌 |
+| `vector` | 路径构造器，以及把路径和 SVG 光栅化进图集的缓存（用 `moon_zeno`、`Milky2018/svg`） |
+| `image` | 用 Wuffs 解码 PNG、JPEG、GIF、BMP、WebP，生成预乘 alpha 的 RGBA 和多级纹理，可以作为后台任务运行 |
+| `background` | C 线程池和消息流，结果在主线程交付 |
+| `process` | 子进程：后台写标准输入，按行读标准输出和标准错误 |
+| `gpu` | wgpu 渲染管线：`Renderer` 画到窗口，`render_offscreen` 画成 RGBA |
+| `platform` | macOS 事件循环：窗口、输入和输入法、候选窗定位、系统剪贴板、通知、Dock、按需重绘 |
+
+`vendor/` 下的依赖：
+
+| 目录 | 说明 |
+|---|---|
+| `vendor/chicle` | `Milky2018/chicle` 的补丁版 |
+| `vendor/window` | `Milky2018/window` 的补丁版：`unmarkText` 提交预编辑文字，不再丢掉；`ControlFlow::WaitUntil` 在窗口空闲时也能定时重绘 |
+| `vendor/moon_cosmic` | `Milky2018/moon_cosmic` 的补丁版：`opsz` 轴、按 UAX #14 断词、样式变化处切分塑形段 |
+| `vendor/wuffs` | 原样的 Wuffs v0.4 单文件 C 发布版 |
+
+## 示例
+
+| 示例 | 内容 | 运行 |
+|---|---|---|
+| `hello_window` | 组件演示：侧栏、统计卡片、虚拟列表、混排文字、缓存视图 | `moon run examples/hello_window --target native` |
+| `counter` | 计数器：鼠标、按键绑定、Tab 切换焦点 | `moon run examples/counter --target native` |
+| `todo` | 待办：输入框（支持拼音输入法）、列表、按钮 | `moon run examples/todo --target native` |
+| `platform_input` | 拖放文件、剪贴板图片、通知、Dock 角标、窗口前台状态 | `moon run examples/platform_input --target native` |
+| `snapshot` | 离屏渲染一个视图并写成 BMP | `moon run examples/snapshot --target native -- out.bmp 2 todo` |
+| `agent_chat` | 完整的应用：和 ACP agent 对话的桌面客户端，详见下文 | `moon run examples/agent_chat --target native -- [目录...]` |
+| `frame_bench`、`text_bench`、`highlight_bench` | 每帧重建、文字排版和语法高亮的基准测试 | `moon run examples/frame_bench --target native --release` |
+
+`examples/showcase` 是 `hello_window`、`counter`、`todo` 共用的视图代码，读起来比 agent_chat 简单，适合作为第一份参考。
+
+**agent_chat** 是这个框架目前最大的应用，参考 T3 Code 和 Orca 的界面：
+
+- **agent**：以子进程运行 omp、Claude Code、Codex 或 OpenCode，通过 ACP 对话，每个线程可以选用不同的 agent。
+- **线程**：按项目文件夹分组，可以为每个线程开独立的 git worktree；支持分叉和旁聊，可以重命名、归档、置顶，用 Cmd+K 搜索。
+- **对话**：可折叠的工作过程、工具调用详情、插话，以及编辑旧消息后回退重发。
+- **改动**：改动面板带语法高亮和词级 diff，可以给 diff 加批注，可以提交、推送、开 PR。
+- **系统集成**：附件（粘贴、拖放）、系统通知；重启后自动恢复线程。
+
+`scripts/bundle-agent-chat.sh` 把它打包成 `dist/Agent Chat.app`。
+
+## 开发
+
+```bash
+moon check --target native                         # 类型检查
+moon test --target native -p local/gpui-mbt/ui     # 跑一个包的测试
+moon test --target native                          # 全部测试
+moon info && moon fmt                              # 更新 .mbti 接口文件并格式化
+```
+
+- 这个模块本身也是工作区（`moon.work`），`vendor/` 下的补丁版会替换注册表里的版本。构建出的可执行文件在 `_build/native/<debug|release>/build/local/gpui-mbt/examples/` 下。
+- 改公开接口后，跑一遍 `moon info`，再看各包 `pkg.generated.mbti` 的 diff，确认对外接口的变化符合预期。
+- 代码按 `///|` 分块，注释和界面文字用中文。约定见 [AGENTS.md](AGENTS.md)。
+
+## 现状与路线
+
+已完成的里程碑、验收记录和已知风险都在 [docs/TODO.md](docs/TODO.md)。
+
+目前的范围和限制：
+
+- 只支持 macOS。Windows 和 Linux 上，窗口库和 wgpu 都还不稳定。
+- 暂不做多窗口、菜单栏、托盘、无障碍（AccessKit 的平台适配）、Web 后端，也不做完整的代码编辑器。
+- 后台线程只能运行 C 代码，要等 MoonBit 官方的多线程方案。
+- 依赖了三个打过补丁的库，升级注册表版本时要重新比对补丁，或者等上游合并。
+
+和 GPUI 相比：
+
+- **沿用的部分**：实体、显式 `notify`、效果队列，每帧重建元素树和三阶段模型，SDF 图元加合批的场景，动作和按键上下文，缓存视图。
+- **不同的部分**：MoonBit 有 GC，实体不需要 GPUI 那样“借出”状态；元素在阶段之间的状态直接存在自己的字段里，不用关联类型传递。
+
+## 许可
+
+Apache-2.0。内置的 Lucide 图标是 ISC 许可（`icons/LICENSE`），Wuffs 是 Apache-2.0 或 MIT 双许可（`vendor/wuffs/`）。
