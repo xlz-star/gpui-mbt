@@ -659,7 +659,7 @@ fn Chat::on_line(self : Chat, line : String, cx : @ui.Context[Chat]) -> Unit {
   }
   let params = field(message, "params").unwrap_or(Json::null())
   match (get_string(message, "method"), field(message, "id")) {
-    (Some(name), Some(id)) => self.on_request(id, name, params)
+    (Some(name), Some(id)) => self.on_request(id, name, params, cx)
     (Some("session/update"), None) =>
       if field(params, "update") is Some(update) {
         self.on_update(update, cx)
@@ -729,6 +729,7 @@ fn Chat::on_response(
           self.phase = Ready
           self.finish_turn(cx)
           self.transcript.push(Notice, "agent 返回错误：\{text}")
+          self.alert("出错：\{text}", cx)
         }
       SetConfig(id, previous, quiet) => {
         self.restore_config(id, previous)
@@ -818,6 +819,8 @@ fn Chat::on_response(
       if !self.queue_paused && !self.queue.is_empty() {
         let next = self.queue.remove(0)
         self.prompt(next.text, cx, attachments=next.attachments)
+      } else if self.last_stop != Some("cancelled") {
+        self.alert(self.turn_summary(), cx)
       }
       self.schedule_idle(cx)
     }
@@ -831,6 +834,7 @@ fn Chat::on_request(
   id : Json,
   name : String,
   params : Json,
+  cx : @ui.Context[Chat],
 ) -> Unit {
   guard name == "session/request_permission" else {
     self.write_message({
@@ -861,7 +865,10 @@ fn Chat::on_request(
   match
     auto_approve(self.permission_mode, meta.kind, meta.paths, self.cwd, options) {
     Some(option) => self.select_option(id, option)
-    None => self.permission = Some({ id, title, options, meta, })
+    None => {
+      self.permission = Some({ id, title, options, meta, })
+      self.alert("要审批：\{title}", cx)
+    }
   }
 }
 
@@ -873,6 +880,9 @@ fn Chat::on_exit(self : Chat, code : Int32, cx : @ui.Context[Chat]) -> Unit {
   self.sending = None
   if prompting {
     self.finish_turn(cx)
+    if code != 0 {
+      self.alert("agent 异常退出（状态 \{code}）", cx)
+    }
   }
   self.pending.clear()
   self.permission = None
@@ -1312,6 +1322,17 @@ pub impl @ui.Render for Chat with fn render(self, window, cx) {
     .min_h(0.0)
     .flex_col()
     .key_context("Chat")
+    // 输入框里粘贴时先看剪贴板里有没有文件或图片；文件拖到对话区上作为附件
+    .capture_action(
+      @ui.input_paste,
+      cx.handler((this, window, cx) => this.paste_media(window, cx)),
+    )
+    .on_drop(
+      cx.listener((this, event : @ui.DropEvent, _, cx) => {
+        this.attach(event.paths, cx)
+      }),
+    )
+    .drag_over(s => s.bg(surface_hover))
     .on_action(send_action, cx.handler((this, _, cx) => this.send(cx)))
     .on_action(steer_action, cx.handler((this, _, cx) => this.steer_input(cx)))
     .on_action(menu_up, cx.handler((this, _, cx) => this.move_menu(-1, cx)))

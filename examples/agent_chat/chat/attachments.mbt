@@ -1,5 +1,5 @@
-// 附件：输入框底行的“+”用系统的文件选择框选文件；贴进来的图片和拖进窗口的
-// 文件也放在这里（都存成文件路径，贴的图片先写进 `~/.agent-chat/attachments`）。
+// 附件：输入框底行的“+”用系统的文件选择框选文件；粘贴的文件和图片、拖到对话区
+// 上的文件也放在这里（都存成文件路径，贴的图片先写进 `~/.agent-chat/attachments`）。
 //
 // 发送时：agent 支持图片（`promptCapabilities.image`）且不超过 5 MB 的图片作为
 // `image` 内容块（base64）发出；其余作为 `resource_link`（agent 自己去读）。
@@ -119,6 +119,54 @@ fn Chat::pick_attachments(self : Chat, cx : @ui.Context[Chat]) -> Unit {
     result,
     cx,
   ) => if result.code == 0 { this.attach(result.out, cx) })
+}
+
+///|
+/// 输入框里粘贴（Cmd+V）之前先看剪贴板：有文件（访达里复制的）时作为附件加上；
+/// 没有文件但有图片（截图等）时存成 PNG 再加上；都没有时不拦，照常粘贴文字。
+fn Chat::paste_media(
+  self : Chat,
+  window : @ui.Window,
+  cx : @ui.Context[Chat],
+) -> Unit {
+  let app = cx.app()
+  guard self.input.read(app).focus_handle().is_focused(window) else { return }
+  let files = app.read_clipboard_files()
+  if !files.is_empty() {
+    window.stop_propagation()
+    return self.attach(files, cx)
+  }
+  guard app.read_clipboard_image() is Some(png) else { return }
+  window.stop_propagation()
+  let path = save_pasted_image(png, (self.clock)()) catch {
+    e => {
+      self.transcript.push(Notice, "保存贴进来的图片失败：\{e}")
+      cx.notify()
+      return
+    }
+  }
+  self.attach([path], cx)
+}
+
+///|
+/// 把贴进来的图片（PNG 字节）存进 `~/.agent-chat/attachments`，返回路径。`now`
+/// 是毫秒时间戳，用作文件名。
+fn save_pasted_image(png : Bytes, now : Double) -> String raise {
+  let dir = "\{data_dir()}/attachments"
+  for d in [data_dir(), dir] {
+    if !@fs.path_exists(d) {
+      @fs.create_dir(d)
+    }
+  }
+  let stamp = now.to_int64()
+  let mut path = "\{dir}/image-\{stamp}.png"
+  let mut n = 1
+  while @fs.path_exists(path) {
+    n += 1
+    path = "\{dir}/image-\{stamp}-\{n}.png"
+  }
+  @fs.write_bytes_to_file(path, png)
+  path
 }
 
 ///|
