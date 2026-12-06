@@ -1,5 +1,5 @@
 import {
-  "local/gpui-mbt/highlight",
+  "xlz-star/gpui-mbt/highlight",
   "moonbitlang/core/bench",
 }
 

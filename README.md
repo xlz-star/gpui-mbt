@@ -36,7 +36,7 @@ impl @ui.Render for Counter with fn render(self, _window, cx) {
 }
 ```
 
-![showcase 示例：侧栏、统计卡片、虚拟列表、混排文字](docs/images/showcase.png)
+![showcase 示例：侧栏、统计卡片、虚拟列表、混排文字](https://raw.githubusercontent.com/xlz-star/gpui-mbt/main/docs/images/showcase.png)
 
 ## 特性
 
@@ -84,6 +84,7 @@ impl @ui.Render for Counter with fn render(self, _window, cx) {
 - [示例](#示例)
 - [开发](#开发)
 - [现状与路线](#现状与路线)
+- [内置的补丁版依赖](#内置的补丁版依赖)
 
 ## 快速开始
 
@@ -95,9 +96,11 @@ impl @ui.Render for Counter with fn render(self, _window, cx) {
 
 ### 运行自带示例
 
-在仓库目录下：
+从 GitHub 取下仓库，在仓库目录下运行：
 
 ```bash
+git clone https://github.com/xlz-star/gpui-mbt.git
+cd gpui-mbt
 moon run examples/hello_window --target native   # 上面截图里的组件演示
 moon run examples/counter --target native        # 计数器：鼠标、按键绑定、Tab 切换焦点
 moon run examples/todo --target native           # 待办：输入框（支持拼音输入法）和列表
@@ -105,34 +108,17 @@ moon run examples/todo --target native           # 待办：输入框（支持�
 
 ### 新建自己的项目
 
-gpui-mbt 还没有发布到 mooncakes，需要通过工作区（`moon.work`）引用本地仓库。另外，仓库里有三个打过补丁的依赖（`vendor/` 下的 `chicle`、`window` 和 `moon_cosmic`），要一起加进工作区，替换注册表里的版本。不加的话，输入法提交文字、空闲时的定时重绘、粗体和等宽字体的切换都会出问题。
-
-目录结构如下，把 gpui-mbt 和你的项目放在同一级：
+gpui-mbt 发布在 [mooncakes](https://mooncakes.io/docs/xlz-star/gpui-mbt) 上，模块名是 `xlz-star/gpui-mbt`。新项目的目录结构：
 
 ```text
-workspace/
-├── gpui-mbt/          # 本仓库
-└── my-app/
-    ├── moon.work
-    ├── moon.mod
-    └── main/
-        ├── moon.pkg
-        └── main.mbt
+my-app/
+├── moon.mod
+└── main/
+    ├── moon.pkg
+    └── main.mbt
 ```
 
-`my-app/moon.work`：
-
-```moonbit
-members = [
-  ".",
-  "../gpui-mbt",
-  "../gpui-mbt/vendor/chicle",
-  "../gpui-mbt/vendor/window",
-  "../gpui-mbt/vendor/moon_cosmic",
-]
-```
-
-`my-app/moon.mod`：
+`my-app/moon.mod`。`import` 里的依赖也可以在项目目录下运行 `moon add xlz-star/gpui-mbt` 加上：
 
 ```moonbit
 name = "demo/my-app"
@@ -142,7 +128,7 @@ version = "0.1.0"
 preferred_target = "native"
 
 import {
-  "local/gpui-mbt@0.1.0",
+  "xlz-star/gpui-mbt@0.1.0",
 }
 ```
 
@@ -150,9 +136,9 @@ import {
 
 ```moonbit
 import {
-  "local/gpui-mbt/platform",
-  "local/gpui-mbt/scene",
-  "local/gpui-mbt/ui",
+  "xlz-star/gpui-mbt/platform",
+  "xlz-star/gpui-mbt/scene",
+  "xlz-star/gpui-mbt/ui",
 }
 
 supported_targets = "native"
@@ -217,7 +203,9 @@ cd my-app
 moon run main --target native
 ```
 
-`moon run main` 只编译你的包和它依赖的包。如果在工作区根目录直接执行 `moon build`，gpui-mbt 自带的示例也会一起编译。
+窗口、布局和文字排版用到的三个库带着补丁，已经作为 gpui-mbt 自己的包一起发布，装上就能用，不需要额外配置，见[内置的补丁版依赖](#内置的补丁版依赖)。
+
+想用还没发布的最新代码时，把仓库取到项目旁边，用工作区引用它：在 `my-app` 下新建 `moon.work`，写上 `members = [ ".", "../gpui-mbt" ]`，`moon.mod` 不用改。
 
 程序的骨架就是上面这几步：
 
@@ -262,7 +250,7 @@ flowchart LR
 
 ## 教程
 
-教程里的代码都可以照抄编译。用到哪个包，就在 `moon.pkg` 的 `import` 里加上，例如 `"local/gpui-mbt/icons"`。
+教程里的代码都可以照抄编译。用到哪个包，就在 `moon.pkg` 的 `import` 里加上，例如 `"xlz-star/gpui-mbt/icons"`。
 
 ### 1. 计数器：状态和事件
 
@@ -1004,7 +992,7 @@ fn sparkline(values : Array[Float], color : @scene.Rgba) -> @ui.Canvas {
 }
 ```
 
-这段代码需要导入 `local/gpui-mbt/icons` 和 `local/gpui-mbt/vector`。
+这段代码需要导入 `xlz-star/gpui-mbt/icons` 和 `xlz-star/gpui-mbt/vector`。
 
 **图片来源（`ImageSource`）**：
 
@@ -1248,7 +1236,7 @@ impl @ui.Render for Runner with fn render(self, _window, _cx) {
 }
 ```
 
-这段代码需要导入 `local/gpui-mbt/process` 和 `moonbitlang/core/encoding/utf8`。
+这段代码需要导入 `xlz-star/gpui-mbt/process` 和 `moonbitlang/core/encoding/utf8`。
 
 - 程序名里不含 `/` 时按 `PATH` 查找。从访达打开的程序拿不到 shell 里配置的 `PATH`，agent_chat 的 `main.mbt` 演示了怎么从登录 shell 取。
 - `write_line` 往标准输入写一行。写入在后台线程进行，不会阻塞界面，可以用来跑行协议，比如 JSON-RPC。
@@ -1475,7 +1463,7 @@ test "提示条两秒后消失" {
 
 ## 性能
 
-下面的数据用 release 构建测得，测量方法和场景细节见 [docs/TODO.md](docs/TODO.md)：
+下面的数据用 release 构建测得，测量方法和场景细节见 [docs/TODO.md](https://github.com/xlz-star/gpui-mbt/blob/main/docs/TODO.md)：
 
 | 场景 | 数据 |
 |---|---|
@@ -1509,14 +1497,7 @@ test "提示条两秒后消失" {
 | `gpu` | wgpu 渲染管线：`Renderer` 画到窗口，`render_offscreen` 画成 RGBA |
 | `platform` | macOS 事件循环：窗口、输入和输入法、候选窗定位、系统剪贴板、通知、Dock、按需重绘 |
 
-`vendor/` 下的依赖：
-
-| 目录 | 说明 |
-|---|---|
-| `vendor/chicle` | `Milky2018/chicle` 的补丁版 |
-| `vendor/window` | `Milky2018/window` 的补丁版：`unmarkText` 提交预编辑文字，不再丢掉；`ControlFlow::WaitUntil` 在窗口空闲时也能定时重绘 |
-| `vendor/moon_cosmic` | `Milky2018/moon_cosmic` 的补丁版：`opsz` 轴、按 UAX #14 断词、样式变化处切分塑形段 |
-| `vendor/wuffs` | 原样的 Wuffs v0.4 单文件 C 发布版 |
+`vendor/` 下是带补丁的第三方库，见[内置的补丁版依赖](#内置的补丁版依赖)。
 
 ## 示例
 
@@ -1545,32 +1526,82 @@ test "提示条两秒后消失" {
 ## 开发
 
 ```bash
-moon check --target native                         # 类型检查
-moon test --target native -p local/gpui-mbt/ui     # 跑一个包的测试
-moon test --target native                          # 全部测试
-moon info && moon fmt                              # 更新 .mbti 接口文件并格式化
+moon check --target native                          # 类型检查
+moon test --target native -p xlz-star/gpui-mbt/ui   # 跑一个包的测试
+moon test --target native                           # 全部测试
+moon info && moon fmt                               # 更新 .mbti 接口文件并格式化
 ```
 
-- 这个模块本身也是工作区（`moon.work`），`vendor/` 下的补丁版会替换注册表里的版本。构建出的可执行文件在 `_build/native/<debug|release>/build/local/gpui-mbt/examples/` 下。
+- 构建出的可执行文件在 `_build/native/<debug|release>/build/examples/` 下。
 - 改公开接口后，跑一遍 `moon info`，再看各包 `pkg.generated.mbti` 的 diff，确认对外接口的变化符合预期。
-- 代码按 `///|` 分块，注释和界面文字用中文。约定见 [AGENTS.md](AGENTS.md)。
+- 代码按 `///|` 分块，注释和界面文字用中文。约定见 [AGENTS.md](https://github.com/xlz-star/gpui-mbt/blob/main/AGENTS.md)。
+- 发布新版本：改 `moon.mod` 里的 `version`，然后 `moon publish`（先用 `moon login` 登录 mooncakes）。
 
 ## 现状与路线
 
-已完成的里程碑、验收记录和已知风险都在 [docs/TODO.md](docs/TODO.md)。
+已完成的里程碑、验收记录和已知风险都在 [docs/TODO.md](https://github.com/xlz-star/gpui-mbt/blob/main/docs/TODO.md)。
 
 目前的范围和限制：
 
 - 只支持 macOS。Windows 和 Linux 上，窗口库和 wgpu 都还不稳定。
 - 暂不做多窗口、菜单栏、托盘、无障碍（AccessKit 的平台适配）、Web 后端，也不做完整的代码编辑器。
 - 后台线程只能运行 C 代码，要等 MoonBit 官方的多线程方案。
-- 依赖了三个打过补丁的库，升级注册表版本时要重新比对补丁，或者等上游合并。
+- `vendor/` 下带着三个库的补丁版，上游发新版本时要重新比对补丁，见[内置的补丁版依赖](#内置的补丁版依赖)。
 
 和 GPUI 相比：
 
 - **沿用的部分**：实体、显式 `notify`、效果队列，每帧重建元素树和三阶段模型，SDF 图元加合批的场景，动作和按键上下文，缓存视图。
 - **不同的部分**：MoonBit 有 GC，实体不需要 GPUI 那样“借出”状态；元素在阶段之间的状态直接存在自己的字段里，不用关联类型传递。
 
+## 内置的补丁版依赖
+
+窗口、布局和文字排版用的三个库改过几处，改动还没有进上游的正式版本。所以改过的副本放在本仓库的 `vendor/` 下，作为 gpui-mbt 自己的包一起发布：从 mooncakes 装上 gpui-mbt，用到的就是改过的版本，不会再依赖注册表里的原版。
+
+| 目录 | 来源 | 许可 |
+|---|---|---|
+| `vendor/chicle` | [`Milky2018/chicle`](https://github.com/moonbit-community/chicle) 0.6.5，flexbox 布局 | Apache-2.0 |
+| `vendor/window` | [`Milky2018/window`](https://github.com/moonbit-community/window) 0.6.2，winit 的 MoonBit 移植，macOS 窗口和事件循环 | Apache-2.0 |
+| `vendor/moon_cosmic` | [`Milky2018/moon_cosmic`](https://github.com/moonbit-community/moon_cosmic) 0.3.10，cosmic-text 的移植，塑形和排版 | Apache-2.0 |
+| `vendor/wuffs` | [Wuffs](https://github.com/google/wuffs) v0.4 单文件 C 发布版，没有修改 | Apache-2.0 或 MIT |
+
+### 改了什么
+
+**chicle**：改了 `tree/` 下的 `compute_flexbox.mbt`、`compute_mod.mbt`、`tree_cache.mbt`、`tree_layout.mbt`；回归测试是 `tests/regression/` 下新增的 `measure_cache_nested_flex_test.mbt` 和 `stretch_measured_leaf_indefinite_cross_test.mbt`。
+
+- 有子节点的节点加了尺寸缓存。原先 flex 每测一次子元素的尺寸，都要把整棵子树完整布局一遍。
+- flex 求子元素的内容尺寸时改用尺寸请求，不再做完整布局。
+- 尺寸缓存原先按约束类别分 9 个槽、每槽只存一条，flex 对同一节点试探的几种宽度互相覆盖；改成每个节点最多 32 条的有界列表。演示画面一次布局的尺寸请求从 18623 次降到 4582 次。
+- 交叉轴拉伸：只在交叉轴尺寸确定以后才按拉伸后的宽度测量；容器子项和测量叶子一样按拉伸后的尺寸测量。原先 `items_center` 下的块级文字会被拉满整行，纵向容器里一行图标加文字的行高会测小。
+- 伸缩改变了子项的主轴尺寸以后，按最终尺寸重新求交叉轴尺寸（CSS Flexbox §9.4）：文字被压窄、折成两行时，所在的行会跟着变高。
+- 尺寸不确定的 flex 容器给子项的可用空间不超过自己的最大尺寸：放在带 `max_w` 的气泡里的文字才会折行，并把气泡撑高。
+
+**window**：改了 `macos/` 下的 `view.mbt`、`native_appkit_window.m`、`observer.mbt`、`ffi.mbt`、`native_appkit_observers.m`。
+
+- `unmarkText` 按原样提交还在预编辑的文字。原先它发出一个空的预编辑，和取消组字分不清，客户端只能把正在输入的文字删掉。
+- 事件循环的定时唤醒补回了 winit 的 `CFRunLoopTimer`。原先设定唤醒时间时只是立刻唤醒一次，空闲窗口里请求的定时重绘不会按时发生，光标闪烁和图片的加载提示都受影响。
+- 其余文件的差异只是派生语法换成了当前工具链的 `#derive(...)` 写法。上游的 `examples/` 没有带进来；`macos` 包的系统框架链接参数原来由上游模块的 `build.js` 给出，现在由本仓库根目录的 `build.js` 给出。
+
+**moon_cosmic**：改了 `attrs.mbt`、`glyph_cache.mbt`、`layout.mbt`、`shape.mbt`、`swash.mbt`。
+
+- `Attrs::optical_size` 一路传到 `LayoutGlyph` 和 `CacheKey`，塑形和光栅化都按它设置可变字体的 `opsz` 轴。小字号的 SF 因此和 CoreText 排出来一样宽。
+- 折行在 UAX #14 断点处切词。原先只在空白处切，连续的汉字会整串挪到下一行。
+- 塑形片段在样式变化处切开，富文本里的粗体、等宽部分才会用上自己的字体和字重。
+- 测试读取 `LineBreakTest.txt` 的相对路径跟着目录调整了。
+
+### 目录调整
+
+三个库原本各是一个独立的模块。并进来时去掉了它们各自的 `moon.mod`，`src/` 下的包挪到各自目录的顶层，包路径变成 `xlz-star/gpui-mbt/vendor/<库名>/...`，包的默认别名和上游相同（`@chicle`、`@moon_cosmic`、`@tree` 等）。上游的 `README.mbt.md` 和 `README.md` 内容相同，只保留了后者；各目录里保留了上游的 `LICENSE`。
+
+这些包是 gpui-mbt 的内部实现，不算对外接口，之后的版本里可能调整。
+
+### 跟进上游
+
+上游发布新版本时，把新版和这里的副本对比（排除 `.mbti`），重新打上补丁，再跑 `vendor/` 下各包和 `ui`、`text` 的测试。chicle 的补丁带回归测试（`vendor/chicle/tests/regression`）。某个补丁进了上游的正式版以后，就可以删掉对应的副本，改回依赖注册表。
+
 ## 许可
 
-Apache-2.0。内置的 Lucide 图标是 ISC 许可（`icons/LICENSE`），Wuffs 是 Apache-2.0 或 MIT 双许可（`vendor/wuffs/`）。
+Apache-2.0，见 [LICENSE](https://github.com/xlz-star/gpui-mbt/blob/main/LICENSE)。第三方代码：
+
+- `vendor/chicle`、`vendor/window`、`vendor/moon_cosmic`：Apache-2.0，各自目录里有上游的 `LICENSE`。
+- `vendor/wuffs`：Apache-2.0 或 MIT 双许可。
+- `icons/` 里内嵌的 Lucide 图标：ISC 许可（`icons/LICENSE`）。

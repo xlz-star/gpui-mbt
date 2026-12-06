@@ -1,6 +1,6 @@
 import {
-  "local/gpui-mbt/scene",
-  "Milky2018/moon_cosmic" @cosmic,
+  "xlz-star/gpui-mbt/scene",
+  "xlz-star/gpui-mbt/vendor/moon_cosmic" @cosmic,
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/float",
   "moonbitlang/core/hashmap",

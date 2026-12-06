@@ -1,5 +1,5 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "local/gpui-mbt/background"
+package "xlz-star/gpui-mbt/background"
 
 import {
   "moonbitlang/core/debug",

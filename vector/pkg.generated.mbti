@@ -1,9 +1,9 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "local/gpui-mbt/vector"
+package "xlz-star/gpui-mbt/vector"
 
 import {
-  "local/gpui-mbt/scene",
   "moonbitlang/core/debug",
+  "xlz-star/gpui-mbt/scene",
 }
 
 // Values

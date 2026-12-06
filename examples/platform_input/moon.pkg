@@ -1,7 +1,7 @@
 import {
-  "local/gpui-mbt/platform",
-  "local/gpui-mbt/scene",
-  "local/gpui-mbt/ui",
+  "xlz-star/gpui-mbt/platform",
+  "xlz-star/gpui-mbt/scene",
+  "xlz-star/gpui-mbt/ui",
 }
 
 supported_targets = "native"

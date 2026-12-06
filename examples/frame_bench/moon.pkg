@@ -1,6 +1,6 @@
 import {
-  "local/gpui-mbt/examples/showcase",
-  "local/gpui-mbt/ui",
+  "xlz-star/gpui-mbt/examples/showcase",
+  "xlz-star/gpui-mbt/ui",
   "moonbitlang/core/bench",
 }
 

@@ -1,18 +1,18 @@
 import {
-  "local/gpui-mbt/highlight",
-  "local/gpui-mbt/icons",
-  "local/gpui-mbt/scene",
-  "local/gpui-mbt/text",
-  "local/gpui-mbt/ui",
+  "xlz-star/gpui-mbt/highlight",
+  "xlz-star/gpui-mbt/icons",
+  "xlz-star/gpui-mbt/scene",
+  "xlz-star/gpui-mbt/text",
+  "xlz-star/gpui-mbt/ui",
   "moonbitlang/core/encoding/utf8",
   "moonbitstack/moonmd",
 }
 
 import {
-  "local/gpui-mbt/highlight",
-  "local/gpui-mbt/markdown",
-  "local/gpui-mbt/scene",
-  "local/gpui-mbt/ui",
+  "xlz-star/gpui-mbt/highlight",
+  "xlz-star/gpui-mbt/markdown",
+  "xlz-star/gpui-mbt/scene",
+  "xlz-star/gpui-mbt/ui",
   "moonbitlang/x/fs",
   "moonbitstack/moonimage",
 } for "test"

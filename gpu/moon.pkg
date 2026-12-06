@@ -1,5 +1,5 @@
 import {
-  "local/gpui-mbt/scene",
+  "xlz-star/gpui-mbt/scene",
   "Milky2018/wgpu_mbt" @wgpu,
   "Milky2018/windowing",
   "moonbitlang/core/buffer",
@@ -9,6 +9,6 @@ import {
 supported_targets = "native"
 
 import {
-  "local/gpui-mbt/image",
-  "local/gpui-mbt/text",
+  "xlz-star/gpui-mbt/image",
+  "xlz-star/gpui-mbt/text",
 } for "test"

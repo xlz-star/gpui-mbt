@@ -1,11 +1,11 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "local/gpui-mbt/examples/agent_chat/chat"
+package "xlz-star/gpui-mbt/examples/agent_chat/chat"
 
 import {
-  "local/gpui-mbt/scene",
-  "local/gpui-mbt/ui",
   "moonbitlang/core/debug",
   "moonbitlang/core/json",
+  "xlz-star/gpui-mbt/scene",
+  "xlz-star/gpui-mbt/ui",
 }
 
 // Values

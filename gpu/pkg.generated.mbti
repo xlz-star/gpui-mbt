@@ -1,11 +1,11 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "local/gpui-mbt/gpu"
+package "xlz-star/gpui-mbt/gpu"
 
 import {
   "Milky2018/wgpu_mbt",
   "Milky2018/windowing",
-  "local/gpui-mbt/scene",
   "moonbitlang/core/debug",
+  "xlz-star/gpui-mbt/scene",
 }
 
 // Values

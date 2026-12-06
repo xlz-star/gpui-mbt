@@ -1,9 +1,9 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "local/gpui-mbt/platform"
+package "xlz-star/gpui-mbt/platform"
 
 import {
-  "local/gpui-mbt/scene",
-  "local/gpui-mbt/ui",
+  "xlz-star/gpui-mbt/scene",
+  "xlz-star/gpui-mbt/ui",
 }
 
 // Values

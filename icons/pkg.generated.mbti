@@ -1,9 +1,9 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "local/gpui-mbt/icons"
+package "xlz-star/gpui-mbt/icons"
 
 import {
-  "local/gpui-mbt/ui",
   "moonbitlang/core/debug",
+  "xlz-star/gpui-mbt/ui",
 }
 
 // Values

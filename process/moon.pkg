@@ -1,10 +1,10 @@
 import {
-  "local/gpui-mbt/background",
+  "xlz-star/gpui-mbt/background",
   "moonbitlang/core/encoding/utf8",
 }
 
 import {
-  "local/gpui-mbt/process",
+  "xlz-star/gpui-mbt/process",
 } for "test"
 
 supported_targets = "native"

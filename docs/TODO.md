@@ -29,7 +29,7 @@ Windows / Linux / Web 留好接口，后续再接。
 |---|---|---|
 | 窗口 / 事件 / IME | `Milky2018/window` 0.6.2 | macOS 已实现 NSTextInputClient：`setMarkedText` → `Ime::Preedit`，`insertText` → `Ime::Commit`。打过补丁的副本放在 `vendor/window`（`unmarkText` 按原样提交预编辑文字，见 M5；定时唤醒补回 `CFRunLoopTimer`，见“后台线程”） |
 | GPU | `Milky2018/wgpu_mbt` 0.16.2 | macOS 正式，Linux / Windows 实验性 |
-| 布局 | `Milky2018/chicle` 0.6.5 | 同一作者在 moon_taffy 之后的版本，API 相同。moon_taffy 0.5.3 在当前工具链上编译不过（`impl` 方法不能再直接当方法调用）。打过补丁的副本放在 `vendor/chicle`，通过 `moon.work` 取代注册表版本（见 M4；尺寸不确定的 flex 容器给子项的可用空间不超过自己的最大尺寸，带 `max_w` 的气泡里文字才会折行并撑高气泡） |
+| 布局 | `Milky2018/chicle` 0.6.5 | 同一作者在 moon_taffy 之后的版本，API 相同。moon_taffy 0.5.3 在当前工具链上编译不过（`impl` 方法不能再直接当方法调用）。打过补丁的副本放在 `vendor/chicle`，作为本模块的包使用，不再依赖注册表版本（见 M4；尺寸不确定的 flex 容器给子项的可用空间不超过自己的最大尺寸，带 `max_w` 的气泡里文字才会折行并撑高气泡） |
 | 文本 | `Milky2018/moon_cosmic` 0.3.10 | cosmic-text 移植：塑形、换行、BiDi、光栅缓存、编辑器原语。打过补丁的副本放在 `vendor/moon_cosmic`（`Attrs::optical_size` 设置 `opsz` 轴；折行在 UAX #14 断点处切词，见 M2；塑形片段在样式变化处切开，富文本里的粗体、等宽部分才用得上自己的字体和字重） |
 | Markdown | `moonbitstack/moonmd` 0.2.1 | CommonMark 0.31.2 + GFM，没有依赖，按块给出语法树。流式时自己判断哪些块已经定型（只看完整的行，和它的 `Stream` 规则相同），只重新解析末尾：30 KB 的回复每次追加 40 字，累计约 12 ms（每次整篇重新解析约 330 ms）。`moonbit-community/cmark` 也可用；`mizchi/markdown` 依赖十几个包 |
 | 语法高亮 | `bobzhang/codemirror-lang` 0.1.1 | 121 种 CodeMirror 语言模式，`tokenize(语言名, 源码)` 按行给出 UTF-16 区间和样式名；只依赖标准库，全部模式使 native 可执行文件增大约 3.5 MB。`bobzhang/pygments` 体积 13.8 MB，没用。`highlight` 包把样式名收敛成 `Token` 枚举，配上深浅两套配色（GitHub Dark / Light） |

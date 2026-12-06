@@ -1,0 +1,10 @@
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/hashmap",
+  "Milky2018/moon_swash/scale",
+  "Milky2018/moon_swash/shape",
+  "Milky2018/moon_zeno",
+  "Milky2018/moon_swash",
+  "xlz-star/gpui-mbt/vendor/moon_cosmic/unicode_linebreak" @linebreak,
+  "xlz-star/gpui-mbt/vendor/moon_cosmic/font_fallback",
+}

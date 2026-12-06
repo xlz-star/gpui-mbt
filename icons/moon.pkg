@@ -1,5 +1,5 @@
 import {
-  "local/gpui-mbt/ui",
+  "xlz-star/gpui-mbt/ui",
 }
 
 supported_targets = "native"

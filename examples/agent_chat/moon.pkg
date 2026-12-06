@@ -1,8 +1,8 @@
 import {
-  "local/gpui-mbt/examples/agent_chat/chat",
-  "local/gpui-mbt/platform",
-  "local/gpui-mbt/process",
-  "local/gpui-mbt/ui",
+  "xlz-star/gpui-mbt/examples/agent_chat/chat",
+  "xlz-star/gpui-mbt/platform",
+  "xlz-star/gpui-mbt/process",
+  "xlz-star/gpui-mbt/ui",
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/env",
 }

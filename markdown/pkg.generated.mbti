@@ -1,12 +1,12 @@
 // Generated using `moon info`, DON'T EDIT IT
-package "local/gpui-mbt/markdown"
+package "xlz-star/gpui-mbt/markdown"
 
 import {
-  "local/gpui-mbt/highlight",
-  "local/gpui-mbt/scene",
-  "local/gpui-mbt/ui",
   "moonbitlang/core/debug",
   "moonbitstack/moonmd",
+  "xlz-star/gpui-mbt/highlight",
+  "xlz-star/gpui-mbt/scene",
+  "xlz-star/gpui-mbt/ui",
 }
 
 // Values

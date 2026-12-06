@@ -1,11 +1,11 @@
 import {
-  "local/gpui-mbt/background",
-  "local/gpui-mbt/scene",
+  "xlz-star/gpui-mbt/background",
+  "xlz-star/gpui-mbt/scene",
   "moonbitlang/core/encoding/utf8",
 }
 
 import {
-  "local/gpui-mbt/image",
+  "xlz-star/gpui-mbt/image",
   "moonbitstack/moonimage",
   "moonbitlang/x/fs",
 } for "test"
