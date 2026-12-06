@@ -137,8 +137,9 @@ priv struct Worktree {
 ///|
 /// 一轮的快照和改动。
 priv struct TurnGit {
-  /// 发出提示前的快照（tree 的对象名）
+  /// 发出提示前、回复结束后的快照（tree 的对象名）
   mut before : String?
+  mut after : String?
   /// 两次快照之间的改动，算完之前是 `None`
   mut files : Array[DiffFile]?
   /// 快照或 diff 失败了，算不出这一轮的改动
@@ -147,7 +148,7 @@ priv struct TurnGit {
 
 ///|
 fn TurnGit::new() -> TurnGit {
-  { before: None, files: None, failed: false, }
+  { before: None, after: None, files: None, failed: false, }
 }
 
 ///|
@@ -364,28 +365,45 @@ fn Chat::finish_turn_git(self : Chat, cx : @ui.Context[Chat]) -> Unit {
   self.snapshot(
     (this, tree, cx) => {
       let git = this.turn_git[turn]
+      git.after = tree
       match (git.before, tree) {
-        (Some(before), Some(after)) if before == after => git.files = Some([])
         (Some(before), Some(after)) =>
-          this.git_command(
-            "git",
-            [..git_config, ..diff_args, before, after],
-            (this, result, cx) => {
-              let git = this.turn_git[turn]
-              if result.code == 0 {
-                git.files = Some(parse_diff(result.out[:]))
-              } else {
-                git.failed = true
-              }
-              cx.notify()
-            },
-            cx,
-          )
+          this.diff_snapshots(turn, before, after, cx)
         _ => git.failed = true
       }
       // 未提交、分支改动也变了；看这一轮的话等上面算好
       if !(this.diff.source is Turn) {
         this.refresh_diff(cx)
+      }
+      cx.emit(this.events, Changed)
+      cx.notify()
+    },
+    cx,
+  )
+}
+
+///|
+/// 排一次 diff，算出第 `turn` 轮两次快照之间的改动。
+fn Chat::diff_snapshots(
+  self : Chat,
+  turn : Int32,
+  before : String,
+  after : String,
+  cx : @ui.Context[Chat],
+) -> Unit {
+  if before == after {
+    self.turn_git[turn].files = Some([])
+    return
+  }
+  self.git_command(
+    "git",
+    [..git_config, ..diff_args, before, after],
+    (this, result, cx) => {
+      let git = this.turn_git[turn]
+      if result.code == 0 {
+        git.files = Some(parse_diff(result.out[:]))
+      } else {
+        git.failed = true
       }
       cx.notify()
     },

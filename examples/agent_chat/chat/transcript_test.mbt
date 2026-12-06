@@ -167,3 +167,68 @@ test "按轮：最后一条回复之外的思考、工具调用、中间回复�
   assert_eq(t.entries()[4].text, "▸ 改代码")
   assert_eq(t.entries()[8].text, "○ 再改")
 }
+
+///|
+fn replay(t : @chat.Transcript, json : String) -> Unit {
+  let parsed = @json.parse(json) catch {
+    e => abort("测试数据不是合法 JSON：\{e}")
+  }
+  t.replay(parsed)
+}
+
+///|
+test "回放：用户消息开始新的一轮，同一条消息的片段接在后面；回放完按存下的用时结束各轮，没存的按 0" {
+  let t = @chat.Transcript::new()
+  replay(
+    t,
+    (
+      #|{"sessionUpdate":"user_message_chunk","messageId":"u1","content":{"type":"text","text":"第一"}}
+    ),
+  )
+  replay(
+    t,
+    (
+      #|{"sessionUpdate":"user_message_chunk","messageId":"u1","content":{"type":"text","text":"轮"}}
+    ),
+  )
+  replay(
+    t,
+    (
+      #|{"sessionUpdate":"agent_message_chunk","messageId":"m1","content":{"type":"text","text":"好"}}
+    ),
+  )
+  replay(
+    t,
+    (
+      #|{"sessionUpdate":"user_message_chunk","messageId":"u2","content":{"type":"text","text":"第二轮"}}
+    ),
+  )
+  replay(
+    t,
+    (
+      #|{"sessionUpdate":"user_message_chunk","messageId":"u3","content":{"type":"text","text":"第三轮"}}
+    ),
+  )
+  replay(
+    t,
+    (
+      #|{"sessionUpdate":"agent_message_chunk","messageId":"m3","content":{"type":"text","text":"也好"}}
+    ),
+  )
+  t.finish_replay([1000.0, 2000.0])
+  assert_eq(texts(t), [
+    (User, "第一轮"),
+    (Agent, "好"),
+    (User, "第二轮"),
+    (User, "第三轮"),
+    (Agent, "也好"),
+  ])
+  assert_eq(t.turns().iter().map(turn => turn.start).to_array(), [0, 2, 3])
+  assert_eq(t.turns().iter().map(turn => turn.duration).to_array(), [
+    Some(1000.0),
+    Some(2000.0),
+    Some(0.0),
+  ])
+  assert_eq(t.answer(1), None)
+  assert_eq(t.answer(2), Some(4))
+}

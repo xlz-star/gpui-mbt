@@ -34,74 +34,109 @@ fn duration_text(ms : Double) -> String {
 }
 
 ///|
-/// 把聊天记录逐条放进 `column`。
-fn Chat::render_entries(
-  self : Chat,
-  column : @ui.Div,
-  window : @ui.Window,
-  cx : @ui.Context[Chat],
-) -> Unit {
-  let transcript = self.transcript
-  let entries = transcript.entries()
-  let turns = transcript.turns()
-  // 第一轮之前只会有界面的说明（比如启动失败）
+/// 对话区里一项的内容列：居中、最宽 `content_width`。
+fn item_column() -> @ui.Div {
+  @ui.div()
+  .w_full()
+  .max_w(content_width)
+  .self_center()
+  .flex_col()
+  .gap(16.0)
+  .px(24.0)
+}
+
+///|
+/// 对话区的第 0 项：第一轮之前的记录（只会有界面的说明，比如启动失败），
+/// 一条记录都没有时是空状态。
+fn Chat::prelude_item(self : Chat) -> @ui.Div {
+  let entries = self.transcript.entries()
+  let turns = self.transcript.turns()
+  let column = item_column().pt(20.0)
+  if entries.is_empty() {
+    return column.child(self.empty_state())
+  }
   let first = if turns.is_empty() { entries.length() } else { turns[0].start }
   for i in 0..<first {
     column.child(self.entry_view(i, entries[i])) |> ignore
   }
-  for t, turn in turns {
-    column.child(self.entry_view(turn.start, entries[turn.start])) |> ignore
-    let (start, end) = transcript.turn_range(t)
-    guard turn.duration is Some(duration) else {
-      for i in start..<end {
-        column.child(self.entry_view(i, entries[i])) |> ignore
-      }
-      if self.phase is Prompting {
-        column.child(working_row(turn, window, cx.app().now())) |> ignore
-      }
-      continue
-    }
-    let answer = transcript.answer(t)
-    let mut work = 0
-    let mut tools = 0
+  if first > 0 {
+    column.pb(16.0) |> ignore
+  }
+  column
+}
+
+///|
+/// 第 `t` 轮：用户的提示，回复结束后折起来的工作过程、最后的回复、复制按钮和
+/// 改动卡；回复中是全部记录和“工作中”。
+fn Chat::turn_item(
+  self : Chat,
+  t : Int32,
+  window : @ui.Window,
+  cx : @ui.Context[Chat],
+) -> @ui.Div {
+  let transcript = self.transcript
+  let entries = transcript.entries()
+  let turns = transcript.turns()
+  let turn = turns[t]
+  let column = item_column().pb(
+    if t == turns.length() - 1 {
+      20.0
+    } else {
+      16.0
+    },
+  )
+  column.child(self.entry_view(turn.start, entries[turn.start])) |> ignore
+  let (start, end) = transcript.turn_range(t)
+  guard turn.duration is Some(duration) else {
     for i in start..<end {
-      if transcript.is_work(i, answer) {
-        work += 1
-      }
-      if entries[i].kind == Tool {
-        tools += 1
-      }
+      column.child(self.entry_view(i, entries[i])) |> ignore
     }
-    let expanded = self.expanded.contains(t)
-    if work > 0 {
-      column.child(worked_row(t, duration, tools, expanded, cx)) |> ignore
+    if self.phase is Prompting {
+      column.child(working_row(turn, window, cx.app().now())) |> ignore
     }
-    let (changes, from_git) = self.turn_changes(t, entries[start:end])
-    let card_turn = if from_git { Some(t) } else { None }
-    for i in start..<end {
-      if !expanded && transcript.is_work(i, answer) {
-        continue
-      }
-      if answer == Some(i) {
-        column.child(
-          @ui.div()
-          .flex_col()
-          .gap(6.0)
-          .child(self.entry_view(i, entries[i]))
-          .child(self.copy_button(i, entries[i].text, window, cx)),
-        )
-        |> ignore
-        if !changes.is_empty() {
-          column.child(self.changes_card(changes, card_turn, cx)) |> ignore
-        }
-      } else {
-        column.child(self.entry_view(i, entries[i])) |> ignore
-      }
+    return column
+  }
+  let answer = transcript.answer(t)
+  let mut work = 0
+  let mut tools = 0
+  for i in start..<end {
+    if transcript.is_work(i, answer) {
+      work += 1
     }
-    if answer is None && !changes.is_empty() {
-      column.child(self.changes_card(changes, card_turn, cx)) |> ignore
+    if entries[i].kind == Tool {
+      tools += 1
     }
   }
+  let expanded = self.expanded.contains(t)
+  if work > 0 {
+    column.child(worked_row(t, duration, tools, expanded, cx)) |> ignore
+  }
+  let (changes, from_git) = self.turn_changes(t, entries[start:end])
+  let card_turn = if from_git { Some(t) } else { None }
+  for i in start..<end {
+    if !expanded && transcript.is_work(i, answer) {
+      continue
+    }
+    if answer == Some(i) {
+      column.child(
+        @ui.div()
+        .flex_col()
+        .gap(6.0)
+        .child(self.entry_view(i, entries[i]))
+        .child(self.copy_button(i, entries[i].text, window, cx)),
+      )
+      |> ignore
+      if !changes.is_empty() {
+        column.child(self.changes_card(changes, card_turn, cx)) |> ignore
+      }
+    } else {
+      column.child(self.entry_view(i, entries[i])) |> ignore
+    }
+  }
+  if answer is None && !changes.is_empty() {
+    column.child(self.changes_card(changes, card_turn, cx)) |> ignore
+  }
+  column
 }
 
 ///|

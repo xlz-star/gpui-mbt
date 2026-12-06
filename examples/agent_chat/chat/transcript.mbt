@@ -217,6 +217,53 @@ pub fn Transcript::apply(self : Transcript, update : Json) -> Unit {
 }
 
 ///|
+/// `session/load` 回放的一条更新：用户消息开始新的一轮（同一条消息的后续片段
+/// 接在后面），其余同 `apply`。回放完调用 `finish_replay`。
+pub fn Transcript::replay(self : Transcript, update : Json) -> Unit {
+  guard get_string(update, "sessionUpdate") == Some("user_message_chunk") else {
+    self.apply(update)
+  }
+  guard field(update, "content") is Some(content) &&
+    get_string(content, "type") == Some("text") &&
+    get_string(content, "text") is Some(text) else {
+    return
+  }
+  let key = get_string(update, "messageId").unwrap_or("")
+  match (self.entries.last(), self.turns.last()) {
+    (Some(last), Some(turn)) if last.kind == User &&
+      last.key == key &&
+      turn.start == self.entries.length() - 1 => last.text = last.text + text
+    _ => {
+      self.turns.push({
+        start: self.entries.length(),
+        started_at: 0.0,
+        duration: None,
+      })
+      self.entries.push({ kind: User, key, text, status: "", })
+    }
+  }
+}
+
+///|
+/// 回放结束：回放出来的第 `i` 轮按 `durations[i]`（毫秒）结束，没有的按 0。
+pub fn Transcript::finish_replay(
+  self : Transcript,
+  durations : Array[Double],
+) -> Unit {
+  for i, turn in self.turns {
+    if turn.duration is None {
+      turn.duration = Some(
+        if i < durations.length() {
+          durations[i]
+        } else {
+          0.0
+        },
+      )
+    }
+  }
+}
+
+///|
 /// 把一段文字接到同类、同编号的最后一条后面，否则另起一条。只处理文字内容。
 fn Transcript::append_chunk(
   self : Transcript,

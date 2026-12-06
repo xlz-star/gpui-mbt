@@ -50,6 +50,9 @@ priv enum Phase {
   Prompting
   /// 子进程退出，带上退出状态
   Exited(Int32)
+  /// agent 没在运行（恢复的线程还没用到，或者空闲退出了），会话还在：用的时候
+  /// 再启动并恢复
+  Idle
   /// 启动或通信失败（原因记在聊天记录里）
   Failed
 }
@@ -59,9 +62,22 @@ priv enum Phase {
 priv enum Pending {
   Initialize
   NewSession
+  LoadSession
+  ResumeSession
   Prompt
   /// 改设置项：编号、改之前的值、失败时是否不提示（沿用上次的选择时）
   SetConfig(String, String, Bool)
+}
+
+///|
+/// `session/load` 回放来的消息怎么处理。
+priv enum Replay {
+  /// 没在回放
+  Live
+  /// 并进聊天记录（恢复的线程，聊天记录是空的）
+  Apply
+  /// 丢掉（agent 空闲退出过，聊天记录还在）
+  Skip
 }
 
 ///|
@@ -88,6 +104,8 @@ priv struct Permission {
 priv enum ChatEvent {
   /// 要在右面板看改动（点了改动卡）
   OpenChanges
+  /// 要存盘的状态变了（会话、轮次、快照），见 `persist.mbt`
+  Changed
 }
 
 ///|
@@ -113,7 +131,9 @@ struct Chat {
   /// agent 标准错误的最后几行，退出时显示
   stderr_tail : Array[String]
   input : @ui.Entity[@ui.TextInput]
-  scroll : @ui.ScrollHandle
+  /// 对话区的虚拟列表：第 0 项是第一轮之前的记录，之后每轮一项；滚到最后时
+  /// 跟着新内容走
+  list : @ui.ListState
   /// agent 回复解析成的 Markdown，按聊天记录里的下标；回复只会在末尾追加
   markdowns : Map[Int32, @markdown.Markdown]
   /// agent 给的设置项（模式、模型、思考强度等）
@@ -163,12 +183,26 @@ struct Chat {
   /// 右面板“改动”页的状态
   diff : DiffView
   events : @ui.EventEmitter[ChatEvent]
+  // ---- 会话的生命周期 ----
+  /// 显示在窗口里（工作区的当前线程）；不显示的线程空闲久了 agent 退出
+  mut foreground : Bool
+  /// 不显示的线程空闲多久（毫秒）后 agent 退出
+  idle_timeout : Double
+  mut idle_timer : @ui.Timer?
+  /// agent 支持 `session/load`、`session/resume`（initialize 的回复里带）
+  mut can_load : Bool
+  mut can_resume : Bool
+  mut replay : Replay
+  /// 从 state.json 恢复、还没回放的线程：标题和每轮的用时、快照
+  mut saved_title : String?
+  mut saved_turns : Array[SavedTurn]
 }
 
 ///|
 /// 启动 agent（`command` 是程序和参数），在 `cwd`（项目目录，绝对路径）下建立
 /// 会话；`worktree` 为真时先在新 worktree 里建好工作目录。给了 `prompt` 时，
-/// 会话建立后自动发出它。设置项和权限档位沿用 `prefs` 里的选择。
+/// 会话建立后自动发出它。设置项和权限档位沿用 `prefs` 里的选择。不显示的线程
+/// 空闲 `idle_timeout` 毫秒后 agent 退出。
 fn Chat::new(
   cx : @ui.Context[Chat],
   command : Array[String],
@@ -176,18 +210,79 @@ fn Chat::new(
   prefs : Preferences,
   prompt? : String,
   worktree~ : Bool = false,
+  idle_timeout~ : Double,
+) -> Chat {
+  let chat = Chat::create(
+    cx,
+    command,
+    cwd,
+    prefs,
+    thread_id=new_thread_id(),
+    phase=if worktree { Preparing } else { Starting },
+    prompt~,
+    idle_timeout~,
+  )
+  if worktree {
+    chat.create_worktree(cwd, cx)
+  } else {
+    chat.start_agent(cx)
+    chat.detect_repo(cx)
+  }
+  chat
+}
+
+///|
+/// 恢复存下的线程：先不启动 agent，第一次显示或者发消息时再启动并回放会话。
+fn Chat::restore(
+  cx : @ui.Context[Chat],
+  command : Array[String],
+  saved : SavedThread,
+  prefs : Preferences,
+  idle_timeout~ : Double,
+) -> Chat {
+  let chat = Chat::create(
+    cx,
+    command,
+    saved.cwd,
+    prefs,
+    thread_id=saved.id,
+    phase=Idle,
+    prompt=None,
+    idle_timeout~,
+  )
+  chat.foreground = false
+  chat.session = Some(saved.session)
+  chat.saved_title = Some(saved.title)
+  chat.saved_turns = saved.turns
+  if saved.worktree is Some((root, branch, base)) {
+    chat.repo = Repo({
+      root,
+      index: "\{data_dir()}/indexes/\{saved.id}",
+      worktree: Some({ branch, base, }),
+    })
+  }
+  chat
+}
+
+///|
+/// 线程的初始状态，不启动 agent。
+fn Chat::create(
+  cx : @ui.Context[Chat],
+  command : Array[String],
+  cwd : String,
+  prefs : Preferences,
+  thread_id~ : String,
+  phase~ : Phase,
+  prompt~ : String?,
+  idle_timeout~ : Double,
 ) -> Chat {
   let chat = {
-    thread_id: new_thread_id(),
+    thread_id,
     command,
     child: None,
     cwd,
     agent: command[0],
-    phase: if worktree {
-      Preparing
-    } else {
-      Starting
-    },
+    phase,
     session: None,
     next_id: 0,
     pending: Map([]),
@@ -204,7 +299,7 @@ fn Chat::new(
         max_lines=10,
       )
     }),
-    scroll: @ui.ScrollHandle::new(),
+    list: @ui.ListState::new(1, alignment=Bottom),
     markdowns: Map([]),
     config: [],
     commands: [],
@@ -240,6 +335,14 @@ fn Chat::new(
     sending: None,
     diff: DiffView::new(),
     events: @ui.EventEmitter::new(),
+    foreground: true,
+    idle_timeout,
+    idle_timer: None,
+    can_load: false,
+    can_resume: false,
+    replay: Live,
+    saved_title: None,
+    saved_turns: [],
   }
   // 输入框的文字和光标变了就看要不要补全；模型搜索框变了就重新筛
   cx.observe(chat.input, (this, _, cx) => this.update_completion(cx)) |> ignore
@@ -248,12 +351,6 @@ fn Chat::new(
   chat.model_search.update(cx.app(), (search, cx) => {
     search.set_key_context("ChatMenu", cx)
   })
-  if worktree {
-    chat.create_worktree(cwd, cx)
-  } else {
-    chat.start_agent(cx)
-    chat.detect_repo(cx)
-  }
   chat
 }
 
@@ -268,12 +365,21 @@ fn Chat::start_agent(self : Chat, cx : @ui.Context[Chat]) -> Unit {
     }
   }
   self.child = Some(child)
+  // 空闲退出后旧进程的输出和退出不再处理（线程这时可能已经另起了 agent）
+  let current = (this : Chat) => {
+    this.child is Some(c) && physical_equal(c, child)
+  }
   cx.listen(
     child.stdout(),
-    (this, bytes, cx) => this.on_line(@utf8.decode_lossy(bytes), cx),
-    on_finished=(this, code, cx) => this.on_exit(code, cx),
+    (this, bytes, cx) => {
+      if current(this) {
+        this.on_line(@utf8.decode_lossy(bytes), cx)
+      }
+    },
+    on_finished=(this, code, cx) => if current(this) { this.on_exit(code, cx) },
   )
   cx.listen(child.stderr(), (this, bytes, _) => {
+    guard current(this) else { return }
     this.stderr_tail.push(@utf8.decode_lossy(bytes))
     if this.stderr_tail.length() > 20 {
       this.stderr_tail.remove(0) |> ignore
@@ -287,6 +393,169 @@ fn Chat::start_agent(self : Chat, cx : @ui.Context[Chat]) -> Unit {
     },
     "clientInfo": { "name": "gpui-mbt agent_chat", "version": "0.1.0" },
   })
+}
+
+// ---- 会话的生命周期 ----
+
+///|
+/// 工作区换了当前线程：显示的线程要用 agent（`Idle` 时启动并恢复会话），不显示
+/// 的空闲久了让 agent 退出。
+fn Chat::set_foreground(
+  self : Chat,
+  foreground : Bool,
+  cx : @ui.Context[Chat],
+) -> Unit {
+  self.foreground = foreground
+  if foreground {
+    self.wake(cx)
+  }
+  self.schedule_idle(cx)
+}
+
+///|
+/// `Idle` 时启动 agent，连上后恢复会话（见 `open_session`）。
+fn Chat::wake(self : Chat, cx : @ui.Context[Chat]) -> Unit {
+  guard self.phase is Idle else { return }
+  if !@fs.path_exists(self.cwd) {
+    self.fail("工作目录不存在：\{self.cwd}")
+    cx.notify()
+    return
+  }
+  self.phase = Starting
+  self.start_agent(cx)
+  if self.repo is Checking {
+    self.detect_repo(cx)
+  }
+  cx.notify()
+}
+
+///|
+/// 初始化完成后建立会话。有会话编号时恢复它：恢复的线程聊天记录还是空的，用
+/// `session/load` 回放；聊天记录还在（agent 空闲退出过）时用不回放的
+/// `session/resume`，不支持时用 `session/load` 但丢掉回放的消息。都不支持时
+/// 开新会话。
+fn Chat::open_session(self : Chat, cx : @ui.Context[Chat]) -> Unit {
+  let cwd = Json::string(self.cwd)
+  guard self.session is Some(session) else {
+    self.request(NewSession, "session/new", { "cwd": cwd, "mcpServers": [] })
+    return
+  }
+  let params : Json = {
+    "sessionId": Json::string(session),
+    "cwd": cwd,
+    "mcpServers": [],
+  }
+  let restoring = self.transcript.turns().is_empty() &&
+    !self.saved_turns.is_empty()
+  if restoring && self.can_load {
+    self.replay = Apply
+    self.request(LoadSession, "session/load", params)
+  } else if self.can_resume {
+    self.request(ResumeSession, "session/resume", params)
+  } else if self.can_load {
+    self.replay = Skip
+    self.request(LoadSession, "session/load", params)
+  } else {
+    self.forget_session("agent 不支持恢复会话", cx)
+  }
+}
+
+///|
+/// 恢复不了原来的会话：说明原因，开新会话。
+fn Chat::forget_session(
+  self : Chat,
+  reason : String,
+  cx : @ui.Context[Chat],
+) -> Unit {
+  if self.replay is Apply {
+    self.finish_replay(cx)
+  }
+  self.replay = Live
+  self.saved_turns = []
+  self.session = None
+  self.transcript.push(
+    Notice,
+    "\{reason}，已开新会话：agent 不记得之前的对话",
+  )
+  self.request(NewSession, "session/new", {
+    "cwd": Json::string(self.cwd),
+    "mcpServers": [],
+  })
+}
+
+///|
+/// 回放结束：按存下的每轮用时结束回放出来的轮次，对上每轮的快照，算出改动。
+fn Chat::finish_replay(self : Chat, cx : @ui.Context[Chat]) -> Unit {
+  self.replay = Live
+  let saved = self.saved_turns
+  self.saved_turns = []
+  self.transcript.finish_replay(saved.map(turn => turn.duration))
+  self.turn_git.clear()
+  for t in 0..<self.transcript.turns().length() {
+    let git = TurnGit::new()
+    if t < saved.length() {
+      git.before = saved[t].before
+      git.after = saved[t].after
+    }
+    self.turn_git.push(git)
+  }
+  // 最近的轮次先算
+  for t = self.turn_git.length() - 1; t >= 0; t = t - 1 {
+    let git = self.turn_git[t]
+    match (git.before, git.after) {
+      (Some(before), Some(after)) => self.diff_snapshots(t, before, after, cx)
+      // 回复结束前退出了，没有结束后的快照
+      (Some(_), None) => git.failed = true
+      _ => ()
+    }
+  }
+}
+
+///|
+/// 能不能让 agent 退出：不显示、空闲（没在回复，没有等审批和排队的消息），而且
+/// 之后能恢复会话。
+fn Chat::idle(self : Chat) -> Bool {
+  !self.foreground &&
+  self.phase is Ready &&
+  self.permission is None &&
+  self.queue.is_empty() &&
+  self.queued is None &&
+  self.session is Some(_) &&
+  (self.can_resume || self.can_load)
+}
+
+///|
+/// 重新计时：空闲 `idle_timeout` 后让 agent 退出。
+fn Chat::schedule_idle(self : Chat, cx : @ui.Context[Chat]) -> Unit {
+  if self.idle_timer is Some(timer) {
+    timer.cancel()
+    self.idle_timer = None
+  }
+  guard self.idle() else { return }
+  self.idle_timer = Some(
+    cx.after(self.idle_timeout, (this, cx) => {
+      this.idle_timer = None
+      if this.idle() {
+        this.retire(cx)
+      }
+    }),
+  )
+}
+
+///|
+/// 让空闲的 agent 退出：关掉它的标准输入（agent 读到结尾自己退出），过 5 秒
+/// 还没退出就结束它。线程马上回到 `Idle`，旧进程之后的输出和退出不再处理；
+/// 再用时另起 agent 恢复会话。
+fn Chat::retire(self : Chat, cx : @ui.Context[Chat]) -> Unit {
+  guard self.child is Some(child) else { return }
+  self.child = None
+  self.phase = Idle
+  self.pending.clear()
+  self.stderr_tail.clear()
+  child.close_stdin()
+  // 已经退出时 `kill` 什么也不做
+  cx.app().after(5000.0, _ => child.kill()) |> ignore
+  cx.notify()
 }
 
 ///|
@@ -348,8 +617,6 @@ fn Chat::on_line(self : Chat, line : String, cx : @ui.Context[Chat]) -> Unit {
       return
     }
   }
-  // 原来就在底部时，新内容进来后继续贴着底部
-  let stick = self.scroll.offset() >= self.scroll.max_offset() - 24.0
   let params = field(message, "params").unwrap_or(Json::null())
   match (get_string(message, "method"), field(message, "id")) {
     (Some(name), Some(id)) => self.on_request(id, name, params)
@@ -360,9 +627,6 @@ fn Chat::on_line(self : Chat, line : String, cx : @ui.Context[Chat]) -> Unit {
     (None, Some(id)) => self.on_response(id, message, cx)
     _ => ()
   }
-  if stick {
-    self.scroll.scroll_to(1.0e9)
-  }
   cx.notify()
 }
 
@@ -372,18 +636,24 @@ fn Chat::on_update(self : Chat, update : Json, cx : @ui.Context[Chat]) -> Unit {
   match get_string(update, "sessionUpdate") {
     Some("config_option_update") => self.config = parse_config_options(update)
     Some("available_commands_update") => self.commands = parse_commands(update)
+    _ if self.replay is Skip => ()
     Some("tool_call") | Some("tool_call_update") => {
       if get_string(update, "toolCallId") is Some(id) {
         self.tool_meta(id).merge(update)
       }
       // 工具调用做完了，文件可能变了：面板正看着实时的改动时重新取
-      if get_string(update, "status") == Some("completed") {
+      if self.replay is Live &&
+        get_string(update, "status") == Some("completed") {
         self.refresh_diff(cx)
       }
     }
     _ => ()
   }
-  self.transcript.apply(update)
+  match self.replay {
+    Live => self.transcript.apply(update)
+    Apply => self.transcript.replay(update)
+    Skip => ()
+  }
 }
 
 ///|
@@ -424,6 +694,8 @@ fn Chat::on_response(
           self.transcript.push(Notice, "设置没有生效：\{text}")
         }
       }
+      LoadSession | ResumeSession =>
+        self.forget_session("恢复会话失败（\{text}）", cx)
       _ => self.fail("agent 返回错误：\{text}")
     }
     return
@@ -441,20 +713,39 @@ fn Chat::on_response(
           None => name
         }
       }
-      self.request(NewSession, "session/new", {
-        "cwd": Json::string(self.cwd),
-        "mcpServers": [],
-      })
+      let capabilities = field(result, "agentCapabilities").unwrap_or(
+        Json::null(),
+      )
+      self.can_load = field(capabilities, "loadSession") is Some(True)
+      self.can_resume = match field(capabilities, "sessionCapabilities") {
+        Some(sessions) => field(sessions, "resume") is Some(_)
+        None => false
+      }
+      self.open_session(cx)
     }
-    NewSession => {
-      self.session = get_string(result, "sessionId")
+    NewSession | LoadSession | ResumeSession => {
+      if kind is NewSession {
+        self.session = get_string(result, "sessionId")
+      }
+      if self.replay is Apply {
+        self.finish_replay(cx)
+      }
+      self.replay = Live
       self.phase = Ready
-      self.config = parse_config_options(result)
-      self.apply_preferences()
+      let config = parse_config_options(result)
+      // 恢复的会话用它自己的设置；回复里没带设置时保留原来的
+      if kind is NewSession {
+        self.config = config
+        self.apply_preferences()
+      } else if !config.is_empty() {
+        self.config = config
+      }
       if self.queued is Some(text) {
         self.queued = None
         self.prompt(text, cx)
       }
+      cx.emit(self.events, Changed)
+      self.schedule_idle(cx)
     }
     // 回复里是完整的设置，模型变了时思考强度的可选值也可能跟着变
     SetConfig(_, _, _) => {
@@ -478,6 +769,7 @@ fn Chat::on_response(
       if !self.queue_paused && !self.queue.is_empty() {
         self.prompt(self.queue.remove(0), cx)
       }
+      self.schedule_idle(cx)
     }
   }
 }
@@ -525,6 +817,7 @@ fn Chat::on_request(
 
 ///|
 fn Chat::on_exit(self : Chat, code : Int32, cx : @ui.Context[Chat]) -> Unit {
+  self.child = None
   let prompting = self.phase is Prompting
   self.phase = Exited(code)
   self.sending = None
@@ -552,6 +845,10 @@ fn Chat::on_exit(self : Chat, code : Int32, cx : @ui.Context[Chat]) -> Unit {
 fn Chat::finish_turn(self : Chat, cx : @ui.Context[Chat]) -> Unit {
   self.transcript.finish_turn((self.clock)())
   self.finish_turn_git(cx)
+  // 不是仓库时没有快照要等，用时直接存
+  if self.repo is NotRepo {
+    cx.emit(self.events, Changed)
+  }
 }
 
 ///|
@@ -571,9 +868,10 @@ fn Chat::prompt(self : Chat, text : String, cx : @ui.Context[Chat]) -> Unit {
     "prompt": Json::array(content),
   }
   self.phase = Prompting
-  self.scroll.scroll_to(1.0e9)
+  self.list.scroll_to_end()
   if self.repo is NotRepo {
     self.request(Prompt, "session/prompt", params)
+    cx.emit(self.events, Changed)
     return
   }
   self.sending = Some(params)
@@ -586,6 +884,7 @@ fn Chat::prompt(self : Chat, text : String, cx : @ui.Context[Chat]) -> Unit {
         this.request(Prompt, "session/prompt", params)
       }
       this.ensure_diff(cx)
+      cx.emit(this.events, Changed)
       cx.notify()
     },
     cx,
@@ -593,20 +892,25 @@ fn Chat::prompt(self : Chat, text : String, cx : @ui.Context[Chat]) -> Unit {
 }
 
 ///|
-/// 发出输入框里的文字并清空输入框；回复中按回车先排队。只有空白、或 agent
-/// 还没就绪时不发。
+/// 发出输入框里的文字并清空输入框；回复中按回车先排队，agent 空闲退出了先
+/// 恢复会话再发。只有空白、或 agent 还没就绪时不发。
 fn Chat::send(self : Chat, cx : @ui.Context[Chat]) -> Unit {
-  guard self.phase is (Ready | Prompting) else { return }
+  guard self.phase is (Ready | Prompting | Idle) else { return }
   let app = cx.app()
   let text = self.input.read(app).text().trim().to_owned()
   guard !text.is_empty() else { return }
   self.input.update(app, (input, cx) => input.set_text("", cx))
-  if self.phase is Ready {
-    // 停止后暂停的队列，发了新消息就接着发
-    self.queue_paused = false
-    self.prompt(text, cx)
-  } else {
-    self.queue.push(text)
+  match self.phase {
+    Ready => {
+      // 停止后暂停的队列，发了新消息就接着发
+      self.queue_paused = false
+      self.prompt(text, cx)
+    }
+    Idle => {
+      self.queued = Some(text)
+      self.wake(cx)
+    }
+    _ => self.queue.push(text)
   }
   cx.notify()
 }
@@ -770,19 +1074,21 @@ fn Chat::status(self : Chat) -> (String, @scene.Rgba) {
     Ready => ("就绪", success)
     Prompting => ("回复中…", accent)
     Exited(code) => ("已退出（\{code}）", danger)
+    Idle => ("未连接", text_subtle)
     Failed => ("出错", danger)
   }
 }
 
 ///|
-/// 线程标题：第一条用户消息的第一行，还没有时为“新线程”。
+/// 线程标题：第一条用户消息的第一行；恢复的线程回放前用存下的标题；都没有时
+/// 为“新线程”。
 fn Chat::title(self : Chat) -> String {
   for entry in self.transcript.entries() {
     if entry.kind is User {
       return first_line(entry.text, 48)
     }
   }
-  "新线程"
+  self.saved_title.unwrap_or("新线程")
 }
 
 ///|
@@ -795,7 +1101,7 @@ fn Chat::thread_state(self : Chat) -> (@icons.IconName, @scene.Rgba, String) {
     Preparing => (LoaderCircle, text_subtle, "准备中")
     Starting => (LoaderCircle, text_subtle, "连接中")
     Prompting => (LoaderCircle, accent, "运行中")
-    Ready =>
+    Ready | Idle =>
       if self.transcript.entries().iter().any(e => e.kind is Agent) {
         (CircleCheck, success, "完成")
       } else {
@@ -855,18 +1161,15 @@ pub impl @ui.Render for Chat with fn render(self, window, cx) {
   if window.focused_id() is None {
     self.input.read(cx.app()).focus_handle().focus(window)
   }
-  let column = @ui.div()
-    .w_full()
-    .max_w(content_width)
-    .self_center()
-    .flex_col()
-    .gap(16.0)
-    .px(24.0)
-    .py(20.0)
-  self.render_entries(column, window, cx)
-  if self.transcript.entries().is_empty() {
-    column.child(self.empty_state()) |> ignore
-  }
+  let turns = self.transcript.turns().length()
+  self.list.set_count(turns + 1)
+  let transcript = @ui.list(self.list, @ui.div().flex_1().min_h(0.0).style(), i => {
+    if i == 0 {
+      self.prelude_item()
+    } else {
+      self.turn_item(i - 1, window, cx)
+    }
+  })
   let root = @ui.div()
     .flex_1()
     .min_h(0.0)
@@ -883,14 +1186,7 @@ pub impl @ui.Render for Chat with fn render(self, window, cx) {
       menu_close,
       cx.handler((this, window, cx) => this.close_menus(window, cx)),
     )
-    .child(
-      @ui.div()
-      .flex_1()
-      .min_h(0.0)
-      .flex_col()
-      .overflow_y_scroll(self.scroll)
-      .child(column),
-    )
+    .child(transcript)
   if self.permission is Some(permission) {
     root.child(permission_view(permission, cx)) |> ignore
   }

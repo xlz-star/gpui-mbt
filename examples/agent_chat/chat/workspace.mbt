@@ -61,16 +61,22 @@ struct Workspace {
   mut focus_active : Bool
   /// 新线程沿用的设置项和权限档位
   prefs : Preferences
+  /// 不显示的线程空闲多久（毫秒）后 agent 退出
+  idle_timeout : Double
 }
 
 ///|
-/// 打开项目 `dirs`（绝对路径，至少一个），在第一个项目里开第一个线程：启动
-/// agent（`command` 是程序和参数）。给了 `prompt` 时，会话建立后自动发出它。
+/// 打开项目 `dirs`（绝对路径，至少一个）和上次存下的项目、线程（见
+/// `persist.mbt`）。第一个项目里有存下的线程时切到上次用的那个（agent 这时才
+/// 启动并恢复会话），否则开新线程：启动 agent（`command` 是程序和参数）。给了
+/// `prompt` 时总是开新线程，会话建立后自动发出它。不显示的线程空闲
+/// `idle_timeout` 毫秒后 agent 退出，再用时恢复会话。
 pub fn Workspace::new(
   cx : @ui.Context[Workspace],
   command : Array[String],
   dirs : Array[String],
   prompt? : String,
+  idle_timeout~ : Double = 600000.0,
 ) -> Workspace {
   let prefs = Preferences::new()
   let workspace = {
@@ -88,12 +94,49 @@ pub fn Workspace::new(
     thread_menu: None,
     focus_active: false,
     prefs,
+    idle_timeout,
+  }
+  let saved = load_state()
+  if saved is Some(state) {
+    for project in state.projects {
+      let index = workspace.add_project(project.0, cx)
+      workspace.projects[index].collapsed = project.1
+    }
   }
   for dir in dirs {
     workspace.add_project(dir, cx) |> ignore
   }
-  let chat = cx.new_entity(cx => Chat::new(cx, command, dirs[0], prefs, prompt?))
-  workspace.add_thread(0, chat, cx)
+  let first = workspace.add_project(dirs[0], cx)
+  // 第一个项目里要切过去的线程，和它是不是上次用的那个
+  let mut reopen : (Int32, Bool)? = None
+  if saved is Some(state) {
+    for thread in state.threads {
+      let project = workspace.add_project(thread.project, cx)
+      let chat = cx.new_entity(cx => {
+        Chat::restore(cx, command, thread, prefs, idle_timeout~)
+      })
+      workspace.add_thread(project, chat, cx)
+      // 上次用的线程优先，没有时用这个项目最后一个线程
+      if project == first && !(reopen is Some((_, true))) {
+        reopen = Some(
+          (workspace.threads.length() - 1, state.active == Some(thread.id)),
+        )
+      }
+    }
+  }
+  match (reopen, prompt) {
+    (Some((index, _)), None) => workspace.active = index
+    _ => {
+      let chat = cx.new_entity(cx => {
+        Chat::new(cx, command, dirs[0], prefs, prompt?, idle_timeout~)
+      })
+      workspace.add_thread(first, chat, cx)
+      workspace.active = workspace.threads.length() - 1
+    }
+  }
+  workspace.threads[workspace.active].chat.update(cx.app(), (chat, cx) => {
+    chat.set_foreground(true, cx)
+  })
   workspace
 }
 
@@ -154,7 +197,8 @@ fn Workspace::pick_project(
 }
 
 ///|
-/// 登记线程，订阅它的事件：点了改动卡就打开面板的改动页。
+/// 登记线程，订阅它的事件：点了改动卡就打开面板的改动页，要存盘的状态变了
+/// 就存盘。
 fn Workspace::add_thread(
   self : Workspace,
   project : Int32,
@@ -170,6 +214,7 @@ fn Workspace::add_thread(
         this.sync_diff(cx)
         cx.notify()
       }
+      Changed => this.save(cx)
     }
   })
   |> ignore
@@ -186,13 +231,14 @@ fn Workspace::open_thread(
   let command = self.command
   let path = self.projects[project].path
   let prefs = self.prefs
-  let chat = cx.new_entity(cx => Chat::new(cx, command, path, prefs, worktree~))
+  let idle_timeout = self.idle_timeout
+  let chat = cx.new_entity(cx => {
+    Chat::new(cx, command, path, prefs, worktree~, idle_timeout~)
+  })
   self.add_thread(project, chat, cx)
   self.thread_menu = None
-  self.active = self.threads.length() - 1
   self.focus_active = true
-  self.sync_diff(cx)
-  cx.notify()
+  self.activate(self.threads.length() - 1, cx)
 }
 
 ///|
@@ -202,15 +248,54 @@ fn Workspace::select(
   window : @ui.Window,
   cx : @ui.Context[Workspace],
 ) -> Unit {
-  self.active = index
+  self.activate(index, cx)
   // 输入焦点跟着线程走
   let app = cx.app()
   self.threads[index].chat.read(app).input
   .read(app)
   .focus_handle()
   .focus(window)
+}
+
+///|
+/// 切换当前线程：它的 agent 没在运行时启动并恢复会话，原来的线程开始计空闲。
+fn Workspace::activate(
+  self : Workspace,
+  index : Int32,
+  cx : @ui.Context[Workspace],
+) -> Unit {
+  let app = cx.app()
+  let previous = self.active
+  self.active = index
+  if previous != index {
+    self.threads[previous].chat.update(app, (chat, cx) => {
+      chat.set_foreground(false, cx)
+    })
+  }
+  self.threads[index].chat.update(app, (chat, cx) => {
+    chat.set_foreground(true, cx)
+  })
   self.sync_diff(cx)
+  self.save(cx)
   cx.notify()
+}
+
+///|
+/// 把项目和线程存进 state.json（见 `persist.mbt`）。
+fn Workspace::save(self : Workspace, cx : @ui.Context[Workspace]) -> Unit {
+  let app = cx.app()
+  let threads = []
+  for thread in self.threads {
+    let project = self.projects[thread.project].path
+    if thread.chat.read(app).saved(project) is Some(saved) {
+      threads.push(saved)
+    }
+  }
+  save_state({
+    projects: self.projects.map(project => (project.path, project.collapsed)),
+    threads,
+    active: Some(self.threads[self.active].chat.read(app).thread_id),
+  })
 }
 
 ///|
@@ -401,6 +486,7 @@ fn Workspace::project_row(
   .on_click(
     cx.listener((this, _, _, cx) => {
       this.projects[index].collapsed = !this.projects[index].collapsed
+      this.save(cx)
       cx.notify()
     }),
   )
