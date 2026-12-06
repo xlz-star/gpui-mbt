@@ -78,3 +78,7 @@ let markdown_style : @markdown.MarkdownStyle = {
   code_line_height: 20.0,
   block_gap: 12.0,
 }
+
+///|
+/// 代码的语法高亮配色（文件页、diff）
+let syntax_theme : @highlight.Theme = @highlight.Theme::dark()

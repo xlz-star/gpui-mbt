@@ -159,6 +159,7 @@ fn Chat::diff_files(self : Chat) -> (Array[DiffFile]?, Bool, String?) {
 ///|
 /// 现取的那一份还没取过时去取。
 fn Chat::ensure_diff(self : Chat, cx : @ui.Context[Chat]) -> Unit {
+  self.ensure_sources(cx)
   guard self.diff.visible && self.live_diff_target() is Some((key, from)) else {
     return
   }
@@ -208,10 +209,16 @@ fn Chat::fetch_diff(
         info.root,
         (this, result, cx) => {
           this.diff.live = Some(
-            if result.code == 0 || result.truncated {
+            if (result.code == 0 || result.truncated) &&
+              result.out.length() >= 2 {
               {
                 key,
-                files: parse_diff(result.out[1:]),
+                // 第一行是快照，第二行是起点
+                files: with_revs(
+                  parse_diff(result.out[2:]),
+                  result.out[1],
+                  result.out[0],
+                ),
                 truncated: result.truncated,
                 error: None,
               }
@@ -231,6 +238,7 @@ fn Chat::fetch_diff(
             _ => ()
           }
           this.diff.loading = None
+          this.ensure_sources(cx)
           this.git_next(cx)
           if this.diff.stale {
             this.diff.stale = false
@@ -895,17 +903,57 @@ fn file_header_row(
 }
 
 ///|
-/// 一行代码的文字：`emphasis` 是词级 diff 标出的变化片段（UTF-16 下标，左闭右
-/// 开），用 `mark` 做底色。语法高亮在这里叠加：对返回的文字再调用 `highlight`。
+/// 一行代码的文字：`tokens` 是语法高亮的区间，`emphasis` 是词级 diff 标出的
+/// 变化片段（都是 UTF-16 下标、左闭右开、按起点排好），变化片段用 `mark` 做
+/// 底色。两者会交叠，而富文本的区间不能重叠：按所有端点切成小段，每段取所在
+/// token 的颜色和所在变化片段的底色。
 fn line_content(
   text : String,
+  tokens : Array[@highlight.TokenSpan],
   emphasis : Array[(Int32, Int32)],
   mark : @scene.Rgba,
 ) -> @ui.StyledText {
   let styled = @ui.styled_text(text)
-  let style = @ui.HighlightStyle::new(background=mark)
+  let cuts = [0, text.length()]
+  for span in tokens {
+    cuts.push(span.start)
+    cuts.push(span.end)
+  }
   for range in emphasis {
-    styled.highlight(range.0, range.1, style) |> ignore
+    cuts.push(range.0)
+    cuts.push(range.1)
+  }
+  cuts.sort()
+  let mut t = 0
+  let mut e = 0
+  for i in 0..<(cuts.length() - 1) {
+    let start = cuts[i]
+    let end = cuts[i + 1]
+    if start >= end {
+      continue
+    }
+    while t < tokens.length() && tokens[t].end <= start {
+      t += 1
+    }
+    while e < emphasis.length() && emphasis[e].1 <= start {
+      e += 1
+    }
+    let color = if t < tokens.length() && tokens[t].start <= start {
+      syntax_theme.style(tokens[t].token)
+    } else {
+      None
+    }
+    let marked = e < emphasis.length() && emphasis[e].0 <= start
+    match (color, marked) {
+      (None, false) => ()
+      (Some(style), false) => styled.highlight(start, end, style) |> ignore
+      (None, true) =>
+        styled.highlight(start, end, @ui.HighlightStyle::new(background=mark))
+        |> ignore
+      (Some(style), true) =>
+        styled.highlight(start, end, { ..style, background: Some(mark), })
+        |> ignore
+    }
   }
   styled
 }
@@ -999,16 +1047,22 @@ fn line_row(
       .child(number(line.new_no))
       .child(@ui.div().flex_none().w(16.0).text_color(sign_color).child(sign))
       .child(
-        // 富文本不会截短，会折行：行高定成一行的高度、裁掉折下去的部分
         @ui.div()
         .flex_1()
         .min_w(0.0)
         .h(diff_row_height)
         .line_height(diff_row_height)
         .pr(8.0)
-        .overflow_hidden()
+        .truncate()
         .text_color(text_primary)
-        .child(line_content(line.text, line_emphasis(file.lines, l), mark)),
+        .child(
+          line_content(
+            line.text,
+            file.syntax_tokens(l),
+            line_emphasis(file.lines, l),
+            mark,
+          ),
+        ),
       )
     }
   }

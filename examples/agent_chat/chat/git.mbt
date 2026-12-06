@@ -185,7 +185,7 @@ let snapshot_setup : String =
   #|tree=$(g write-tree)
 
 ///|
-/// 快照脚本的后半：输出 tree，给了比较的起点时再输出 diff。
+/// 快照脚本的后半：输出 tree，给了比较的起点时再输出起点（对象名）和 diff。
 let snapshot_tail : String =
   #|echo "$tree"
   #|case "$2" in
@@ -193,12 +193,13 @@ let snapshot_tail : String =
   #|  head) from=$(g rev-parse -q --verify 'HEAD^{tree}' || g hash-object -t tree /dev/null) ;;
   #|  *) from="$2" ;;
   #|esac
+  #|echo "$from"
   #|g diff --no-color --no-ext-diff --no-textconv -M --src-prefix=a/ --dst-prefix=b/ "$from" "$tree"
 
 ///|
 /// 快照脚本：`sh -c 脚本 sh <临时 index> [比较的起点]`。先输出快照的 tree；给了
-/// 起点时接着输出起点和快照之间的 diff，起点是 `head` 时取 HEAD（还没有提交
-/// 时取空树）。
+/// 起点时接着输出起点的对象名（起点是 `head` 时取 HEAD 的 tree，还没有提交时取
+/// 空树）和起点与快照之间的 diff。
 let snapshot_script : String = snapshot_setup + "\n" + snapshot_tail
 
 ///|
@@ -415,7 +416,8 @@ fn Chat::diff_snapshots(
     (this, result, cx) => {
       let git = this.turn_git[turn]
       if result.code == 0 {
-        git.files = Some(parse_diff(result.out[:]))
+        git.files = Some(with_revs(parse_diff(result.out[:]), before, after))
+        this.ensure_sources(cx)
       } else {
         git.failed = true
       }

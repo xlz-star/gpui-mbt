@@ -43,6 +43,10 @@ priv struct DiffFile {
   mut added : Int32
   mut removed : Int32
   lines : Array[DiffLine]
+  /// 语法高亮，第一次显示时才建，见 `diff_syntax.mbt`
+  mut syntax : DiffSyntax?
+  /// 改动前后的全文，语法高亮用
+  mut sources : FileSources
 }
 
 ///|
@@ -215,6 +219,8 @@ fn parse_diff(lines : ArrayView[String]) -> Array[DiffFile] {
         added: 0,
         removed: 0,
         lines: [],
+        syntax: None,
+        sources: Unavailable,
       })
       in_hunk = false
       continue

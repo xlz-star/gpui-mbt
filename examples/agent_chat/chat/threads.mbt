@@ -82,19 +82,38 @@ fn ThreadGroup::icon(self : ThreadGroup) -> @icons.IconName {
 }
 
 ///|
-/// 线程属于哪一组。只看线程已有的状态（阶段、审批请求、聊天记录）：有审批请求
-/// 或者出错的要你处理；正在回复或者在建 worktree 的是运行中；有过 agent 回复的
-/// 是已完成；其余是其它。
+/// 线程属于哪一组，按侧栏的线程状态（`Chat::status_kind`）分：要审批、在问你、
+/// 出错的要你处理；正在回复或者在建 worktree 的是运行中；其余有过 agent 回复的
+/// 是已完成，没有的（新线程、正常退出）是其它。
 fn Chat::attention(self : Chat) -> ThreadGroup {
-  if self.permission is Some(_) {
-    return Attention
+  match self.status_kind() {
+    NeedsApproval | WaitingReply | Failed => Attention
+    Preparing | Running(_) => Running
+    Exited => Other
+    New | Connecting | Stopped | Done =>
+      if self.transcript.entries().iter().any(e => e.kind is Agent) {
+        Done
+      } else {
+        Other
+      }
   }
-  let replied = () => self.transcript.entries().iter().any(e => e.kind is Agent)
-  match self.phase {
-    Failed => Attention
-    Exited(code) => if code != 0 { Attention } else { Other }
-    Preparing | Prompting => Running
-    Starting | Ready | Idle => if replied() { Done } else { Other }
+}
+
+///|
+/// 同步 Dock 图标的角标：没归档的线程里未读的和等审批的有几个；没有时不显示。
+fn Workspace::sync_badge(self : Workspace, cx : @ui.Context[Workspace]) -> Unit {
+  let app = cx.app()
+  let mut count = 0
+  for thread in self.threads {
+    if !thread.archived &&
+      (thread.unread || thread.chat.read(app).permission is Some(_)) {
+      count += 1
+    }
+  }
+  let badge = if count > 0 { count.to_string() } else { "" }
+  if badge != self.badge {
+    self.badge = badge
+    app.set_dock_badge(badge)
   }
 }
 
@@ -466,6 +485,7 @@ fn Workspace::chat_changed(
   let viewing = self.active < self.threads.length() &&
     physical_equal(self.threads[self.active], thread)
   guard thread.observe(activity, wall_clock(), viewing~) else { return }
+  self.sync_badge(cx)
   // 当前线程做完了一轮：文件的状态（改过哪些）可能变了
   if viewing && activity.finished > before.finished {
     self.refresh_files(cx, reload_list=false)

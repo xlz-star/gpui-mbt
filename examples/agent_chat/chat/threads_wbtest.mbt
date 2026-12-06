@@ -223,6 +223,14 @@ test "线程状态分组：审批和出错要处理，回复中算运行，有�
     meta: ToolMeta::new(),
   })
   assert_eq(chat.attention().label(), "需要你处理")
+  // 回复结束、最后在问用户
+  chat.permission = None
+  chat.phase = Ready
+  chat.transcript.start_turn("改一下标题", 0.0)
+  chat.transcript.push(Agent, "改好了。要不要我顺便补测试？")
+  assert_eq(chat.attention().label(), "需要你处理")
+  chat.transcript.push(Agent, "已经补上了。")
+  assert_eq(chat.attention().label(), "已完成")
 }
 
 ///|

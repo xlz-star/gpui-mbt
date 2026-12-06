@@ -91,6 +91,8 @@ struct Workspace {
   mut tz_offset : Double
   /// 观察输入框和聊天的订阅已经建立（第一次渲染时建立，见 `Workspace::attach`）
   mut attached : Bool
+  /// Dock 图标上显示的角标，见 `Workspace::sync_badge`
+  mut badge : String
 }
 
 ///|
@@ -173,6 +175,7 @@ pub fn Workspace::new(
     files_query: "",
     trees: Map([]),
     file_view: None,
+    badge: "",
     toast: None,
     toast_timer: None,
     tz_offset: 0.0,
@@ -319,6 +322,7 @@ fn Workspace::add_thread(
           this.sync_diff(cx)
           cx.notify()
         }
+        OpenFile(path, line) => this.open_file(path, cx, line?)
         Changed => this.save(cx)
       }
     }),
@@ -379,6 +383,7 @@ fn Workspace::activate(
   let previous = self.active
   self.active = index
   self.threads[index].unread = false
+  self.sync_badge(cx)
   if previous != index {
     self.threads[previous].chat.update(app, (chat, cx) => {
       chat.set_foreground(false, cx)
@@ -395,6 +400,7 @@ fn Workspace::activate(
 ///|
 /// 把项目和线程存进 state.json（见 `persist.mbt`）。
 fn Workspace::save(self : Workspace, cx : @ui.Context[Workspace]) -> Unit {
+  self.sync_badge(cx)
   let app = cx.app()
   let threads = []
   for thread in self.threads {

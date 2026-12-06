@@ -138,7 +138,7 @@ fn Chat::paste_media(
   }
   guard app.read_clipboard_image() is Some(png) else { return }
   window.stop_propagation()
-  let path = save_pasted_image(png, (self.clock)()) catch {
+  let path = save_pasted_image(png, wall_clock()) catch {
     e => {
       self.transcript.push(Notice, "保存贴进来的图片失败：\{e}")
       cx.notify()
@@ -150,7 +150,7 @@ fn Chat::paste_media(
 
 ///|
 /// 把贴进来的图片（PNG 字节）存进 `~/.agent-chat/attachments`，返回路径。`now`
-/// 是毫秒时间戳，用作文件名。
+/// 是墙钟的毫秒时间戳，用作文件名。
 fn save_pasted_image(png : Bytes, now : Double) -> String raise {
   let dir = "\{data_dir()}/attachments"
   for d in [data_dir(), dir] {
@@ -244,7 +244,12 @@ fn attach_button(cx : @ui.Context[Chat]) -> @ui.Div {
 ///|
 /// 聊天记录里用户消息下面的附件：图片缩略图和文件名。
 fn attachment_strip(paths : ArrayView[String]) -> @ui.Div {
-  let strip = @ui.div().flex_row().flex_wrap().justify_end().gap(6.0)
+  let strip = @ui.div()
+    .flex_row()
+    .flex_wrap()
+    .justify_end()
+    .items_center()
+    .gap(6.0)
   for path in paths {
     if image_mime(path) is Some(_) && @fs.path_exists(path) {
       strip.child(@ui.img(File(path)).size(72.0).rounded(8.0).object_fit(Cover))

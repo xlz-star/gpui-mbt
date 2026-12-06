@@ -117,6 +117,9 @@ priv struct Permission {
 priv enum ChatEvent {
   /// 要在右面板看改动（点了改动卡）
   OpenChanges
+  /// 要在右面板的“文件”页看这个文件（绝对路径），带行号时跳到那一行（点了
+  /// 回答里的文件名）
+  OpenFile(String, Int32?)
   /// 要存盘的状态变了（会话、轮次、快照），见 `persist.mbt`
   Changed
 }
@@ -149,6 +152,9 @@ struct Chat {
   list : @ui.ListState
   /// agent 回复解析成的 Markdown，按聊天记录里的下标；回复只会在末尾追加
   markdowns : Map[Int32, @markdown.Markdown]
+  /// 回答里的行内代码是不是工作目录里的文件：按绝对路径记下查过的结果，每轮
+  /// 结束时清掉（agent 可能新建、删除了文件），见 `Chat::file_ref`
+  file_refs : Map[String, Bool]
   /// agent 给的设置项（模式、模型、思考强度等）
   mut config : Array[ConfigOption]
   /// agent 的斜杠命令
@@ -332,6 +338,7 @@ fn Chat::create(
     }),
     list: @ui.ListState::new(1, alignment=Bottom),
     markdowns: Map([]),
+    file_refs: Map([]),
     config: [],
     commands: [],
     prefs,
@@ -904,6 +911,7 @@ fn Chat::on_exit(self : Chat, code : Int32, cx : @ui.Context[Chat]) -> Unit {
 /// 一轮结束：记下用时，拍结束后的快照算出这一轮的改动。
 fn Chat::finish_turn(self : Chat, cx : @ui.Context[Chat]) -> Unit {
   self.transcript.finish_turn((self.clock)())
+  self.file_refs.clear()
   self.finish_turn_git(cx)
   // 不是仓库时没有快照要等，用时直接存
   if self.repo is NotRepo {
@@ -1501,7 +1509,15 @@ fn Chat::entry_view(
       .child(
         self
         .markdown(index, entry.text)
-        .render(markdown_style, on_link=open_link),
+        .render(
+          markdown_style,
+          on_link=open_link,
+          base_dir=self.cwd,
+          is_file_ref=text => self.file_ref(text) is Some(_),
+          on_file_ref=cx.listener((this, text : String, _, cx) => {
+            this.open_file_ref(text, cx)
+          }),
+        ),
       )
     Thought =>
       @ui.div()

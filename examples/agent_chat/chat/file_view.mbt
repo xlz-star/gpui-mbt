@@ -1,6 +1,7 @@
 // 右面板的“文件”页：只读查看一个文件。文本用等高的虚拟列表显示，带行号、等宽
-// 字体，制表符展开、长行截短；二进制文件和超过 2 MB 的文件只给提示；图片用 `img`
-// 显示。顶部是路径，可以复制路径、用默认程序打开。
+// 字体、语法高亮，制表符展开、长行截短；Markdown 文件默认显示渲染结果，可以切到
+// 源码；二进制文件和超过 2 MB 的文件只给提示；图片用 `img` 显示。顶部是路径，
+// 可以复制路径、用默认程序打开。
 
 ///|
 /// 文件超过这么大（字节）就不显示内容。
@@ -19,8 +20,8 @@ let file_line_height : Float = 20.0
 
 ///|
 priv enum FileContent {
-  /// 文本：已经展开制表符、截短过的各行
-  Lines(Array[String])
+  /// 文本：已经展开制表符、截短过的各行；认得语言时带语法高亮
+  Lines(Array[String], @highlight.Highlighter?)
   /// 图片：文件的绝对路径
   Picture(String)
   /// 不显示内容，只给原因（二进制、太大、读不了）
@@ -35,12 +36,24 @@ priv struct FileView {
   rel : String
   content : FileContent
   scroll : @ui.ScrollHandle
+  /// 要看的那一行（从 1 数，对话里点了带行号的文件名），高亮显示
+  line : Int32?
+  /// Markdown 文件渲染出来的内容和它的列表
+  markdown : (@markdown.Markdown, @ui.ListState)?
+  /// Markdown 文件显示渲染结果（否则显示源码）
+  mut preview : Bool
 }
 
 ///|
 /// 扩展名是图片（`img` 能解码的 PNG、JPEG）。`name` 要先转成小写。
 fn is_image_name(name : String) -> Bool {
   name.has_suffix(".png") || name.has_suffix(".jpg") || name.has_suffix(".jpeg")
+}
+
+///|
+/// 扩展名是 Markdown。`name` 要先转成小写。
+fn is_markdown_name(name : String) -> Bool {
+  name.has_suffix(".md") || name.has_suffix(".markdown")
 }
 
 ///|
@@ -128,16 +141,23 @@ fn load_file_content(path : String, name : String) -> FileContent {
       )
     }
   }
-  Lines(text_lines(@utf8.decode_lossy(bytes)))
+  let lines = text_lines(@utf8.decode_lossy(bytes))
+  let highlighter = match @highlight.language_for_path(path) {
+    Some(language) => @highlight.Highlighter::new(language, lines.join("\n"))
+    None => None
+  }
+  Lines(lines, highlighter)
 }
 
 ///|
 /// 在右面板的“文件”页查看 `path`（绝对路径，或者相对当前线程工作目录的路径）。
-/// 对话里点文件名、侧栏文件树里点文件都调用它。
+/// 对话里点文件名、侧栏文件树里点文件都调用它。给了 `line`（从 1 数）时滚到
+/// 那一行并高亮，Markdown 文件这时显示源码。
 fn Workspace::open_file(
   self : Workspace,
   path : String,
   cx : @ui.Context[Workspace],
+  line? : Int32,
 ) -> Unit {
   let cwd = self.threads[self.active].chat.read(cx.app()).cwd
   let full = if path.has_prefix("/") { path } else { "\{cwd}/\{path}" }
@@ -147,11 +167,27 @@ fn Workspace::open_file(
   } else {
     full
   }
+  let content = load_file_content(full, basename(full))
+  let markdown = match content {
+    Lines(lines, _) if is_markdown_name(full.to_lower()) => {
+      let markdown = @markdown.Markdown::new(lines.join("\n"))
+      Some((markdown, @ui.ListState::new(markdown.item_count())))
+    }
+    _ => None
+  }
+  let scroll = @ui.ScrollHandle::new()
+  if line is Some(n) {
+    // 上面留出几行
+    scroll.scroll_to(Float::from_int((n - 4).max(0)) * file_line_height)
+  }
   self.file_view = Some({
     path: full,
     rel,
-    content: load_file_content(full, basename(full)),
-    scroll: @ui.ScrollHandle::new(),
+    content,
+    scroll,
+    line,
+    markdown,
+    preview: markdown is Some(_) && line is None,
   })
   self.panel_open = true
   self.panel_tab = Files
@@ -160,11 +196,28 @@ fn Workspace::open_file(
 }
 
 ///|
-/// 文件里一行的文字。语法高亮、Markdown 渲染从这里接入：`path` 是文件的路径，
-/// `line` 是已经展开制表符、截短过的一行。
-fn file_line(path : String, line : String) -> @ui.Div {
-  ignore(path)
-  @ui.div().flex_1().min_w(0.0).truncate().child(line)
+/// 文件里第 `n` 行（从 0 数）的文字：`line` 是已经展开制表符、截短过的这一行，
+/// 有高亮器时用它配色（它的源码就是这些行接起来的）。
+fn file_line(
+  highlighter : @highlight.Highlighter?,
+  n : Int32,
+  line : String,
+) -> @ui.Div {
+  let cell = @ui.div().flex_1().min_w(0.0).truncate()
+  match highlighter {
+    Some(highlighter) => cell.child(highlighter.styled_line(n, syntax_theme))
+    None => cell.child(line)
+  }
+}
+
+///|
+/// 路径所在的目录。
+fn dirname(path : String) -> String {
+  match path.rev_find("/") {
+    Some(0) => "/"
+    Some(i) => path.clamped_view(end=i).to_owned()
+    None => "."
+  }
 }
 
 ///|
@@ -193,21 +246,39 @@ fn file_page_view(view : FileView, cx : @ui.Context[Workspace]) -> @ui.Div {
       .text_color(text_muted)
       .child(view.rel),
     )
-    .child(
-      icon_button("file-copy-path", Copy)
-      .size(24.0)
-      .on_click(cx.listener((this, _, _, cx) => this.copy_file_path(path, cx))),
-    )
-    .child(
-      icon_button("file-open", ExternalLink)
+  // Markdown 文件：在渲染结果和源码之间切换
+  if view.markdown is Some(_) {
+    header.child(
+      icon_button("file-preview", if view.preview { FileText } else { Eye })
       .size(24.0)
       .on_click(
-        cx.listener((_, _, _, _) => {
-          (@process.spawn("/usr/bin/open", [path]) catch { _ => return })
-          |> ignore
+        cx.listener((this, _, _, cx) => {
+          if this.file_view is Some(view) {
+            view.preview = !view.preview
+          }
+          cx.notify()
         }),
       ),
     )
+    |> ignore
+  }
+  header
+  .child(
+    icon_button("file-copy-path", Copy)
+    .size(24.0)
+    .on_click(cx.listener((this, _, _, cx) => this.copy_file_path(path, cx))),
+  )
+  .child(
+    icon_button("file-open", ExternalLink)
+    .size(24.0)
+    .on_click(
+      cx.listener((_, _, _, _) => {
+        (@process.spawn("/usr/bin/open", [path]) catch { _ => return })
+        |> ignore
+      }),
+    ),
+  )
+  |> ignore
   let body = match view.content {
     Message(message) =>
       @ui.div()
@@ -237,49 +308,90 @@ fn file_page_view(view : FileView, cx : @ui.Context[Workspace]) -> @ui.Div {
           .child("图片解码失败"),
         ),
       )
-    Lines(lines) => {
-      let digits = lines.length().to_string().length()
-      let gutter = Float::from_int(digits) * 7.3 + 16.0
-      let rel = view.rel
-      let list = @ui.div()
-        .flex_1()
-        .min_h(0.0)
-        .flex_col()
-        .font_family("monospace")
-        .text_size(12.0)
-      @ui.div()
-      .flex_1()
-      .min_h(0.0)
-      .flex_col()
-      .child(
-        list
-        |> @ui.uniform_list(view.scroll, lines.length(), file_line_height, (
-          start,
-          end,
-        ) => {
-          Array::makei(end - start, k => {
-            let n = start + k
-            @ui.div()
-            .flex_row()
-            .items_center()
-            .h_full()
-            .child(
-              @ui.div()
-              .flex_none()
-              .w(gutter)
-              .pr(10.0)
-              .flex_row()
-              .justify_end()
-              .text_color(text_subtle)
-              .child((n + 1).to_string()),
-            )
-            .child(file_line(rel, lines[n]))
-          })
-        }),
-      )
-    }
+    Lines(lines, highlighter) =>
+      match (view.preview, view.markdown) {
+        (true, Some((markdown, list))) => markdown_page(markdown, list, path)
+        _ => code_page(view, lines, highlighter)
+      }
   }
   @ui.div().flex_1().min_h(0.0).flex_col().child(header).child(body)
+}
+
+///|
+/// 文本的源码：行号加上各行，要看的那一行高亮。
+fn code_page(
+  view : FileView,
+  lines : Array[String],
+  highlighter : @highlight.Highlighter?,
+) -> @ui.Div {
+  let digits = lines.length().to_string().length()
+  let gutter = Float::from_int(digits) * 7.3 + 16.0
+  let target = view.line
+  let list = @ui.div()
+    .flex_1()
+    .min_h(0.0)
+    .flex_col()
+    .font_family("monospace")
+    .text_size(12.0)
+  @ui.div()
+  .flex_1()
+  .min_h(0.0)
+  .flex_col()
+  .child(
+    list
+    |> @ui.uniform_list(view.scroll, lines.length(), file_line_height, (
+      start,
+      end,
+    ) => {
+      Array::makei(end - start, k => {
+        let n = start + k
+        let row = @ui.div().flex_row().items_center().h_full()
+        if target == Some(n + 1) {
+          row.bg(accent.opacity(0.16)) |> ignore
+        }
+        row
+        .child(
+          @ui.div()
+          .flex_none()
+          .w(gutter)
+          .pr(10.0)
+          .flex_row()
+          .justify_end()
+          .text_color(text_subtle)
+          .child((n + 1).to_string()),
+        )
+        .child(file_line(highlighter, n, lines[n]))
+      })
+    }),
+  )
+}
+
+///|
+/// Markdown 文件渲染出来的样子：每个顶层块一项的虚拟列表，相对路径的图片相对
+/// 文件所在的目录。
+fn markdown_page(
+  markdown : @markdown.Markdown,
+  list : @ui.ListState,
+  path : String,
+) -> @ui.Div {
+  let base_dir = dirname(path)
+  @ui.div()
+  .flex_1()
+  .min_h(0.0)
+  .flex_col()
+  .child(
+    @ui.list(list, @ui.div().flex_1().min_h(0.0).style(), i => {
+      @ui.div()
+      .px(24.0)
+      .pt(if i == 0 { 16.0 } else { 0.0 })
+      .text_size(markdown_style.font_size)
+      .line_height(markdown_style.line_height)
+      .text_color(text_primary)
+      .child(
+        markdown.render_item(i, markdown_style, on_link=open_link, base_dir~),
+      )
+    }),
+  )
 }
 
 ///|
