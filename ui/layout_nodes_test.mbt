@@ -133,7 +133,10 @@ test "保留布局树：测量键不变时沿用上一帧的测量结果，键�
       300.0,
       1.0,
     )
-    let probe = window.scene().quads().filter(q => q.background == tag(9))
+    let probe = window
+      .scene()
+      .quads()
+      .filter(q => q.background == Solid(tag(9)))
     (calls.val - before, probe[0].bounds.width)
   }
   let (measured, width) = frame(Some("a"), 40.0, 1)

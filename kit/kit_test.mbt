@@ -302,7 +302,7 @@ test "弹出框：点触发元素打开、再点关闭；打开后点外面关�
     )
   }
   let shown = () => {
-    window.scene().quads().iter().any(q => q.background == marker)
+    window.scene().quads().iter().any(q => q.background == Solid(marker))
   }
   frame(window, root())
   assert_false(shown())

@@ -117,29 +117,29 @@ test "拖动经过：drag_over 样式随文件移动，离开、放下后恢复�
   assert_eq(window.dragged_files(), Some(["/tmp/a.png"]))
   assert_true(window.is_dirty())
   frame(window, tree())
-  assert_eq(background(0), over)
+  assert_eq(background(0), Solid(over))
   // 移到下面那个只有 hover 的元素上：拖文件时它不算悬停，保持原样
   drop_move(window, 10.0, 150.0)
   assert_true(window.is_dirty())
   frame(window, tree())
-  assert_eq(background(0), base)
-  assert_eq(background(1), base)
+  assert_eq(background(0), Solid(base))
+  assert_eq(background(1), Solid(base))
   // 移回来，再拖出窗口
   drop_move(window, 10.0, 10.0)
   frame(window, tree())
-  assert_eq(background(0), over)
+  assert_eq(background(0), Solid(over))
   window.dispatch_file_drop(Exited)
   assert_false(window.is_file_dragging())
   assert_eq(window.dragged_files(), None)
   assert_eq(window.mouse_position(), None)
   frame(window, tree())
-  assert_eq(background(0), base)
+  assert_eq(background(0), Solid(base))
   // 放下之后样式同样恢复，鼠标留在放下的位置，普通悬停重新生效
   drop_enter(window, 10.0, 10.0)
   drop_submit(window, 10.0, 10.0)
   assert_false(window.is_file_dragging())
   frame(window, tree())
-  assert_eq(background(0), hover)
+  assert_eq(background(0), Solid(hover))
 }
 
 ///|

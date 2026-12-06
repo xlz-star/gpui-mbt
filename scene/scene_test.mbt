@@ -108,7 +108,7 @@ test "内容遮罩相交：只有和交集的角重合的圆角才保留" {
 fn red_quad(x : Float) -> @scene.Quad {
   @scene.Quad::new(
     @scene.Bounds::new(x, 0.0, 4.0, 4.0),
-    background=@scene.rgb(0xFF0000U),
+    background=Solid(@scene.rgb(0xFF0000U)),
   )
 }
 
@@ -132,7 +132,10 @@ test "录制和重放：按原顺序插回，并进同类批次，不再乘当�
   assert_eq(replayed.quads().length(), 3)
   assert_eq(replayed.quads()[1], scene.quads()[1])
   assert_eq(replayed.quads()[2], scene.quads()[2])
-  assert_eq(replayed.quads()[1].background.a, 0.5)
+  assert_eq(
+    replayed.quads()[1].background,
+    Solid(@scene.rgb(0xFF0000U).opacity(0.5)),
+  )
   assert_eq(replayed.shadows()[0], scene.shadows()[0])
   let kinds = replayed
     .batches()
@@ -193,4 +196,120 @@ test "圆角大于短边一半时按短边一半算：给 9999 得到胶囊或�
     corner_radii=@scene.Corners::all(50.0),
   )
   assert_eq(mask.corner_radii, @scene.Corners::all(10.0))
+}
+
+///|
+fn sample_gradient() -> @scene.Background {
+  @scene.linear_gradient(
+    135.0,
+    @scene.linear_color_stop(@scene.rgb(0xFF0000U).opacity(0.8), 0.1),
+    @scene.linear_color_stop(@scene.rgb(0x0000FFU), 0.9),
+  ).color_space(Oklab)
+}
+
+///|
+test "渐变：不透明度乘到两个色标的 alpha，角度、色标位置和颜色空间不变" {
+  let scene = @scene.Scene::new()
+  scene.set_opacity(0.5)
+  scene.insert_quad(
+    @scene.Quad::new(
+      @scene.Bounds::new(0.0, 0.0, 10.0, 10.0),
+      background=sample_gradient(),
+    ),
+  )
+  scene.insert_quad(
+    @scene.Quad::new(
+      @scene.Bounds::new(0.0, 0.0, 10.0, 10.0),
+      background=Solid(@scene.rgb(0x00FF00U)),
+    ),
+  )
+  assert_eq(
+    scene.quads()[0].background,
+    @scene.linear_gradient(
+      135.0,
+      @scene.linear_color_stop(@scene.rgb(0xFF0000U).opacity(0.4), 0.1),
+      @scene.linear_color_stop(@scene.rgb(0x0000FFU).opacity(0.5), 0.9),
+    ).color_space(Oklab),
+  )
+  assert_eq(
+    scene.quads()[1].background,
+    Solid(@scene.rgb(0x00FF00U).opacity(0.5)),
+  )
+}
+
+///|
+test "渐变：录制重放原样保留，已乘过的不透明度不再重复乘" {
+  let scene = @scene.Scene::new()
+  let mark = scene.mark()
+  scene.set_opacity(0.5)
+  scene.insert_quad(
+    @scene.Quad::new(
+      @scene.Bounds::new(0.0, 0.0, 10.0, 10.0),
+      background=sample_gradient(),
+    ),
+  )
+  let recording = scene.record_since(mark)
+  let replayed = @scene.Scene::new()
+  replayed.set_opacity(0.5)
+  replayed.replay(recording)
+  assert_eq(replayed.quads()[0], scene.quads()[0])
+  assert_eq(replayed.quads()[0].background, sample_gradient().opacity(0.5))
+}
+
+///|
+test "渐变：与纯色一样受内容遮罩裁掉，完全被裁掉的不插入" {
+  let scene = @scene.Scene::new()
+  let mask = @scene.ContentMask::new(@scene.Bounds::new(100.0, 100.0, 5.0, 5.0))
+  scene.insert_quad(
+    @scene.Quad::new(
+      @scene.Bounds::new(0.0, 0.0, 10.0, 10.0),
+      background=sample_gradient(),
+      content_mask=mask,
+    ),
+  )
+  assert_eq(scene.quads().length(), 0)
+  scene.insert_quad(
+    @scene.Quad::new(
+      @scene.Bounds::new(98.0, 98.0, 10.0, 10.0),
+      background=sample_gradient(),
+      content_mask=mask,
+    ),
+  )
+  assert_eq(scene.quads().length(), 1)
+  assert_eq(scene.quads()[0].content_mask, mask)
+}
+
+///|
+test "背景：color_space 对纯色无效，opacity 乘所有颜色，is_transparent 要求所有颜色透明" {
+  let solid : @scene.Background = Solid(@scene.rgb(0x112233U))
+  assert_eq(solid.color_space(Oklab), solid)
+  assert_eq(solid.opacity(0.5), Solid(@scene.rgb(0x112233U).opacity(0.5)))
+  assert_false(solid.is_transparent())
+  assert_true(@scene.Background::Solid(@scene.transparent).is_transparent())
+  assert_true(
+    @scene.Background::Solid(@scene.rgb(0x112233U).opacity(0.0)).is_transparent(),
+  )
+  let gradient = sample_gradient()
+  assert_false(gradient.is_transparent())
+  assert_false(
+    @scene.linear_gradient(
+      0.0,
+      @scene.linear_color_stop(@scene.transparent, 0.0),
+      @scene.linear_color_stop(@scene.rgb(1), 1.0),
+    ).is_transparent(),
+  )
+  assert_true(gradient.opacity(0.0).is_transparent())
+  assert_eq(
+    @scene.linear_gradient(
+      0.0,
+      @scene.linear_color_stop(@scene.rgb(0), 0.0),
+      @scene.linear_color_stop(@scene.rgb(1), 1.0),
+    ),
+    @scene.LinearGradient(
+      angle=0.0,
+      from=@scene.linear_color_stop(@scene.rgb(0), 0.0),
+      to=@scene.linear_color_stop(@scene.rgb(1), 1.0),
+      color_space=Srgb,
+    ),
+  )
 }

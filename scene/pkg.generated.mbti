@@ -6,6 +6,10 @@ import {
 }
 
 // Values
+pub fn linear_color_stop(Rgba, Float) -> LinearColorStop
+
+pub fn linear_gradient(Float, LinearColorStop, LinearColorStop) -> Background
+
 pub fn mip_size(Int32, Int32, Int32) -> (Int32, Int32)
 
 pub fn rgb(UInt32) -> Rgba
@@ -47,6 +51,16 @@ pub(all) struct AtlasTile {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) enum Background {
+  Solid(Rgba)
+  LinearGradient(angle~ : Float, from~ : LinearColorStop, to~ : LinearColorStop, color_space~ : ColorSpace)
+}
+pub fn Background::color_space(Self, ColorSpace) -> Self
+pub fn Background::is_transparent(Self) -> Bool
+pub fn Background::opacity(Self, Float) -> Self
+pub impl IntoBackground for Background
+
+#derive(Eq, @debug.Debug)
 pub(all) struct Bounds {
   x : Float
   y : Float
@@ -60,6 +74,12 @@ pub fn Bounds::intersect(Self, Self) -> Self
 pub fn Bounds::is_empty(Self) -> Bool
 pub fn Bounds::new(Float, Float, Float, Float) -> Self
 pub fn Bounds::right(Self) -> Float
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ColorSpace {
+  Srgb
+  Oklab
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) struct ContentMask {
@@ -108,6 +128,12 @@ pub(all) struct ImageSprite {
 pub fn ImageSprite::new(Bounds, Int32, opacity? : Float, content_mask? : ContentMask) -> Self
 
 #derive(Eq, @debug.Debug)
+pub(all) struct LinearColorStop {
+  color : Rgba
+  percentage : Float
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) struct MonochromeSprite {
   bounds : Bounds
   content_mask : ContentMask
@@ -149,14 +175,14 @@ pub(all) enum PrimitiveKind {
 pub(all) struct Quad {
   bounds : Bounds
   content_mask : ContentMask
-  background : Rgba
+  background : Background
   border_color : Rgba
   corner_radii : Corners
   border_widths : Edges
   transform : Transform
   clip : ContentMask
 }
-pub fn Quad::new(Bounds, background? : Rgba, border_color? : Rgba, corner_radii? : Corners, border_widths? : Edges, content_mask? : ContentMask) -> Self
+pub fn Quad::new(Bounds, background? : Background, border_color? : Rgba, corner_radii? : Corners, border_widths? : Edges, content_mask? : ContentMask) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct Rgba {
@@ -166,6 +192,7 @@ pub(all) struct Rgba {
   a : Float
 }
 pub fn Rgba::opacity(Self, Float) -> Self
+pub impl IntoBackground for Rgba
 
 type Scene
 pub fn Scene::batches(Self) -> ArrayView[PrimitiveBatch]
@@ -232,3 +259,6 @@ pub fn Transform::translate(Float, Float) -> Self
 // Type aliases
 
 // Traits
+pub(open) trait IntoBackground {
+  fn into_background(Self) -> Background
+}

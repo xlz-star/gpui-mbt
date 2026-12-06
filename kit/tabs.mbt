@@ -16,8 +16,8 @@ pub(all) enum TabVariant {
 ///|
 priv struct TabStyle {
   fg : @scene.Rgba
-  bg : @scene.Rgba
-  inner_bg : @scene.Rgba
+  bg : @scene.Background
+  inner_bg : @scene.Background
   border_color : @scene.Rgba
   shadow : Bool
 }
@@ -99,11 +99,13 @@ fn TabVariant::style(
   disabled : Bool,
 ) -> TabStyle {
   let c = Theme::global().colors
+  let t = Theme::global().tokens
   let clear = @scene.transparent
+  let clear_bg : @scene.Background = Solid(clear)
   let base = {
     fg: c.tab_foreground,
-    bg: clear,
-    inner_bg: clear,
+    bg: clear_bg,
+    inner_bg: clear_bg,
     border_color: clear,
     shadow: false,
   }
@@ -134,7 +136,7 @@ fn TabVariant::style(
           {
             ..base,
             fg: c.primary_foreground.opacity(0.5),
-            bg: c.primary.opacity(0.5),
+            bg: Solid(c.primary.opacity(0.5)),
           }
         } else {
           { ..base, fg: c.muted_foreground, }
@@ -143,11 +145,11 @@ fn TabVariant::style(
         {
           ..base,
           fg: c.muted_foreground,
-          bg: c.tab_bar,
+          bg: t.tab_bar.background,
           inner_bg: if selected {
-            c.background
+            t.background.background
           } else {
-            clear
+            clear_bg
           },
         }
       Underline =>
@@ -168,16 +170,16 @@ fn TabVariant::style(
         {
           ..base,
           fg: c.tab_active_foreground,
-          bg: c.tab_active,
+          bg: t.tab_active.background,
           border_color: c.border,
         }
       Outline => { ..base, fg: c.primary, border_color: c.primary, }
-      Pill => { ..base, fg: c.primary_foreground, bg: c.primary, }
+      Pill => { ..base, fg: c.primary_foreground, bg: t.primary.background, }
       Segmented =>
         {
           ..base,
           fg: c.tab_active_foreground,
-          inner_bg: c.background,
+          inner_bg: t.background.background,
           shadow: true,
         }
       Underline =>
@@ -191,10 +193,11 @@ fn TabVariant::style(
         {
           ..base,
           fg: c.secondary_foreground,
-          bg: c.secondary_hover,
+          bg: t.secondary_hover.background,
           border_color: c.border,
         }
-      Pill => { ..base, fg: c.secondary_foreground, bg: c.secondary, }
+      Pill =>
+        { ..base, fg: c.secondary_foreground, bg: t.secondary.background, }
     }
   }
   match self {
@@ -351,7 +354,9 @@ pub impl @ui.RenderOnce for TabBar with fn render(self, window, _app) {
     .line_height(text_size * 1.25)
     .font_weight(500)
   match variant {
-    Tab => bar.bg(c.tab_bar).border_b(1.0).border_color(c.border) |> ignore
+    Tab =>
+      bar.bg(theme.tokens.tab_bar).border_b(1.0).border_color(c.border)
+      |> ignore
     Outline => bar.gap(8.0) |> ignore
     Pill => bar.gap(4.0) |> ignore
     Segmented => {
@@ -361,7 +366,7 @@ pub impl @ui.RenderOnce for TabBar with fn render(self, window, _app) {
         _ => 4.0
       }
       bar
-      .bg(c.tab_bar_segmented)
+      .bg(theme.tokens.tab_bar_segmented)
       .px(padding_x)
       .gap(2.0)
       .rounded(variant.radius(size))

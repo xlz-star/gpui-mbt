@@ -2,8 +2,8 @@
 // `write_placement`。
 
 ///|
-/// 单个 Quad 实例在 storage buffer 中的字节数：11 个 vec4<f32>。
-const QUAD_STRIDE : Int32 = 176
+/// 单个 Quad 实例在 storage buffer 中的字节数：13 个 vec4<f32>。
+const QUAD_STRIDE : Int32 = 208
 
 ///|
 /// 单个 Shadow 实例在 storage buffer 中的字节数：10 个 vec4<f32>。
@@ -80,12 +80,38 @@ fn write_tile(out : @buffer.Buffer, t : @scene.AtlasTile) -> Unit {
 }
 
 ///|
+/// 背景占 3 个 vec4：起点色（纯色就是它自己）、终点色、(角度, 起点色标位置,
+/// 终点色标位置, 种类)。种类 0 是纯色，1 是在 sRGB 里插值的渐变，2 是在 Oklab
+/// 里插值的渐变。颜色都是 sRGB 编码值，换颜色空间的事交给着色器。
+fn write_background(
+  out : @buffer.Buffer,
+  background : @scene.Background,
+) -> Unit {
+  match background {
+    Solid(color) => {
+      write_color(out, color)
+      write_color(out, @scene.transparent)
+      write_vec4(out, 0.0, 0.0, 0.0, 0.0)
+    }
+    LinearGradient(angle~, from~, to~, color_space~) => {
+      write_color(out, from.color)
+      write_color(out, to.color)
+      let kind : Float = match color_space {
+        Srgb => 1.0
+        Oklab => 2.0
+      }
+      write_vec4(out, angle, from.percentage, to.percentage, kind)
+    }
+  }
+}
+
+///|
 /// 按 `shaders.mbt` 中 `struct Quad` 的布局写入。
 fn encode_quads(out : @buffer.Buffer, quads : ArrayView[@scene.Quad]) -> Unit {
   for quad in quads {
     write_bounds(out, quad.bounds)
     write_mask(out, quad.content_mask)
-    write_color(out, quad.background)
+    write_background(out, quad.background)
     write_color(out, quad.border_color)
     write_corners(out, quad.corner_radii)
     let w = quad.border_widths

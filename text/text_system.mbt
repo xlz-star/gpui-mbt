@@ -876,7 +876,7 @@ fn paint_decoration(
           (right - left) * scale,
           thickness,
         ),
-        background=color,
+        background=Solid(color),
         content_mask~,
       ),
     )

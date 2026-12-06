@@ -135,11 +135,11 @@ pub impl @ui.RenderOnce for Radio with fn render(self, window, _app) {
     .border_color(border)
     .bg(
       if !checked {
-        theme.input_background()
+        @scene.Background::Solid(theme.input_background())
       } else if disabled {
-        bg
+        @scene.Background::Solid(bg)
       } else {
-        c.primary
+        theme.tokens.primary.background
       },
     )
     .child(

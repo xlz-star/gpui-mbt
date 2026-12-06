@@ -227,7 +227,7 @@ pub impl @ui.RenderOnce for Checkbox with fn render(self, window, _app) {
       indicator.bg(theme.input_background()) |> ignore
     }
   } else if filled {
-    indicator.border_color(c.primary).bg(c.primary) |> ignore
+    indicator.border_color(c.primary).bg(theme.tokens.primary) |> ignore
   } else {
     indicator.border_color(c.input).bg(theme.input_background()) |> ignore
   }

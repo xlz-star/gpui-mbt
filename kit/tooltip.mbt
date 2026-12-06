@@ -69,7 +69,7 @@ fn tooltip_bubble(text : String) -> @ui.AnyElement {
   let bubble = @ui.div()
     .flex_none()
     .max_w(rem(20.0))
-    .bg(c.popover)
+    .bg(theme.tokens.popover)
     .text_color(c.popover_foreground)
     .border(1.0)
     .border_color(c.border)

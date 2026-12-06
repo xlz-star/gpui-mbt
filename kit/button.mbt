@@ -1,6 +1,6 @@
 // 按钮和按钮组，移植自 gpui-kit 的 `button/button.rs`、`button_group.rs`
 // （Apache-2.0）。各种样式在常态、悬停、按下、选中、禁用时的颜色和 gpui-kit
-// 一一对应；gpui-kit 里可以是渐变的底色这里只有纯色。
+// 一一对应；底色取主题令牌，所以主题里写成渐变的底色会画成渐变。
 
 ///|
 /// 按钮的自定义配色，见 `ButtonVariant::Custom`。
@@ -82,7 +82,7 @@ pub(all) enum ButtonRounded {
 
 ///|
 priv struct VariantStyle {
-  bg : @scene.Rgba
+  bg : @scene.Background
   border : @scene.Rgba
   fg : @scene.Rgba
   underline : Bool
@@ -107,53 +107,79 @@ fn clamp_opacity(color : @scene.Rgba, factor : Float) -> @scene.Rgba {
 }
 
 ///|
-fn ButtonVariant::outline_background(
-  self : ButtonVariant,
-  state : StyleState,
-) -> @scene.Rgba {
-  let theme = Theme::global()
-  let c = theme.colors
-  let tint = (normal : @scene.Rgba, hover : @scene.Rgba, active : @scene.Rgba) => {
-    match state {
-      Normal => normal.opacity(0.1)
-      Hovered => hover.opacity(0.2)
-      Active => active.opacity(0.4)
-    }
-  }
-  match self {
-    Default =>
-      match state {
-        Normal => theme.input_background()
-        Hovered => mix_oklab(c.input, @scene.transparent, 0.5)
-        Active => mix_oklab(c.input, @scene.transparent, 0.7)
-      }
-    Primary => tint(c.primary, c.primary_hover, c.primary_active)
-    Secondary => tint(c.secondary, c.secondary_hover, c.secondary_active)
-    Danger => tint(c.danger, c.danger_hover, c.danger_active)
-    Warning => tint(c.warning, c.warning_hover, c.warning_active)
-    Success => tint(c.success, c.success_hover, c.success_active)
-    Info => tint(c.info, c.info_hover, c.info_active)
-    Ghost | Link | Text => @scene.transparent
-    Custom(colors) => mix_oklab(colors.color, @scene.transparent, 0.2)
+/// 同 `clamp_opacity`，渐变的每个色标各自算。
+fn clamp_background_opacity(
+  background : @scene.Background,
+  factor : Float,
+) -> @scene.Background {
+  match background {
+    Solid(color) => Solid(clamp_opacity(color, factor))
+    LinearGradient(angle~, from~, to~, color_space~) =>
+      LinearGradient(
+        angle~,
+        from={ ..from, color: clamp_opacity(from.color, factor), },
+        to={ ..to, color: clamp_opacity(to.color, factor), },
+        color_space~,
+      )
   }
 }
 
 ///|
-fn ButtonVariant::bg_color(self : ButtonVariant, outline : Bool) -> @scene.Rgba {
+/// 描边按钮的底色：对应语义色的令牌背景（可以是渐变）按状态乘上不同的
+/// 不透明度，渐变保持原来的走向。
+fn ButtonVariant::outline_background(
+  self : ButtonVariant,
+  state : StyleState,
+) -> @scene.Background {
+  let theme = Theme::global()
+  let c = theme.colors
+  let t = theme.tokens
+  let tint = (normal : ThemeToken, hover : ThemeToken, active : ThemeToken) => {
+    match state {
+      Normal => normal.background.opacity(0.1)
+      Hovered => hover.background.opacity(0.2)
+      Active => active.background.opacity(0.4)
+    }
+  }
+  match self {
+    Default =>
+      Solid(
+        match state {
+          Normal => theme.input_background()
+          Hovered => mix_oklab(c.input, @scene.transparent, 0.5)
+          Active => mix_oklab(c.input, @scene.transparent, 0.7)
+        },
+      )
+    Primary => tint(t.primary, t.primary_hover, t.primary_active)
+    Secondary => tint(t.secondary, t.secondary_hover, t.secondary_active)
+    Danger => tint(t.danger, t.danger_hover, t.danger_active)
+    Warning => tint(t.warning, t.warning_hover, t.warning_active)
+    Success => tint(t.success, t.success_hover, t.success_active)
+    Info => tint(t.info, t.info_hover, t.info_active)
+    Ghost | Link | Text => Solid(@scene.transparent)
+    Custom(colors) => Solid(mix_oklab(colors.color, @scene.transparent, 0.2))
+  }
+}
+
+///|
+fn ButtonVariant::bg_color(
+  self : ButtonVariant,
+  outline : Bool,
+) -> @scene.Background {
   if outline {
     return self.outline_background(Normal)
   }
-  let c = Theme::global().colors
+  let t = Theme::global().tokens
   match self {
-    Default => c.button
-    Primary => c.button_primary
-    Secondary => c.button_secondary
-    Danger => c.button_danger
-    Warning => c.button_warning
-    Success => c.button_success
-    Info => c.button_info
-    Ghost | Link | Text => @scene.transparent
-    Custom(colors) => mix_oklab(colors.color, @scene.transparent, 0.2)
+    Default => t.button.background
+    Primary => t.button_primary.background
+    Secondary => t.button_secondary.background
+    Danger => t.button_danger.background
+    Warning => t.button_warning.background
+    Success => t.button_success.background
+    Info => t.button_info.background
+    Ghost | Link | Text => Solid(@scene.transparent)
+    Custom(colors) => Solid(mix_oklab(colors.color, @scene.transparent, 0.2))
   }
 }
 
@@ -232,24 +258,30 @@ fn ButtonVariant::normal(self : ButtonVariant, outline : Bool) -> VariantStyle {
 fn ButtonVariant::hovered(self : ButtonVariant, outline : Bool) -> VariantStyle {
   let theme = Theme::global()
   let c = theme.colors
-  let filled = (color : @scene.Rgba) => {
+  let t = theme.tokens
+  let filled = (token : ThemeToken) => {
     if outline {
       self.outline_background(Hovered)
     } else {
-      color
+      token.background
     }
   }
   let bg = match self {
-    Default => filled(c.button_hover)
-    Primary => filled(c.button_primary_hover)
-    Secondary => filled(c.button_secondary_hover)
-    Danger => filled(c.button_danger_hover)
-    Warning => filled(c.button_warning_hover)
-    Success => filled(c.button_success_hover)
-    Info => filled(c.button_info_hover)
-    Custom(colors) => colors.hover
-    Ghost => if theme.is_dark() { c.accent.opacity(0.5) } else { c.accent }
-    Link | Text => @scene.transparent
+    Default => filled(t.button_hover)
+    Primary => filled(t.button_primary_hover)
+    Secondary => filled(t.button_secondary_hover)
+    Danger => filled(t.button_danger_hover)
+    Warning => filled(t.button_warning_hover)
+    Success => filled(t.button_success_hover)
+    Info => filled(t.button_info_hover)
+    Custom(colors) => Solid(colors.hover)
+    Ghost =>
+      if theme.is_dark() {
+        t.accent.background.opacity(0.5)
+      } else {
+        t.accent.background
+      }
+    Link | Text => Solid(@scene.transparent)
   }
   let fg = match self {
     Link => c.link_hover
@@ -270,24 +302,25 @@ fn ButtonVariant::hovered(self : ButtonVariant, outline : Bool) -> VariantStyle 
 ///|
 fn ButtonVariant::active(self : ButtonVariant, outline : Bool) -> VariantStyle {
   let c = Theme::global().colors
-  let filled = (color : @scene.Rgba) => {
+  let t = Theme::global().tokens
+  let filled = (token : ThemeToken) => {
     if outline {
       self.outline_background(Active)
     } else {
-      color
+      token.background
     }
   }
   let bg = match self {
-    Default => filled(c.button_active)
-    Primary => filled(c.button_primary_active)
-    Secondary => filled(c.button_secondary_active)
-    Ghost => c.button_active
-    Danger => filled(c.button_danger_active)
-    Warning => filled(c.button_warning_active)
-    Success => filled(c.button_success_active)
-    Info => filled(c.button_info_active)
-    Custom(colors) => colors.active
-    Link | Text => @scene.transparent
+    Default => filled(t.button_active)
+    Primary => filled(t.button_primary_active)
+    Secondary => filled(t.button_secondary_active)
+    Ghost => t.button_active.background
+    Danger => filled(t.button_danger_active)
+    Warning => filled(t.button_warning_active)
+    Success => filled(t.button_success_active)
+    Info => filled(t.button_info_active)
+    Custom(colors) => Solid(colors.active)
+    Link | Text => Solid(@scene.transparent)
   }
   let fg = match self {
     Link => c.link_active
@@ -312,17 +345,18 @@ fn ButtonVariant::selected(
     return { ..self.active(outline), fg: self.text_color(outline), }
   }
   let c = Theme::global().colors
+  let t = Theme::global().tokens
   let bg = match self {
-    Default => c.button_active
-    Primary => c.button_primary_active
-    Secondary => c.button_secondary_active
-    Ghost => c.secondary_active
-    Danger => c.button_danger_active
-    Warning => c.button_warning_active
-    Success => c.button_success_active
-    Info => c.button_info_active
-    Link | Text => @scene.transparent
-    Custom(colors) => colors.active
+    Default => t.button_active.background
+    Primary => t.button_primary_active.background
+    Secondary => t.button_secondary_active.background
+    Ghost => t.secondary_active.background
+    Danger => t.button_danger_active.background
+    Warning => t.button_warning_active.background
+    Success => t.button_success_active.background
+    Info => t.button_info_active.background
+    Link | Text => Solid(@scene.transparent)
+    Custom(colors) => Solid(colors.active)
   }
   let fg = match self {
     Link => c.link_active
@@ -345,6 +379,17 @@ fn ButtonVariant::disabled(
 ) -> VariantStyle {
   let theme = Theme::global()
   let c = theme.colors
+  let t = theme.tokens
+  let bg : @scene.Background = match self {
+    Default | Link | Ghost | Text => Solid(@scene.transparent)
+    Primary => t.button_primary.background.opacity(0.15)
+    Danger => t.button_danger.background.opacity(0.15)
+    Warning => t.button_warning.background.opacity(0.15)
+    Success => t.button_success.background.opacity(0.15)
+    Info => t.button_info.background.opacity(0.15)
+    Secondary => clamp_background_opacity(t.button_secondary.background, 1.5)
+    Custom(colors) => Solid(colors.color.opacity(0.15))
+  }
   let fg = c.muted_foreground.opacity(0.5)
   let underline = self is Link
   if outline {
@@ -358,24 +403,24 @@ fn ButtonVariant::disabled(
   }
   if self is Default {
     return {
-      bg: theme.input_background().opacity(0.5),
+      bg: Solid(theme.input_background().opacity(0.5)),
       border: c.input.opacity(0.5),
       fg,
       underline,
       shadow: false,
     }
   }
-  let faded = match self {
+  let border = match self {
     Primary => c.button_primary.opacity(0.15)
+    Secondary => clamp_opacity(c.button_secondary, 1.5)
     Danger => c.button_danger.opacity(0.15)
     Warning => c.button_warning.opacity(0.15)
     Success => c.button_success.opacity(0.15)
     Info => c.button_info.opacity(0.15)
-    Secondary => clamp_opacity(c.button_secondary, 1.5)
     Custom(colors) => colors.color.opacity(0.15)
     Default | Link | Ghost | Text => @scene.transparent
   }
-  { bg: faded, border: faded, fg, underline, shadow: false, }
+  { bg, border, fg, underline, shadow: false, }
 }
 
 ///|

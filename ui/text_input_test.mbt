@@ -250,7 +250,9 @@ fn caret_visible(window : @ui.Window) -> Bool {
   .scene()
   .quads()
   .iter()
-  .any(q => q.background == @scene.rgb(0x2563EBU) && q.bounds.width == 2.0)
+  .any(q => {
+    q.background == Solid(@scene.rgb(0x2563EBU)) && q.bounds.width == 2.0
+  })
 }
 
 ///|
@@ -482,7 +484,7 @@ test "输入框：外观可定制，背景、焦点描边、内边距、文字�
   let quads = window.scene().quads()
   let frame = quads
     .iter()
-    .find_first(q => q.background == @scene.rgb(0x111827U))
+    .find_first(q => q.background == Solid(@scene.rgb(0x111827U)))
     .unwrap()
   // 获得焦点：描边用焦点颜色；高度 = 行高 + 上下内边距 + 上下边框
   assert_eq(frame.border_color, @scene.rgb(0xF59E0BU))
@@ -491,7 +493,9 @@ test "输入框：外观可定制，背景、焦点描边、内边距、文字�
   assert_true(
     (frame.bounds.height - (line_height + 2.0 * 2.0 + 2.0 * 2.0)).abs() < 1.0,
   )
-  assert_true(quads.iter().any(q => q.background == @scene.rgb(0xEF4444U)))
+  assert_true(
+    quads.iter().any(q => q.background == Solid(@scene.rgb(0xEF4444U))),
+  )
   assert_true(
     window.scene().sprites().iter().all(s => s.color == @scene.rgb(0xF9FAFBU)),
   )

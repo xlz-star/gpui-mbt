@@ -20,7 +20,7 @@ fn draw(
 ///|
 fn quad_of(window : @ui.Window, c : @scene.Rgba) -> @scene.Quad {
   for quad in window.scene().quads() {
-    if quad.background == c {
+    if quad.background == Solid(c) {
       return quad
     }
   }
@@ -798,7 +798,9 @@ test "img：加载超过 200 ms 才显示 loading；解不出来时显示 fallba
   // 刚开始加载：什么也不画，约好 200 ms 后重绘
   let window = draw(root(), app~)
   for quad in window.scene().quads() {
-    assert_true(quad.background != color(1) && quad.background != color(2))
+    assert_true(
+      quad.background != Solid(color(1)) && quad.background != Solid(color(2)),
+    )
   }
   assert_eq(window.next_frame_at(), Some(1200.0))
   now.val = 1250.0
@@ -823,7 +825,9 @@ test "img：加载超过 200 ms 才显示 loading；解不出来时显示 fallba
     @scene.Bounds::new(30.0, 0.0, 20.0, 20.0),
   )
   for quad in window.scene().quads() {
-    assert_true(quad.background != color(1) && quad.background != color(2))
+    assert_true(
+      quad.background != Solid(color(1)) && quad.background != Solid(color(2)),
+    )
   }
 }
 

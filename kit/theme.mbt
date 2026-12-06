@@ -27,8 +27,10 @@ pub fn ThemeMode::from_appearance(
 
 ///|
 /// 一套主题的配置：颜色按 gpui-kit 主题文件的键给出（`primary.background`、
-/// `button.hover.background` 等），值是 `parse_color` 认识的写法。没给的颜色
-/// 按 `ThemeColor::apply_config` 的规则推出来。
+/// `button.hover.background` 等），值是 `parse_color` 认识的写法。底色类的键
+/// （见 `ThemeTokens`）还可以写成 `linear-gradient(135deg, blue-500, violet-500)`
+/// 这样的渐变，见 `parse_background`；其余的键只认纯色。没给的颜色按
+/// `ThemeColor::apply_config` 的规则推出来。
 pub(all) struct ThemeConfig {
   name : String
   mode : ThemeMode
@@ -95,6 +97,79 @@ fn ThemeConfig::color(
 }
 
 ///|
+/// 主题令牌：一个颜色在主题里的两种形态。`color` 是代表色，文字、边框和
+/// 需要纯色的运算都用它；`background` 是实际画底色用的背景，可以是渐变。
+/// 纯色令牌的 `background` 就是 `color`，渐变令牌的 `color` 是渐变起点色标的
+/// 颜色。
+#derive(Eq, Debug)
+pub(all) struct ThemeToken {
+  color : @scene.Rgba
+  background : @scene.Background
+}
+
+///|
+pub fn ThemeToken::new(
+  color : @scene.Rgba,
+  background : @scene.Background,
+) -> ThemeToken {
+  { color, background, }
+}
+
+///|
+/// 纯色令牌。
+pub fn ThemeToken::solid(color : @scene.Rgba) -> ThemeToken {
+  { color, background: Solid(color), }
+}
+
+///|
+/// 令牌可以直接当背景用：`div.bg(theme.tokens.primary)`。
+pub impl @scene.IntoBackground for ThemeToken with fn into_background(self) {
+  self.background
+}
+
+///|
+/// 解析主题里底色的写法：纯色，或者渐变（代表色取起点色标）。
+fn parse_theme_token(value : String) -> ThemeToken? {
+  guard parse_theme_color(value) is Some(color) else { return None }
+  guard parse_background(value) is Some(background) else { return None }
+  Some({ color, background, })
+}
+
+///|
+/// 配置里 `key` 的令牌；没给或者写法不认识时为 `fallback`。
+fn ThemeConfig::token(
+  self : ThemeConfig,
+  key : String,
+  fallback : ThemeToken,
+) -> ThemeToken {
+  match self.colors.get(key).bind(parse_theme_token) {
+    Some(token) => token
+    None => fallback
+  }
+}
+
+///|
+/// 把 `color` 的不透明度钳到不超过 `max`，给出对应的令牌。背景优先取配置里
+/// 原写法（`raw`）按 `max` 逐个色标钳出来的结果，这样渐变里过亮的色标不会
+/// 超过 `max`；没有原写法时把 `background` 整体乘上 `max / alpha`。
+fn clamp_token(
+  raw : String?,
+  color : @scene.Rgba,
+  background : @scene.Background,
+  max : Float,
+) -> ThemeToken {
+  let base = color.a
+  let target = base.min(max)
+  let color = { ..color, a: target, }
+  let background = match
+    raw.bind(value => parse_background_clamped(value, max)) {
+    Some(clamped) => clamped
+    None => background.opacity(if base > 0.0 { target / base } else { 1.0 })
+  }
+  { color, background, }
+}
+
+///|
 /// 按默认主题推出来的全部颜色：从透明黑起，套上默认配置。
 fn default_colors(mode : ThemeMode) -> ThemeColor {
   let colors = ThemeColor::zero()
@@ -102,7 +177,7 @@ fn default_colors(mode : ThemeMode) -> ThemeColor {
     Light => ThemeConfig::default_light()
     Dark => ThemeConfig::default_dark()
   }
-  colors.apply_config(config, ThemeColor::zero())
+  colors.apply_config(config, ThemeColor::zero()) |> ignore
   colors
 }
 
@@ -139,10 +214,13 @@ pub fn MotionTokens::new() -> MotionTokens {
 }
 
 ///|
-/// 当前主题：颜色、字号、圆角和动画节奏。字段都可以改，改完调用
-/// `Theme::refresh` 让窗口重画。
+/// 当前主题：颜色、字号、圆角和动画节奏。同一份颜色存两份：`colors` 是纯色，
+/// `tokens` 是组件画底色用的令牌，令牌里的背景可以是渐变。要改颜色用
+/// `Theme::update`，它改完让两份重新一致并让窗口重画；直接改字段只改到那一个
+/// 字段，要自己调用 `Theme::refresh`。
 pub(all) struct Theme {
   mut colors : ThemeColor
+  mut tokens : ThemeTokens
   mut mode : ThemeMode
   mut light : ThemeConfig
   mut dark : ThemeConfig
@@ -167,6 +245,7 @@ pub(all) struct Theme {
 fn Theme::new(mode : ThemeMode) -> Theme {
   let theme : Theme = {
     colors: ThemeColor::zero(),
+    tokens: ThemeTokens::from_colors(ThemeColor::zero()),
     mode,
     light: ThemeConfig::default_light(),
     dark: ThemeConfig::default_dark(),
@@ -231,21 +310,77 @@ pub fn Theme::apply_config(self : Theme, config : ThemeConfig) -> Unit {
     self.shadow = shadow
   }
   let colors = ThemeColor::zero()
-  colors.apply_config(config, default_colors(config.mode))
+  self.tokens = colors.apply_config(config, default_colors(config.mode))
   self.colors = colors
   self.mode = config.mode
 }
 
 ///|
-/// 切到 `mode` 的主题，所有窗口重画。
-pub fn Theme::change(mode : ThemeMode, app : @ui.App) -> Unit {
-  let theme = Theme::global()
-  theme.apply_config(if mode is Dark { theme.dark } else { theme.light })
-  app.refresh_windows()
+/// 编辑全局主题并让它的各份拷贝保持一致，然后让所有窗口重画（与 gpui-kit 的
+/// `Theme::update` 相同）。
+///
+/// 主题把同样的颜色存了两份：`colors` 是纯色，`tokens` 是可以带渐变的底色
+/// 令牌。直接改其中一份，另一份留在原处，所以侧边栏可能文字用新颜色画、底色
+/// 却用旧令牌画。这是不会走样的写法：
+///
+/// ```mbt nocheck
+/// Theme::update(app, theme => {
+///   theme.colors.primary = my_primary
+///   theme.radius = 8.0
+/// })
+/// ```
+///
+/// 闭包返回后：在 `colors` 上改过的颜色会换掉对应的令牌（丢掉令牌上的渐变——
+/// 改的就是要那个纯色），只在令牌上改过的把它的代表色写回 `colors`，没改过的
+/// 字段保留主题文件给的渐变。把字段设成它原来的值算没改：整体换一套调色板时，
+/// 颜色没变的字段仍保留渐变，要换渐变就改令牌。
+///
+/// 在闭包里设 `mode` 会载入那个模式已登记的主题，和 `Theme::change` 一样；载入
+/// 会换掉颜色，所以要改颜色请在切换模式之后另开一次 `update`。闭包里调用
+/// `Theme::apply_config` 安装新配置时不会再载入一次覆盖闭包后面的编辑。
+pub fn[R] Theme::update(app : @ui.App, edit : (Theme) -> R) -> R {
+  Theme::edit(app, false, edit)
 }
 
 ///|
-/// 改了主题的字段之后调用，所有窗口重画。
+/// `update` 和 `change` 共用的写入路径。`reload_mode` 为真时，即使模式没变也
+/// 载入当前模式已登记的主题：换了 `light` 或 `dark` 再要这个模式的调用者，要
+/// 的就是新主题生效。
+fn[R] Theme::edit(app : @ui.App, reload_mode : Bool, edit : (Theme) -> R) -> R {
+  let theme = Theme::global()
+  let colors_before = theme.colors.copy()
+  let tokens_before = theme.tokens.copy()
+  let mode_before = theme.mode
+  let light_before = theme.light
+  let dark_before = theme.dark
+  let result = edit(theme)
+  theme.tokens.reconcile(theme.colors, colors_before, tokens_before)
+  let mode_changed = theme.mode != mode_before
+  let (config, config_before) = if theme.mode is Dark {
+    (theme.dark, dark_before)
+  } else {
+    (theme.light, light_before)
+  }
+  // `apply_config` 会登记它安装的配置并切到那个配置的模式，所以和新配置一起
+  // 到来的模式变化已经载入过了，再载入一次会把配置的圆角、字体和颜色盖回闭包
+  // 后面的编辑上
+  let installed_by_edit = mode_changed && !physical_equal(config, config_before)
+  if (mode_changed || reload_mode) && !installed_by_edit {
+    theme.apply_config(config)
+  }
+  app.refresh_windows()
+  result
+}
+
+///|
+/// 切到 `mode` 的主题，所有窗口重画。
+pub fn Theme::change(mode : ThemeMode, app : @ui.App) -> Unit {
+  Theme::edit(app, true, theme => theme.mode = mode)
+}
+
+///|
+/// 所有窗口重画，不动主题本身；改完主题的非颜色字段（字号、圆角等）后调用。
+/// 改颜色请用 `Theme::update`。
 pub fn Theme::refresh(app : @ui.App) -> Unit {
   app.refresh_windows()
 }

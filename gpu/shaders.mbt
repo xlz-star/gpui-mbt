@@ -26,7 +26,13 @@ let shaders_wgsl : String =
   #|  bounds: vec4<f32>,
   #|  content_mask: vec4<f32>,
   #|  mask_radii: vec4<f32>,
+  #|  // 纯色，或渐变的起点色（sRGB 编码、非预乘）
   #|  background: vec4<f32>,
+  #|  // 渐变的终点色；纯色时不用
+  #|  gradient_to: vec4<f32>,
+  #|  // x: 渐变角度（度）, y: 起点色标位置, z: 终点色标位置,
+  #|  // w: 种类（0 纯色, 1 在 sRGB 里插值的渐变, 2 在 Oklab 里插值的渐变）
+  #|  gradient: vec4<f32>,
   #|  border_color: vec4<f32>,
   #|  corner_radii: vec4<f32>,
   #|  border_widths: vec4<f32>,
@@ -180,6 +186,121 @@ let shaders_wgsl : String =
   #|  return vec4<f32>(color, alpha);
   #|}
   #|
+  #|// ---- 渐变的颜色空间 ----
+  #|// 颜色都是 sRGB 编码值。渐变在 sRGB 空间插值时直接对编码值插值；在 Oklab 空间
+  #|// 插值时先解码成线性 sRGB 再转 Oklab，插值后转回线性 sRGB、重新编码。输出
+  #|// 仍然是 sRGB 编码值，和纯色一致。Oklab 的矩阵取自 Björn Ottosson 的原文
+  #|// （https://bottosson.github.io/posts/oklab/），与 GPUI 一致。
+  #|
+  #|fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
+  #|  let low = c / 12.92;
+  #|  let high = pow((c + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4));
+  #|  return select(high, low, c <= vec3<f32>(0.04045));
+  #|}
+  #|
+  #|// 超出 0 到 1 的分量（Oklab 插值可能越出色域）先夹回去，pow 的底数不能为负。
+  #|fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
+  #|  let v = saturate(c);
+  #|  let low = v * 12.92;
+  #|  let high = 1.055 * pow(v, vec3<f32>(1.0 / 2.4)) - vec3<f32>(0.055);
+  #|  return select(high, low, v <= vec3<f32>(0.0031308));
+  #|}
+  #|
+  #|// 线性 sRGB 转 Oklab，alpha 原样带着。
+  #|fn linear_srgb_to_oklab(color: vec4<f32>) -> vec4<f32> {
+  #|  let l = 0.4122214708 * color.r + 0.5363325363 * color.g + 0.0514459929 * color.b;
+  #|  let m = 0.2119034982 * color.r + 0.6806995451 * color.g + 0.1073969566 * color.b;
+  #|  let s = 0.0883024619 * color.r + 0.2817188376 * color.g + 0.6299787005 * color.b;
+  #|  let l_ = pow(l, 1.0 / 3.0);
+  #|  let m_ = pow(m, 1.0 / 3.0);
+  #|  let s_ = pow(s, 1.0 / 3.0);
+  #|  return vec4<f32>(
+  #|    0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_,
+  #|    1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_,
+  #|    0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_,
+  #|    color.a
+  #|  );
+  #|}
+  #|
+  #|// Oklab 转线性 sRGB，alpha 原样带着。
+  #|fn oklab_to_linear_srgb(color: vec4<f32>) -> vec4<f32> {
+  #|  let l_ = color.r + 0.3963377774 * color.g + 0.2158037573 * color.b;
+  #|  let m_ = color.r - 0.1055613458 * color.g - 0.0638541728 * color.b;
+  #|  let s_ = color.r - 0.0894841775 * color.g - 1.2914855480 * color.b;
+  #|  let l = l_ * l_ * l_;
+  #|  let m = m_ * m_ * m_;
+  #|  let s = s_ * s_ * s_;
+  #|  return vec4<f32>(
+  #|    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+  #|    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+  #|    -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s,
+  #|    color.a
+  #|  );
+  #|}
+  #|
+  #|// 渐变的端点色换到插值空间。每个实例只在顶点着色器里换一次，片元着色器直接插值。
+  #|fn to_gradient_space(color: vec4<f32>, kind: u32) -> vec4<f32> {
+  #|  if (kind == 2u) {
+  #|    return linear_srgb_to_oklab(vec4<f32>(srgb_to_linear(color.rgb), color.a));
+  #|  }
+  #|  return color;
+  #|}
+  #|
+  #|// 4x4 Bayer 有序抖动的阈值，取值在 (-1, 1) 内。渐变是 8 位输出，缓变处会出
+  #|// 色带；按像素位置加不到 1 个量化级的抖动把色带打散。纯函数，没有随机数，
+  #|// 同一像素每帧结果一致。
+  #|fn dither_offset(position: vec2<f32>) -> f32 {
+  #|  let cell = vec2<u32>(position) & vec2<u32>(3u);
+  #|  let z = cell.x ^ cell.y;
+  #|  let threshold = ((z & 1u) << 3u)
+  #|    | ((cell.y & 1u) << 2u)
+  #|    | (z & 2u)
+  #|    | ((cell.y & 2u) >> 1u);
+  #|  return (f32(threshold) + 0.5) * (1.0 / 8.0) - 1.0;
+  #|}
+  #|
+  #|// 线性渐变在 `point`（局部坐标）处的颜色，与 GPUI 的 `gradient_color` 相同。
+  #|// `color0`、`color1` 是已经换到插值空间的端点色；`params` 是实例的 `gradient`；
+  #|// `bounds` 是图元的包围矩形；`position` 是帧缓冲里的像素坐标（只用来抖动）。
+  #|fn gradient_color(kind: u32, color0: vec4<f32>, color1: vec4<f32>, params: vec4<f32>,
+  #|                  bounds: vec4<f32>, point: vec2<f32>, position: vec2<f32>) -> vec4<f32> {
+  #|  // 减 90 度，让 0 度指向上方、90 度指向右方，与 CSS 的渐变角一致
+  #|  let radians = (params.x % 360.0 - 90.0) * PI / 180.0;
+  #|  var direction = vec2<f32>(cos(radians), sin(radians));
+  #|  let size = bounds.zw;
+  #|  // 方向向量里较短的那一维按宽高比缩小
+  #|  if (size.x > size.y) {
+  #|    direction.y *= size.y / size.x;
+  #|  } else {
+  #|    direction.x *= size.x / size.y;
+  #|  }
+  #|  let extent = select(size.y, size.x, abs(direction.x) > abs(direction.y));
+  #|  let direction_length = length(direction);
+  #|  let span = params.z - params.y;
+  #|  // 框的半个边长（在 extent 里归一化后恰为 0.5）减去起点色标
+  #|  let offset = 0.5 - params.y;
+  #|  // t = dot(point - center, gradient.xy) + gradient.z
+  #|  var gradient = vec3<f32>(0.0);
+  #|  if (direction_length != 0.0 && extent != 0.0) {
+  #|    if (span == 0.0) {
+  #|      // 两个色标重合：用一个很大的斜率得到硬边
+  #|      let step = 1.0e30;
+  #|      gradient = vec3<f32>(direction / (direction_length * extent) * step, offset * step);
+  #|    } else {
+  #|      gradient = vec3<f32>(direction / (direction_length * extent * span), offset / span);
+  #|    }
+  #|  }
+  #|  let center = bounds.xy + size * 0.5;
+  #|  let t = saturate(dot(point - center, gradient.xy) + gradient.z);
+  #|  var color = mix(color0, color1, t);
+  #|  if (kind == 2u) {
+  #|    let linear_rgb = oklab_to_linear_srgb(color);
+  #|    color = vec4<f32>(linear_to_srgb(linear_rgb.rgb), linear_rgb.a);
+  #|  }
+  #|  let dither = dither_offset(position);
+  #|  return vec4<f32>(color.rgb + vec3<f32>(dither / 255.0), saturate(color.a + dither * 1.5 / 255.0));
+  #|}
+  #|
   #|// ---- Quad ----
   #|
   #|struct QuadVarying {
@@ -187,6 +308,9 @@ let shaders_wgsl : String =
   #|  @location(0) @interpolate(flat) quad_id: u32,
   #|  // 当前像素的局部坐标
   #|  @location(1) local: vec2<f32>,
+  #|  // 纯色，或渐变换到插值空间后的起点色、终点色
+  #|  @location(2) @interpolate(flat) fill_from: vec4<f32>,
+  #|  @location(3) @interpolate(flat) fill_to: vec4<f32>,
   #|}
   #|
   #|@vertex
@@ -197,10 +321,13 @@ let shaders_wgsl : String =
   #|  let margin = edge_margin(quad.transform, quad.translation);
   #|  let bounds = vec4<f32>(quad.bounds.xy - vec2<f32>(margin), quad.bounds.zw + vec2<f32>(2.0 * margin));
   #|  let local = bounds.xy + unit * bounds.zw;
+  #|  let kind = u32(quad.gradient.w);
   #|  var out: QuadVarying;
   #|  out.position = to_ndc(transform_point(local, quad.transform, quad.translation));
   #|  out.quad_id = instance_id;
   #|  out.local = local;
+  #|  out.fill_from = to_gradient_space(quad.background, kind);
+  #|  out.fill_to = to_gradient_space(quad.gradient_to, kind);
   #|  return out;
   #|}
   #|
@@ -214,16 +341,23 @@ let shaders_wgsl : String =
   #|  if (mask <= 0.0) {
   #|    return vec4<f32>(0.0);
   #|  }
+  #|  // 背景：纯色直接取，渐变按像素位置算。
+  #|  let kind = u32(quad.gradient.w);
+  #|  var background = input.fill_from;
+  #|  if (kind != 0u) {
+  #|    background = gradient_color(kind, input.fill_from, input.fill_to, quad.gradient,
+  #|                               quad.bounds, point, input.position.xy);
+  #|  }
   #|  // 无变换、无圆角无边框时直接输出背景色。
   #|  if (is_identity(quad.transform, quad.translation)
   #|      && all(quad.corner_radii == vec4<f32>(0.0))
   #|      && all(quad.border_widths == vec4<f32>(0.0))) {
-  #|    return quad.background * vec4<f32>(1.0, 1.0, 1.0, mask);
+  #|    return background * vec4<f32>(1.0, 1.0, 1.0, mask);
   #|  }
   #|
   #|  let distance = rounded_rect_sdf(point, quad.bounds, quad.corner_radii);
   #|
-  #|  var color = quad.background;
+  #|  var color = background;
   #|  let widths = quad.border_widths; // (top, right, bottom, left)
   #|  if (any(widths > vec4<f32>(0.0))) {
   #|    // 边框 = 外圆角矩形减去按四边宽度内缩后的内圆角矩形。
@@ -243,7 +377,7 @@ let shaders_wgsl : String =
   #|      border_coverage = saturate(0.5 + inner_distance * aa);
   #|    }
   #|    // 边框叠在背景上，在内边界处按半像素抗锯齿过渡回背景。
-  #|    color = mix(quad.background, over(quad.background, quad.border_color), border_coverage);
+  #|    color = mix(background, over(background, quad.border_color), border_coverage);
   #|  }
   #|  return color * vec4<f32>(1.0, 1.0, 1.0, saturate(0.5 - distance * aa) * mask);
   #|}

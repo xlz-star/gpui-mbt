@@ -11,6 +11,12 @@ import {
 // Values
 pub fn blend(@scene.Rgba, @scene.Rgba) -> @scene.Rgba
 
+pub let cancel : @ui.Action
+
+pub let confirm : @ui.Action
+
+pub let confirm_secondary : @ui.Action
+
 pub fn darken(@scene.Rgba, Float) -> @scene.Rgba
 
 pub fn focus_ring(@ui.Div, radius~ : Float, corners? : @scene.Corners, border? : Float, line? : FocusLine) -> @ui.Div
@@ -25,7 +31,13 @@ pub fn lighten(@scene.Rgba, Float) -> @scene.Rgba
 
 pub fn mix_oklab(@scene.Rgba, @scene.Rgba, Float) -> @scene.Rgba
 
+pub fn parse_background(String) -> @scene.Background?
+
+pub fn parse_background_clamped(String, Float) -> @scene.Background?
+
 pub fn parse_color(String) -> @scene.Rgba?
+
+pub fn parse_theme_color(String) -> @scene.Rgba?
 
 pub fn popover_shadow(@ui.Div, strength? : Float) -> @ui.Div
 
@@ -34,6 +46,26 @@ pub fn popover_style(@ui.Div) -> @ui.Div
 pub fn raised_shadow(@ui.Div) -> @ui.Div
 
 pub fn rem(Float) -> Float
+
+pub let select_down : @ui.Action
+
+pub let select_first : @ui.Action
+
+pub let select_last : @ui.Action
+
+pub let select_left : @ui.Action
+
+pub let select_next_column : @ui.Action
+
+pub let select_page_down : @ui.Action
+
+pub let select_page_up : @ui.Action
+
+pub let select_prev_column : @ui.Action
+
+pub let select_right : @ui.Action
+
+pub let select_up : @ui.Action
 
 pub fn setup(@ui.App) -> Unit
 
@@ -479,6 +511,7 @@ pub(all) enum TagVariant {
 
 pub(all) struct Theme {
   mut colors : ThemeColor
+  mut tokens : ThemeTokens
   mut mode : ThemeMode
   mut light : ThemeConfig
   mut dark : ThemeConfig
@@ -501,6 +534,7 @@ pub fn Theme::is_dark(Self) -> Bool
 pub fn Theme::radius_full(Self) -> Float
 pub fn Theme::refresh(@ui.App) -> Unit
 pub fn Theme::sync_system_appearance(@ui.Window) -> Unit
+pub fn[R] Theme::update(@ui.App, (Self) -> R) -> R
 
 #derive(Eq, @debug.Debug)
 pub(all) struct ThemeColor {
@@ -645,7 +679,8 @@ pub(all) struct ThemeColor {
   mut cyan : @scene.Rgba
   mut cyan_light : @scene.Rgba
 }
-pub fn ThemeColor::apply_config(Self, ThemeConfig, Self) -> Unit
+pub fn ThemeColor::apply_config(Self, ThemeConfig, Self) -> ThemeTokens
+pub fn ThemeColor::copy(Self) -> Self
 pub fn ThemeColor::zero() -> Self
 
 pub(all) struct ThemeConfig {
@@ -671,6 +706,162 @@ pub(all) enum ThemeMode {
 }
 pub fn ThemeMode::from_appearance(@ui.WindowAppearance) -> Self
 pub fn ThemeMode::is_dark(Self) -> Bool
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ThemeToken {
+  color : @scene.Rgba
+  background : @scene.Background
+}
+pub fn ThemeToken::new(@scene.Rgba, @scene.Background) -> Self
+pub fn ThemeToken::solid(@scene.Rgba) -> Self
+pub impl @scene.IntoBackground for ThemeToken
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ThemeTokens {
+  mut accent : ThemeToken
+  mut accent_foreground : ThemeToken
+  mut accordion : ThemeToken
+  mut background : ThemeToken
+  mut border : ThemeToken
+  mut button : ThemeToken
+  mut button_active : ThemeToken
+  mut button_foreground : ThemeToken
+  mut button_hover : ThemeToken
+  mut button_danger : ThemeToken
+  mut button_danger_active : ThemeToken
+  mut button_danger_foreground : ThemeToken
+  mut button_danger_hover : ThemeToken
+  mut button_info : ThemeToken
+  mut button_info_active : ThemeToken
+  mut button_info_foreground : ThemeToken
+  mut button_info_hover : ThemeToken
+  mut button_primary : ThemeToken
+  mut button_primary_active : ThemeToken
+  mut button_primary_foreground : ThemeToken
+  mut button_primary_hover : ThemeToken
+  mut button_secondary : ThemeToken
+  mut button_secondary_active : ThemeToken
+  mut button_secondary_foreground : ThemeToken
+  mut button_secondary_hover : ThemeToken
+  mut button_success : ThemeToken
+  mut button_success_active : ThemeToken
+  mut button_success_foreground : ThemeToken
+  mut button_success_hover : ThemeToken
+  mut button_warning : ThemeToken
+  mut button_warning_active : ThemeToken
+  mut button_warning_foreground : ThemeToken
+  mut button_warning_hover : ThemeToken
+  mut group_box : ThemeToken
+  mut group_box_foreground : ThemeToken
+  mut caret : ThemeToken
+  mut chart_1 : ThemeToken
+  mut chart_2 : ThemeToken
+  mut chart_3 : ThemeToken
+  mut chart_4 : ThemeToken
+  mut chart_5 : ThemeToken
+  mut chart_bullish : ThemeToken
+  mut chart_bearish : ThemeToken
+  mut chart_grid : ThemeToken
+  mut danger : ThemeToken
+  mut danger_active : ThemeToken
+  mut danger_foreground : ThemeToken
+  mut danger_hover : ThemeToken
+  mut description_list_label : ThemeToken
+  mut description_list_label_foreground : ThemeToken
+  mut drag_border : ThemeToken
+  mut drop_target : ThemeToken
+  mut foreground : ThemeToken
+  mut info : ThemeToken
+  mut info_active : ThemeToken
+  mut info_foreground : ThemeToken
+  mut info_hover : ThemeToken
+  mut input : ThemeToken
+  mut link : ThemeToken
+  mut link_active : ThemeToken
+  mut link_hover : ThemeToken
+  mut list : ThemeToken
+  mut list_active : ThemeToken
+  mut list_active_border : ThemeToken
+  mut list_even : ThemeToken
+  mut list_head : ThemeToken
+  mut list_hover : ThemeToken
+  mut list_highlight_foreground : ThemeToken
+  mut muted : ThemeToken
+  mut muted_foreground : ThemeToken
+  mut popover : ThemeToken
+  mut popover_foreground : ThemeToken
+  mut primary : ThemeToken
+  mut primary_active : ThemeToken
+  mut primary_foreground : ThemeToken
+  mut primary_hover : ThemeToken
+  mut progress_bar : ThemeToken
+  mut ring : ThemeToken
+  mut scrollbar : ThemeToken
+  mut scrollbar_thumb : ThemeToken
+  mut scrollbar_thumb_hover : ThemeToken
+  mut secondary : ThemeToken
+  mut secondary_active : ThemeToken
+  mut secondary_foreground : ThemeToken
+  mut secondary_hover : ThemeToken
+  mut selection : ThemeToken
+  mut sidebar : ThemeToken
+  mut sidebar_accent : ThemeToken
+  mut sidebar_accent_foreground : ThemeToken
+  mut sidebar_border : ThemeToken
+  mut sidebar_foreground : ThemeToken
+  mut sidebar_primary : ThemeToken
+  mut sidebar_primary_foreground : ThemeToken
+  mut skeleton : ThemeToken
+  mut slider_bar : ThemeToken
+  mut slider_thumb : ThemeToken
+  mut success : ThemeToken
+  mut success_foreground : ThemeToken
+  mut success_hover : ThemeToken
+  mut success_active : ThemeToken
+  mut switch : ThemeToken
+  mut switch_thumb : ThemeToken
+  mut tab : ThemeToken
+  mut tab_active : ThemeToken
+  mut tab_active_foreground : ThemeToken
+  mut tab_bar : ThemeToken
+  mut tab_bar_segmented : ThemeToken
+  mut tab_foreground : ThemeToken
+  mut table : ThemeToken
+  mut table_active : ThemeToken
+  mut table_active_border : ThemeToken
+  mut table_even : ThemeToken
+  mut table_head : ThemeToken
+  mut table_head_foreground : ThemeToken
+  mut table_foot : ThemeToken
+  mut table_foot_foreground : ThemeToken
+  mut table_hover : ThemeToken
+  mut table_row_border : ThemeToken
+  mut title_bar : ThemeToken
+  mut title_bar_border : ThemeToken
+  mut status_bar : ThemeToken
+  mut status_bar_border : ThemeToken
+  mut warning : ThemeToken
+  mut warning_active : ThemeToken
+  mut warning_hover : ThemeToken
+  mut warning_foreground : ThemeToken
+  mut overlay : ThemeToken
+  mut window_border : ThemeToken
+  mut red : ThemeToken
+  mut red_light : ThemeToken
+  mut green : ThemeToken
+  mut green_light : ThemeToken
+  mut blue : ThemeToken
+  mut blue_light : ThemeToken
+  mut yellow : ThemeToken
+  mut yellow_light : ThemeToken
+  mut magenta : ThemeToken
+  mut magenta_light : ThemeToken
+  mut cyan : ThemeToken
+  mut cyan_light : ThemeToken
+}
+pub fn ThemeTokens::copy(Self) -> Self
+pub fn ThemeTokens::from_colors(ThemeColor) -> Self
+pub fn ThemeTokens::reconcile(Self, ThemeColor, ThemeColor, Self) -> Unit
 
 // Type aliases
 

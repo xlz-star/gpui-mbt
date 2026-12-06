@@ -38,7 +38,9 @@ body = schema[schema.index("pub(crate) fn apply_config(") :]
 body = body[body.index("apply_background_color!(background);") :]
 body = body[: body.index("// TODO: Apply default fallback colors to highlight.")]
 # join multi-line macro calls
-calls = re.findall(r"(apply_(?:background_)?color!\((.*?)\);|let (\w+) = (.*?);)", body, re.S)
+calls = re.findall(
+    r"(apply_(background_)?color!\((.*?)\);|let (\w+) = (.*?);)", body, re.S
+)
 
 
 def tokenize(s):
@@ -83,6 +85,9 @@ class P:
             self.next()
             self.expect(".")
             base = "self." + self.next()
+            if tok == "tokens":
+                # 回退值里的 `tokens.x` 取的是令牌，只会单独出现，不带方法调用
+                assert self.peek() is None, self.t
         elif re.match(r"\d", tok):
             base = self.next()
             if "." not in base:
@@ -118,21 +123,34 @@ class P:
 
 
 lines = []
-for whole, args, var, value in calls:
+for whole, kind, args, var, value in calls:
     if var:
         if var in ("active_darken", "hover_opacity", "transparent"):
             continue
         assert var == "button_background", var
         lines.append(f"  let button_background = {P(value).expr()}")
         continue
+    is_background = kind == "background_"
     args = " ".join(args.split())
+    token_fallback = None
     if ", fallback = " in args:
         field, fallback = args.split(", fallback = ", 1)
+        fallback = fallback.strip().rstrip(",")
         fb = P(fallback).expr()
+        if re.fullmatch(r"tokens\.[a-z_0-9]+", fallback):
+            token_fallback = "tokens." + fallback.split(".", 1)[1]
     else:
         field, fb = args, f"defaults.{args}"
     field = field.strip().rstrip(",")
-    lines.append(f'  self.{field} = config.color("{key_of[field]}", {fb})')
+    key = key_of[field]
+    if is_background:
+        if token_fallback is None:
+            token_fallback = f"ThemeToken::solid({fb})"
+        lines.append(f'  tokens.{field} = config.token("{key}", {token_fallback})')
+        lines.append(f"  self.{field} = tokens.{field}.color")
+    else:
+        lines.append(f'  self.{field} = config.color("{key}", {fb})')
+        lines.append(f"  tokens.{field} = ThemeToken::solid(self.{field})")
 
 # ---- ThemeColor fields (order of the Rust struct) ----
 tc = open(f"{src}/theme_color.rs").read()
@@ -165,25 +183,109 @@ w.append("  }")
 w.append("}")
 w.append("")
 w.append("///|")
-w.append("/// 按 `config` 设置全部颜色：配置里有的用配置的，没有的按规则从已经定下的")
-w.append("/// 颜色推出来，没有规则的取 `defaults`。顺序和 gpui-kit 相同，后面的规则会")
-w.append("/// 用到前面刚定下的颜色。")
+w.append("/// 复制一份：`ThemeColor` 是引用类型，要留快照时用它。")
+w.append("pub fn ThemeColor::copy(self : ThemeColor) -> ThemeColor {")
+w.append("  {")
+for f in tc_fields:
+    w.append(f"    {f}: self.{f},")
+w.append("  }")
+w.append("}")
+w.append("")
+w.append("///|")
+w.append("/// 主题令牌：和 `ThemeColor` 同样的字段，每个字段是 `ThemeToken`——代表色加")
+w.append("/// 实际用来画的背景，背景可以是渐变。组件画底色时读令牌，画文字、边框等纯色时")
+w.append("/// 读 `ThemeColor`；主题文件里只有底色类的键可以写成渐变，`ThemeColor` 里对应的")
+w.append("/// 字段始终是代表色（渐变的起点色）。")
+w.append("#derive(Eq, Debug)")
+w.append("pub(all) struct ThemeTokens {")
+for f in tc_fields:
+    w.append(f"  mut {f} : ThemeToken")
+w.append("}")
+w.append("")
+w.append("///|")
+w.append("/// 每个字段都是对应颜色的纯色令牌。")
+w.append("pub fn ThemeTokens::from_colors(colors : ThemeColor) -> ThemeTokens {")
+w.append("  {")
+for f in tc_fields:
+    w.append(f"    {f}: ThemeToken::solid(colors.{f}),")
+w.append("  }")
+w.append("}")
+w.append("")
+w.append("///|")
+w.append("/// 复制一份：`ThemeTokens` 是引用类型，要留快照时用它。")
+w.append("pub fn ThemeTokens::copy(self : ThemeTokens) -> ThemeTokens {")
+w.append("  {")
+for f in tc_fields:
+    w.append(f"    {f}: self.{f},")
+w.append("  }")
+w.append("}")
+w.append("")
+w.append("///|")
+w.append("/// 编辑之后让令牌和 `colors` 重新一一对应，参数是编辑前两者的样子。")
+w.append("///")
+w.append("/// 在 `colors` 上改过的字段以它为准：令牌对不上这个颜色时，令牌变成这个纯色，")
+w.append("/// 丢掉它原有的渐变（调用者要的就是这个纯色）。只在令牌上改过的字段把它的代表色")
+w.append("/// 写回 `colors`。两边都被设成同一个颜色的字段（应用主题配置就是这样）保留令牌，")
+w.append("/// 所以主题文件里的渐变不会丢；没改过的字段也保留。")
+w.append("pub fn ThemeTokens::reconcile(")
+w.append("  self : ThemeTokens,")
+w.append("  colors : ThemeColor,")
+w.append("  colors_before : ThemeColor,")
+w.append("  tokens_before : ThemeTokens,")
+w.append(") -> Unit {")
+for f in tc_fields:
+    w.append(f"  if colors.{f} != colors_before.{f} {{")
+    w.append(f"    if self.{f}.color != colors.{f} {{")
+    w.append(f"      self.{f} = ThemeToken::solid(colors.{f})")
+    w.append("    }")
+    w.append(f"  }} else if self.{f} != tokens_before.{f} {{")
+    w.append(f"    colors.{f} = self.{f}.color")
+    w.append("  }")
+w.append("}")
+w.append("")
+w.append("///|")
+w.append("/// 按 `config` 设置全部颜色，并返回对应的令牌：配置里有的用配置的，没有的按规则")
+w.append("/// 从已经定下的颜色推出来，没有规则的取 `defaults`。顺序和 gpui-kit 相同，后面的")
+w.append("/// 规则会用到前面刚定下的颜色。")
+w.append("///")
+w.append("/// 底色类的键可以写成 `linear-gradient(...)`：令牌记下渐变，`self` 里只记起点色。")
+w.append("/// 其余的键只认纯色。底色类字段的回退值是 `tokens.x` 时沿用那个令牌（包括它的")
+w.append("/// 渐变），否则是回退颜色的纯色令牌。")
 w.append("pub fn ThemeColor::apply_config(")
 w.append("  self : ThemeColor,")
 w.append("  config : ThemeConfig,")
 w.append("  defaults : ThemeColor,")
-w.append(") -> Unit {")
+w.append(") -> ThemeTokens {")
 w.append("  let is_dark = config.mode is Dark")
 w.append("  let active_darken : Float = if is_dark { 0.2 } else { 0.1 }")
 w.append("  let hover_opacity : Float = 0.9")
 w.append("  let transparent = @scene.transparent")
+w.append("  let tokens = ThemeTokens::from_colors(defaults)")
 w.extend(lines)
-w.append("  // 选中的行、表格行和推出来的选区颜色保持半透明")
-w.append("  self.list_active = clamp_alpha(self.list_active, 0.2)")
-w.append("  self.table_active = clamp_alpha(self.table_active, 0.2)")
-w.append('  if config.colors.get("selection.background").bind(parse_color) is None {')
-w.append("    self.selection = clamp_alpha(self.selection, 0.3)")
+w.append("  // 选中的行、表格行和推出来的选区颜色保持半透明；渐变的每个色标各自钳，")
+w.append("  // 主题自己给的选区底色原样使用")
+w.append("  let list_active = clamp_token(")
+w.append('    config.colors.get("list.active.background"),')
+w.append("    self.list_active,")
+w.append("    tokens.list_active.background,")
+w.append("    0.2,")
+w.append("  )")
+w.append("  self.list_active = list_active.color")
+w.append("  tokens.list_active = list_active")
+w.append("  let table_active = clamp_token(")
+w.append('    config.colors.get("table.active.background"),')
+w.append("    self.table_active,")
+w.append("    tokens.table_active.background,")
+w.append("    0.2,")
+w.append("  )")
+w.append("  self.table_active = table_active.color")
+w.append("  tokens.table_active = table_active")
+w.append('  if config.colors.get("selection.background").bind(parse_theme_token) is None {')
+w.append("    let selection = clamp_token(None, self.selection, tokens.selection.background, 0.3)")
+w.append("    self.selection = selection.color")
+w.append("    tokens.selection = selection")
 w.append("  }")
+w.append("  tokens")
 w.append("}")
 open(f"{out}/theme_color.mbt", "w").write("\n".join(w) + "\n")
 

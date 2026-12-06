@@ -114,9 +114,12 @@ pub impl @ui.IntoElement for Slider with fn into_any(self) {
 pub impl @ui.RenderOnce for Slider with fn render(self, window, _app) {
   let theme = Theme::global()
   let c = theme.colors
-  let bar = self.bar_color.unwrap_or(c.slider_bar)
+  let bar : @scene.Background = match self.bar_color {
+    Some(color) => Solid(color)
+    None => theme.tokens.slider_bar.background
+  }
   let bar = if self.disabled { bar.opacity(0.5) } else { bar }
-  let thumb_bg = c.slider_thumb
+  let thumb_bg = theme.tokens.slider_thumb.background
   let radius = theme.radius_full()
   let fraction = Float::from_double(self.fraction())
   let focus = window
@@ -153,6 +156,7 @@ pub impl @ui.RenderOnce for Slider with fn render(self, window, _app) {
       let outer = thumb.dilate(3.0)
       window.paint_quad(
         outer,
+        background=@scene.transparent,
         border_color=ring,
         border_widths=@scene.Edges::all(3.0),
         corner_radii=round(outer),

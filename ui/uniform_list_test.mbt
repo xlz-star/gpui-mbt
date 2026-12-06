@@ -22,7 +22,7 @@ fn colored_list(
 fn opaque_quads(window : @ui.Window) -> Int32 {
   let mut n = 0
   for quad in window.scene().quads() {
-    if quad.background.a == 1.0 {
+    if quad.background is Solid(c) && c.a == 1.0 {
       n += 1
     }
   }

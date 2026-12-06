@@ -84,7 +84,7 @@ pub impl @ui.RenderOnce for Kbd with fn render(self, _window, _app) {
     .flex_none()
     .justify_center()
     .text_color(c.muted_foreground)
-    .bg(if self.outline { c.background } else { c.muted })
+    .bg(if self.outline { theme.tokens.background } else { theme.tokens.muted })
     .py(rem(0.125))
     .px(rem(0.25))
     .min_w(rem(1.25))

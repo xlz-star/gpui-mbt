@@ -47,18 +47,18 @@ test "组悬停和组按下：鼠标在组的任何位置都算" {
   }
   let child_bg = () => window.scene().quads()[0].background
   frame(window, root())
-  assert_eq(child_bg(), @scene.rgb(0xFFFFFFU))
+  assert_eq(child_bg(), Solid(@scene.rgb(0xFFFFFFU)))
   // 鼠标在组里、子元素外
   move_to(window, 80.0, 80.0)
   frame(window, root())
-  assert_eq(child_bg(), red)
+  assert_eq(child_bg(), Solid(red))
   press_at(window, 80.0, 80.0)
   frame(window, root())
-  assert_eq(child_bg(), green)
+  assert_eq(child_bg(), Solid(green))
   release_at(window, 80.0, 80.0)
   move_to(window, 300.0, 200.0)
   frame(window, root())
-  assert_eq(child_bg(), @scene.rgb(0xFFFFFFU))
+  assert_eq(child_bg(), Solid(@scene.rgb(0xFFFFFFU)))
 }
 
 ///|

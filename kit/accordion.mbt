@@ -120,7 +120,7 @@ pub impl @ui.RenderOnce for Accordion with fn render(self, window, _app) {
       .gap(rem(0.5))
       .px(padding_x)
       .py(padding_y)
-      .bg(c.accordion)
+      .bg(theme.tokens.accordion)
       .font_weight(500)
       .text_color(if item.disabled { c.muted_foreground } else { c.foreground })
       .child(@ui.div().flex_1().min_w(0.0).truncate().child(item.title))

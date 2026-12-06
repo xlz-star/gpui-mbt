@@ -339,8 +339,8 @@ pub fn Div::top_full(self : Div) -> Div {
 // ---- 外观 ----
 
 ///|
-pub fn Div::bg(self : Div, color : @scene.Rgba) -> Div {
-  self.update(s => s.background = Some(color))
+pub fn[B : @scene.IntoBackground] Div::bg(self : Div, color : B) -> Div {
+  self.update(s => s.background = Some(color.into_background()))
 }
 
 ///|

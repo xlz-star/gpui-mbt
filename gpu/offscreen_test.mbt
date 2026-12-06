@@ -26,7 +26,7 @@ test "离屏渲染：颜色按 sRGB 原值输出，内容遮罩外不绘制，�
   scene.insert_quad(
     @scene.Quad::new(
       @scene.Bounds::new(2.0, 2.0, 12.0, 12.0),
-      background=@scene.rgb(0xFF8000U),
+      background=Solid(@scene.rgb(0xFF8000U)),
       content_mask=@scene.ContentMask::new(
         @scene.Bounds::new(0.0, 0.0, 8.0, 32.0),
       ),
@@ -36,13 +36,13 @@ test "离屏渲染：颜色按 sRGB 原值输出，内容遮罩外不绘制，�
   scene.insert_quad(
     @scene.Quad::new(
       @scene.Bounds::new(16.0, 16.0, 16.0, 16.0),
-      background=@scene.rgb(0x000000U),
+      background=Solid(@scene.rgb(0x000000U)),
     ),
   )
   scene.insert_quad(
     @scene.Quad::new(
       @scene.Bounds::new(16.0, 16.0, 16.0, 16.0),
-      background=@scene.rgb(0xFFFFFFU).opacity(0.5),
+      background=Solid(@scene.rgb(0xFFFFFFU).opacity(0.5)),
     ),
   )
   let rgba = @gpu.render_offscreen(
@@ -127,7 +127,7 @@ test "离屏渲染：圆角内容遮罩裁掉角上的像素，圆弧处按覆�
   scene.insert_quad(
     @scene.Quad::new(
       @scene.Bounds::new(0.0, 0.0, 32.0, 32.0),
-      background=@scene.rgb(0xFF0000U),
+      background=Solid(@scene.rgb(0xFF0000U)),
       content_mask=mask,
     ),
   )
@@ -284,7 +284,7 @@ test "图片：受内容遮罩裁剪；引用已移除的图片时跳过，不�
   scene.insert_quad(
     @scene.Quad::new(
       @scene.Bounds::new(24.0, 0.0, 8.0, 16.0),
-      background=@scene.rgb(0xFF8000U),
+      background=Solid(@scene.rgb(0xFF8000U)),
     ),
   )
   let rgba = @gpu.render_offscreen(
@@ -310,7 +310,7 @@ test "离屏渲染：场景不透明度乘在矩形、彩色精灵和图片上�
   scene.insert_quad(
     @scene.Quad::new(
       @scene.Bounds::new(0.0, 0.0, 4.0, 4.0),
-      background=@scene.rgb(0xFF0000U),
+      background=Solid(@scene.rgb(0xFF0000U)),
     ),
   )
   scene.insert_polychrome_sprite(
@@ -331,7 +331,7 @@ test "离屏渲染：场景不透明度乘在矩形、彩色精灵和图片上�
   scene.insert_quad(
     @scene.Quad::new(
       @scene.Bounds::new(0.0, 8.0, 4.0, 4.0),
-      background=@scene.rgb(0x0000FFU),
+      background=Solid(@scene.rgb(0x0000FFU)),
     ),
   )
   assert_eq(scene.quads().length(), 1)

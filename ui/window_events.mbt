@@ -33,6 +33,8 @@ priv struct DispatchNode {
   key_down : Array[(KeyDownEvent, Window, App) -> Unit]
   actions : Array[(Action, (Window, App) -> Unit)]
   capture_actions : Array[(Action, (Window, App) -> Unit)]
+  /// 焦点陷阱：容器的分发节点带着它，见 `Div::focus_trap`
+  trap : FocusTrap?
 }
 
 ///|
@@ -60,10 +62,13 @@ fn Window::begin_interaction_frame(self : Window) -> Unit {
     key_down: [],
     actions: [],
     capture_actions: [],
+    trap: None,
   })
   self.dispatch_current = 0
   self.tab_stops.clear()
   self.element_ids.clear()
+  self.parent_bounds.clear()
+  self.parent_borders.clear()
   self.next_element_states.clear()
   self.next_rendered_views.clear()
   self.next_input_handler = None
@@ -80,6 +85,8 @@ fn Window::end_interaction_frame(self : Window) -> Unit {
   let states = self.element_states
   self.element_states = self.next_element_states
   self.next_element_states = states
+  // 焦点陷阱本帧的出现和消失：此时分发树是本帧的
+  self.update_focus_traps()
 }
 
 // ---- 重绘调度 ----
@@ -539,18 +546,30 @@ fn Window::register_tab_stop(self : Window, id : Int32) -> Unit {
 
 ///|
 /// 按 Tab 顺序（绘制顺序）把焦点移到下一个（`reverse` 时为上一个）停靠点。
+/// 焦点在焦点陷阱（`Div::focus_trap`）里时只在这个陷阱里的停靠点之间循环，
+/// 嵌套时是最内层的陷阱；陷阱里没有停靠点时焦点留在容器上。
 pub fn Window::focus_next(self : Window, reverse~ : Bool = false) -> Unit {
-  let n = self.tab_stops.length()
-  guard n > 0 else { return }
+  let trap = self.active_trap_node()
+  let stops = match trap {
+    Some(node) => self.trap_tab_stops(node)
+    None => self.tab_stops
+  }
+  let n = stops.length()
+  guard n > 0 else {
+    if trap is Some(node) && self.dispatch_nodes[node].trap is Some(trap) {
+      self.focus(trap.handle.id)
+    }
+    return
+  }
   let current = match self.focused {
-    Some(id) => self.tab_stops.search(id)
+    Some(id) => stops.search(id)
     None => None
   }
   let next = match current {
     Some(i) => if reverse { (i - 1 + n) % n } else { (i + 1) % n }
     None => if reverse { n - 1 } else { 0 }
   }
-  self.focus(self.tab_stops[next])
+  self.focus(stops[next])
 }
 
 // ---- 键盘分发树 ----
@@ -563,6 +582,7 @@ fn Window::push_dispatch_node(
   key_down : Array[(KeyDownEvent, Window, App) -> Unit],
   actions : Array[(Action, (Window, App) -> Unit)],
   capture_actions : Array[(Action, (Window, App) -> Unit)],
+  trap? : FocusTrap,
 ) -> Unit {
   self.dispatch_nodes.push({
     parent: self.dispatch_current,
@@ -571,6 +591,7 @@ fn Window::push_dispatch_node(
     key_down,
     actions,
     capture_actions,
+    trap,
   })
   self.dispatch_current = self.dispatch_nodes.length() - 1
 }

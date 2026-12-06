@@ -12,7 +12,11 @@ import {
 // Values
 pub fn action(String) -> Action
 
+pub fn anchor_position(Anchor, @scene.Bounds, Float) -> Point
+
 pub fn bounce((Float) -> Float) -> (Float) -> Float
+
+pub fn bounds_from_anchor(Anchor, Float, Float, Float, Float) -> @scene.Bounds
 
 pub fn[V : Render] cached_view(Entity[V], Style) -> AnyElement
 
@@ -104,6 +108,8 @@ pub fn linear(Float) -> Float
 
 pub fn[E : IntoElement] list(ListState, Style, (Int32) -> E) -> AnyElement
 
+pub fn logical_anchor(Anchor, LayoutDirection) -> Anchor
+
 pub fn motion_reveal(String, Float, AnyElement) -> AnyElement
 
 pub fn pulsating_between(Float, Float) -> (Float) -> Float
@@ -166,6 +172,19 @@ pub(all) enum Align {
   Stretch
 }
 
+#derive(Eq, @debug.Debug)
+pub(all) enum Anchor {
+  TopLeft
+  TopCenter
+  TopRight
+  BottomLeft
+  BottomCenter
+  BottomRight
+  LeftCenter
+  RightCenter
+}
+pub fn Anchor::other_side_along(Self, Axis) -> Self
+
 type Animation
 pub fn Animation::new(Double) -> Self
 pub fn Animation::repeat(Self) -> Self
@@ -214,10 +233,24 @@ pub fn App::wait_background(Self) -> Unit
 pub fn App::write_clipboard(Self, String) -> Unit
 
 #derive(Eq, @debug.Debug)
+pub(all) struct Arrow {
+  edge : Placement
+  offset : Float
+  points : (Point, Point, Point)
+}
+pub fn Arrow::join_bounds(Self, Float) -> @scene.Bounds
+
+#derive(Eq, @debug.Debug)
 pub(all) enum AvailableSpace {
   Definite(Float)
   MinContent
   MaxContent
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Axis {
+  Horizontal
+  Vertical
 }
 
 pub struct BackgroundTask {
@@ -276,6 +309,7 @@ pub(all) enum CursorStyle {
 }
 
 type Deferred
+pub fn Deferred::with_priority(Self, Int32) -> Self
 pub impl Element for Deferred
 pub impl IntoElement for Deferred
 
@@ -304,7 +338,7 @@ pub(all) enum Display {
 type Div
 pub fn Div::absolute(Self) -> Self
 pub fn Div::active(Self, (StyleRefinement) -> StyleRefinement) -> Self
-pub fn Div::bg(Self, @scene.Rgba) -> Self
+pub fn[B : @scene.IntoBackground] Div::bg(Self, B) -> Self
 pub fn Div::border(Self, Float) -> Self
 pub fn Div::border_b(Self, Float) -> Self
 pub fn Div::border_color(Self, @scene.Rgba) -> Self
@@ -328,6 +362,7 @@ pub fn Div::flex_none(Self) -> Self
 pub fn Div::flex_row(Self) -> Self
 pub fn Div::flex_wrap(Self) -> Self
 pub fn Div::focus(Self, (StyleRefinement) -> StyleRefinement) -> Self
+pub fn Div::focus_trap(Self, FocusHandle, initial_focus? : FocusHandle, auto_focus? : Bool, restore_focus? : Bool) -> Self
 pub fn Div::font_family(Self, String) -> Self
 pub fn Div::font_weight(Self, Int32) -> Self
 pub fn Div::gap(Self, Float) -> Self
@@ -472,6 +507,12 @@ pub(all) enum FileDropEvent {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) enum FitMode {
+  Snap
+  SwitchAnchor
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) enum FlexDirection {
   Row
   Column
@@ -588,6 +629,13 @@ pub(all) struct Keystroke {
 }
 pub fn Keystroke::matches(Self, Self) -> Bool
 pub fn Keystroke::parse(String) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum LayoutDirection {
+  Ltr
+  Rtl
+}
+pub fn LayoutDirection::is_rtl(Self) -> Bool
 
 #derive(Eq, @debug.Debug)
 pub struct LayoutId(Int32)
@@ -721,6 +769,17 @@ pub(all) enum Overflow {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) enum Placement {
+  Top
+  Bottom
+  Left
+  Right
+}
+pub fn Placement::is_horizontal(Self) -> Bool
+pub fn Placement::is_vertical(Self) -> Bool
+pub fn Placement::opposite(Self) -> Self
+
+#derive(Eq, @debug.Debug)
 pub(all) enum PlaybackDirection {
   Normal
   Reverse
@@ -736,10 +795,44 @@ pub(all) struct Point {
 pub impl Animatable for Point
 
 #derive(Eq, @debug.Debug)
+pub(all) enum PopupAlign {
+  Start
+  Center
+  End
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) enum Position {
   Relative
   Absolute
 }
+
+pub struct Positioner {
+  // private fields
+}
+pub fn Positioner::align(Self, PopupAlign) -> Self
+pub fn Positioner::anchor_bounds(Self, @scene.Bounds) -> Self
+pub fn Positioner::anchor_bounds_with(Self, () -> @scene.Bounds) -> Self
+pub fn Positioner::anchored(Anchor) -> Self
+pub fn Positioner::boundary(Self, @scene.Bounds) -> Self
+pub fn[E : IntoElement] Positioner::child(Self, E) -> Self
+pub fn Positioner::corner(Anchor, Point) -> Self
+pub fn Positioner::corner_with(Anchor, () -> Point) -> Self
+pub fn Positioner::direction(Self, LayoutDirection) -> Self
+pub fn Positioner::fit(Self, FitMode) -> Self
+pub fn Positioner::into_any(Self) -> AnyElement
+pub fn Positioner::margin(Self, Float) -> Self
+pub fn Positioner::margin_edges(Self, @scene.Edges) -> Self
+pub fn Positioner::match_anchor_width(Self) -> Self
+pub fn Positioner::occlude(Self) -> Self
+pub fn Positioner::offset(Self, Float) -> Self
+pub fn Positioner::on_position(Self, (ResolvedPosition) -> Unit) -> Self
+pub fn Positioner::placement(Self, Placement) -> Self
+pub fn Positioner::position(Self, Point) -> Self
+pub fn Positioner::side() -> Self
+pub impl Element for Positioner
+pub impl IntoElement for Positioner
+pub impl ParentElement for Positioner
 
 pub struct Presence {
   id : String
@@ -771,6 +864,15 @@ pub(all) enum ReducedMotion {
   Finish
   Continue
 }
+
+pub(all) struct ResolvedPosition {
+  bounds : @scene.Bounds
+  placement : Placement?
+  anchor_corner : Anchor?
+  anchor : @scene.Bounds
+}
+pub fn ResolvedPosition::arrow(Self, Float, radius? : Float) -> Arrow
+pub fn ResolvedPosition::side(Self) -> Placement
 
 #derive(Eq, @debug.Debug)
 pub(all) struct ResolvedText {
@@ -910,7 +1012,7 @@ pub(all) struct Style {
   mut margin : Sides
   mut border_widths : @scene.Edges
   mut border_color : @scene.Rgba
-  mut background : @scene.Rgba?
+  mut background : @scene.Background?
   mut corner_radii : @scene.Corners
   mut box_shadows : Array[BoxShadow]
   mut opacity : Float
@@ -923,11 +1025,11 @@ pub fn Style::new() -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct StyleRefinement {
-  mut background : @scene.Rgba?
+  mut background : @scene.Background?
   mut border_color : @scene.Rgba?
   mut text_color : @scene.Rgba?
 }
-pub fn StyleRefinement::bg(Self, @scene.Rgba) -> Self
+pub fn[B : @scene.IntoBackground] StyleRefinement::bg(Self, B) -> Self
 pub fn StyleRefinement::border_color(Self, @scene.Rgba) -> Self
 pub fn StyleRefinement::new() -> Self
 pub fn StyleRefinement::text_color(Self, @scene.Rgba) -> Self
@@ -1056,6 +1158,7 @@ pub fn[T] WeakEntity::upgrade(Self[T]) -> Entity[T]?
 
 type Window
 pub fn Window::accepts_text_input(Self) -> Bool
+pub fn Window::active_focus_trap(Self) -> FocusHandle?
 pub fn Window::advance_time(Self) -> Bool
 pub fn[T : Animatable] Window::animate_keyframes(Self, String, Keyframes[T], Timing) -> MotionValue[T]
 pub fn Window::app(Self) -> App
@@ -1103,7 +1206,7 @@ pub fn Window::on_invalidate(Self, () -> Unit) -> Unit
 pub fn Window::on_mouse_event(Self, (MouseEvent, DispatchPhase, Self, App) -> Unit) -> Unit
 pub fn Window::paint_image(Self, ImageSource, @scene.Bounds) -> Unit
 pub fn Window::paint_path(Self, @vector.Path, Float, Float, @scene.Rgba, style? : @vector.PathStyle) -> Unit
-pub fn Window::paint_quad(Self, @scene.Bounds, background? : @scene.Rgba, border_color? : @scene.Rgba, border_widths? : @scene.Edges, corner_radii? : @scene.Corners) -> Unit
+pub fn[B : @scene.IntoBackground] Window::paint_quad(Self, @scene.Bounds, background~ : B, border_color? : @scene.Rgba, border_widths? : @scene.Edges, corner_radii? : @scene.Corners) -> Unit
 pub fn Window::paint_shadow(Self, @scene.Bounds, @scene.Corners, BoxShadow) -> Unit
 pub fn Window::paint_svg(Self, String, @scene.Bounds, @scene.Rgba) -> Unit
 pub fn Window::paint_text(Self, @text.TextLayout, Float, Float, @scene.Rgba, run_colors? : Array[@scene.Rgba]) -> Unit
@@ -1134,6 +1237,7 @@ pub fn[T : Animatable] Window::transition(Self, String, T, Transition) -> T
 pub fn[T : Animatable] Window::transition_with_status(Self, String, T, Transition) -> MotionValue[T]
 pub fn Window::use_focus_handle(Self, String) -> FocusHandle
 pub fn[T] Window::use_keyed_state(Self, KeyedState[T], String, () -> T) -> T
+pub fn Window::viewport_size(Self) -> (Float, Float)
 pub fn Window::with_content_mask(Self, @scene.Bounds, () -> Unit, corner_radii? : @scene.Corners) -> Unit
 pub fn[T] Window::with_element_id(Self, String?, () -> T) -> T
 pub fn Window::with_opacity(Self, Float, () -> Unit) -> Unit

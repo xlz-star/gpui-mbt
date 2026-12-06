@@ -335,7 +335,10 @@ impl Element for CachedView with fn prepaint(self, bounds, window) {
   window.begin_layout_frame()
   window.text_styles.push(self.text)
   let child = (self.view)()
+  // 内容的根元素没有边框的父元素：父元素就是缓存视图自己
+  window.parent_borders.push(@scene.Edges::all(0.0))
   let id = child.request_layout(window)
+  window.parent_borders.pop() |> ignore
   window.text_styles.pop() |> ignore
   let root = window.request_layout(
     { ..Style::new(), width: Px(bounds.width), height: Px(bounds.height), },
@@ -343,7 +346,9 @@ impl Element for CachedView with fn prepaint(self, bounds, window) {
   )
   window.commit_layout()
   window.compute_layout(root, bounds.width, Some(bounds.height))
+  window.parent_bounds.push(bounds)
   child.prepaint_at(bounds.x, bounds.y, window)
+  window.parent_bounds.pop() |> ignore
   window.layout_state = outer
   self.rendered = Some((child, key, layout, window.record_phase(mark)))
 }

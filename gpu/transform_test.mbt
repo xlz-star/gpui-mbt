@@ -23,7 +23,7 @@ test "离屏渲染：平移加缩放的矩形画在变换后的位置" {
   scene.insert_quad(
     @scene.Quad::new(
       @scene.Bounds::new(0.0, 0.0, 4.0, 4.0),
-      background=@scene.rgb(0xFF0000U),
+      background=Solid(@scene.rgb(0xFF0000U)),
     ),
   )
   let rgba = render32(scene)
@@ -47,7 +47,7 @@ test "离屏渲染：旋转 45 度的正方形变成菱形，边缘抗锯齿" {
   scene.insert_quad(
     @scene.Quad::new(
       @scene.Bounds::new(10.0, 10.0, 12.0, 12.0),
-      background=@scene.rgb(0xFFFFFFU),
+      background=Solid(@scene.rgb(0xFFFFFFU)),
     ),
   )
   let rgba = render32(scene)
@@ -79,7 +79,7 @@ test "离屏渲染：变换后按窗口坐标的裁剪再裁一次" {
   scene.insert_quad(
     @scene.Quad::new(
       @scene.Bounds::new(0.0, 0.0, 12.0, 12.0),
-      background=@scene.rgb(0x00FF00U),
+      background=Solid(@scene.rgb(0x00FF00U)),
     ),
   )
   let rgba = render32(scene)
@@ -101,7 +101,7 @@ test "离屏渲染：内容遮罩在局部坐标里，跟着图元一起旋转" 
   scene.insert_quad(
     @scene.Quad::new(
       @scene.Bounds::new(0.0, 0.0, 32.0, 32.0),
-      background=@scene.rgb(0xFF0000U),
+      background=Solid(@scene.rgb(0xFF0000U)),
       content_mask=@scene.ContentMask::new(
         @scene.Bounds::new(0.0, 0.0, 32.0, 16.0),
       ),

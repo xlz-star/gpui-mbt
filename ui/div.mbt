@@ -49,7 +49,7 @@ pub fn ScrollHandle::scroll_by(self : ScrollHandle, delta : Float) -> Unit {
 /// 文字和图标颜色，里面自己设了颜色的元素不受影响。
 #derive(Eq, Debug)
 pub(all) struct StyleRefinement {
-  mut background : @scene.Rgba?
+  mut background : @scene.Background?
   mut border_color : @scene.Rgba?
   mut text_color : @scene.Rgba?
 }
@@ -60,11 +60,11 @@ pub fn StyleRefinement::new() -> StyleRefinement {
 }
 
 ///|
-pub fn StyleRefinement::bg(
+pub fn[B : @scene.IntoBackground] StyleRefinement::bg(
   self : StyleRefinement,
-  color : @scene.Rgba,
+  color : B,
 ) -> StyleRefinement {
-  self.background = Some(color)
+  self.background = Some(color.into_background())
   self
 }
 
@@ -118,6 +118,8 @@ priv struct Interactivity {
   mut group : String?
   mut group_hover : (String, StyleRefinement)?
   mut group_active : (String, StyleRefinement)?
+  /// 焦点陷阱的设置，见 `Div::focus_trap`
+  mut focus_trap : FocusTrap?
 }
 
 ///|
@@ -149,6 +151,7 @@ fn Interactivity::new() -> Interactivity {
     group: None,
     group_hover: None,
     group_active: None,
+    focus_trap: None,
   }
 }
 
@@ -293,9 +296,12 @@ pub impl Element for Div with fn request_layout(self, window) {
   // 子元素在布局阶段也要拿到完整的编号路径（动画按它记住状态）
   window.with_element_id(self.interactivity.id, () => {
     window.with_text_style(self.style.text, () => {
+      // 子元素在布局阶段看得到父元素的边框宽度，见 `Window::parent_borders`
+      window.parent_borders.push(self.style.border_widths)
       for child in self.children {
         ids.push(child.request_layout(window))
       }
+      window.parent_borders.pop() |> ignore
     })
   })
   self.layout_id = window.request_layout(self.style, ids)
@@ -342,9 +348,12 @@ pub impl Element for Div with fn prepaint(self, bounds, window) {
       // 预绘制阶段也乘上不透明度：缓存视图在这时就要知道绘制时的不透明度
       with_opacity_if(window, self.style.opacity, () => {
         with_optional_mask(window, self.clip_mask(bounds), () => {
+          // 子元素预绘制时看得到本元素的边框盒，见 `Window::parent_bounds`
+          window.parent_bounds.push(bounds)
           for child in self.children {
             child.prepaint_at(bounds.x, bounds.y - offset, window)
           }
+          window.parent_bounds.pop() |> ignore
         })
       })
     })
@@ -384,7 +393,7 @@ fn with_element_transform(
 ///|
 /// 这一帧外观的覆盖值：背景、边框色、继承的文字颜色。
 priv struct Refined {
-  mut background : @scene.Rgba?
+  mut background : @scene.Background?
   mut border_color : @scene.Rgba
   mut text_color : @scene.Rgba?
 }
@@ -472,7 +481,7 @@ fn Div::paint_contents(
   if background is Some(_) || has_border {
     window.paint_quad(
       bounds,
-      background=background.unwrap_or(@scene.transparent),
+      background=background.unwrap_or(Solid(@scene.transparent)),
       border_color~,
       border_widths=style.border_widths,
       corner_radii=style.corner_radii,
@@ -489,6 +498,7 @@ fn Div::paint_contents(
       ia.key_down,
       ia.actions,
       ia.capture_actions,
+      trap?=ia.focus_trap,
     )
   }
   if ia.focus is Some(handle) && handle.tab_stop {

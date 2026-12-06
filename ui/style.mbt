@@ -144,7 +144,7 @@ pub(all) struct Style {
   mut margin : Sides
   mut border_widths : @scene.Edges
   mut border_color : @scene.Rgba
-  mut background : @scene.Rgba?
+  mut background : @scene.Background?
   mut corner_radii : @scene.Corners
   mut box_shadows : Array[BoxShadow]
   /// 整个元素（含子元素）的不透明度，0 到 1

@@ -126,8 +126,15 @@ pub impl @ui.RenderOnce for Switch with fn render(self, window, _app) {
   let theme = Theme::global()
   let c = theme.colors
   let checked = self.checked
-  let on_color = self.color.unwrap_or(c.primary)
-  let track_color = if checked { on_color } else { c.switch }
+  let on_color : @scene.Background = match self.color {
+    Some(color) => Solid(color)
+    None => theme.tokens.primary.background
+  }
+  let track_color = if checked {
+    on_color
+  } else {
+    theme.tokens.switch.background
+  }
   let track_color = if self.disabled {
     track_color.opacity(0.5)
   } else {
@@ -168,7 +175,7 @@ pub impl @ui.RenderOnce for Switch with fn render(self, window, _app) {
       .size(thumb_size)
       .flex_none()
       .rounded(radius)
-      .bg(c.switch_thumb)
+      .bg(theme.tokens.switch_thumb)
       .translate(thumb_x, 0.0),
     )
   let root = h_flex()

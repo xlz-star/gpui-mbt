@@ -98,6 +98,7 @@ pub impl @ui.RenderOnce for Separator with fn render(self, _window, _app) {
       .px(rem(0.5))
       .py(rem(0.25))
       .text_size(rem(0.75))
+      .bg(theme.tokens.background)
       .text_color(theme.colors.muted_foreground)
       .child(label),
     )

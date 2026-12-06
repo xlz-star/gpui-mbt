@@ -5,7 +5,8 @@ pub(all) struct Quad {
   bounds : Bounds
   /// 只有落在遮罩内的像素会被绘制。
   content_mask : ContentMask
-  background : Rgba
+  /// 填充：纯色或渐变；渐变在圆角矩形（`bounds`）内按局部坐标计算
+  background : Background
   border_color : Rgba
   corner_radii : Corners
   border_widths : Edges
@@ -19,7 +20,7 @@ pub(all) struct Quad {
 ///|
 pub fn Quad::new(
   bounds : Bounds,
-  background~ : Rgba = transparent,
+  background~ : Background = Solid(transparent),
   border_color~ : Rgba = transparent,
   corner_radii~ : Corners = Corners::all(0.0),
   border_widths~ : Edges = Edges::all(0.0),

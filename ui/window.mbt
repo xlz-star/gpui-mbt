@@ -82,6 +82,17 @@ struct Window {
   element_ids : Array[String]
   /// 本帧推迟到整棵树之后预绘制和绘制的元素，见 `deferred.mbt`
   deferred_draws : Array[DeferredDraw]
+  /// 推迟的元素的预绘制和绘制顺序（`deferred_draws` 的下标）：按优先级，同
+  /// 优先级按登记顺序，见 `Window::prepaint_deferred`
+  deferred_order : Array[Int32]
+  /// 正在预绘制的推迟元素的有效优先级：它里面再推迟的元素至少取这个值
+  mut deferred_floor : Int32?
+  /// 预绘制时外层的父元素：从外到内每个容器的范围（边框盒，局部坐标），
+  /// `Positioner` 取栈顶作默认锚点
+  parent_bounds : Array[@scene.Bounds]
+  /// 布局时外层的父元素的边框宽度：`Positioner` 的宽度跟锚点一致时，用它把
+  /// 内边距盒撑到边框盒
+  parent_borders : Array[@scene.Edges]
   /// 本帧渲染过的视图实体；它们 `notify` 时窗口需要重绘
   mut rendered_views : @hashset.HashSet[Int32]
   mut next_rendered_views : @hashset.HashSet[Int32]
@@ -101,6 +112,8 @@ struct Window {
   /// 正在拖动的元素，见 `Div::on_drag`
   mut dragging : Dragging?
   mut focused : Int32?
+  /// 上一帧登记的焦点陷阱，按容器的焦点句柄编号，见 `focus_trap.mbt`
+  mut focus_traps : @hashmap.HashMap[Int32, TrapRecord]
   mut propagate : Bool
   mut focus_taken : Bool
   /// 上一次按下鼠标的时间、位置和按键，用来数连击
@@ -171,6 +184,10 @@ pub fn Window::new(app : App) -> Window {
     tab_stops: [],
     element_ids: [],
     deferred_draws: [],
+    deferred_order: [],
+    deferred_floor: None,
+    parent_bounds: [],
+    parent_borders: [],
     rendered_views: @hashset.HashSet([]),
     next_rendered_views: @hashset.HashSet([]),
     input_handler: None,
@@ -182,6 +199,7 @@ pub fn Window::new(app : App) -> Window {
     pressed: @hashmap.HashMap([]),
     dragging: None,
     focused: None,
+    focus_traps: @hashmap.HashMap([]),
     propagate: true,
     focus_taken: false,
     last_down: None,
@@ -280,6 +298,14 @@ pub fn Window::text_system(self : Window) -> @text.TextSystem {
 /// 本帧的缩放系数（设备像素 / 逻辑像素）。
 pub fn Window::scale(self : Window) -> Float {
   self.scale
+}
+
+///|
+/// 窗口内容区的尺寸（宽, 高，逻辑像素）：最近一次绘制传入的尺寸，布局和预绘制
+/// 期间就是本帧的尺寸。还没画过时是 (0, 0)。`Positioner` 按它把弹出层收进窗口。
+pub fn Window::viewport_size(self : Window) -> (Float, Float) {
+  let (width, height, _) = self.last_frame
+  (width, height)
 }
 
 ///|
@@ -671,10 +697,10 @@ pub fn Window::paint_underline(
 
 ///|
 /// 画一个矩形（逻辑像素），受当前裁剪区域限制。
-pub fn Window::paint_quad(
+pub fn[B : @scene.IntoBackground] Window::paint_quad(
   self : Window,
   bounds : @scene.Bounds,
-  background~ : @scene.Rgba = @scene.transparent,
+  background~ : B,
   border_color~ : @scene.Rgba = @scene.transparent,
   border_widths~ : @scene.Edges = @scene.Edges::all(0.0),
   corner_radii~ : @scene.Corners = @scene.Corners::all(0.0),
@@ -684,7 +710,7 @@ pub fn Window::paint_quad(
     @scene.Quad::new(
       self.device(bounds),
       content_mask=self.device_mask(),
-      background~,
+      background=background.into_background(),
       border_color~,
       corner_radii=self.device_corners(corner_radii),
       border_widths={

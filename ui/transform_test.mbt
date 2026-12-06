@@ -98,7 +98,7 @@ test "motion_transform 组合平移、旋转、缩放并乘上不透明度" {
     }),
   )
   let quad = window.scene().quads()[0]
-  assert_true((quad.background.a - 0.5).abs() < 0.001)
+  assert_true(quad.background is Solid(c) && (c.a - 0.5).abs() < 0.001)
   // 以中心 (10, 10) 横向放大 2 倍再右移 30：左边缘从 0 到 30 - 10 = 20
   let (x, _) = quad.transform.apply(0.0, 0.0)
   assert_true((x - 20.0).abs() < 0.01)

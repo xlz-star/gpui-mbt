@@ -119,7 +119,7 @@ test "list：没画过的项不留布局树；滚动条按估计的总高度画"
     .scene()
     .quads()
     .iter()
-    .filter(q => q.background == @scene.rgba(0x00000047U))
+    .filter(q => q.background == Solid(@scene.rgba(0x00000047U)))
     .to_array()
   assert_eq(thumb.length(), 1)
   assert_eq(thumb[0].bounds.height, 24.0)

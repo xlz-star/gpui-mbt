@@ -304,3 +304,249 @@ fn parse_hex(value : String) -> @scene.Rgba? {
     _ => None
   }
 }
+
+// ---- 背景：纯色或渐变 ----
+//
+// 移植自 gpui-kit 的 `try_parse_background`、`try_parse_background_clamped`、
+// `try_parse_theme_color` 和渐变解析。主题文件里的底色可以写成两个色标的 CSS
+// 风格 `linear-gradient(...)`。
+
+///|
+/// 解析好的渐变：`linear-gradient(角度, 起点色 [位置], 终点色 [位置])`。
+priv struct ParsedLinearGradient {
+  angle : Float
+  from : @scene.LinearColorStop
+  to : @scene.LinearColorStop
+}
+
+///|
+/// 主题里底色的写法：`parse_color` 认识的写法，或者两个色标的
+/// `linear-gradient(...)`。
+///
+/// 渐变的第一项可以省略角度（默认 180 度，自上向下），也可以是 `135deg` 这样
+/// 的角度（对 360 取模）或 `to right`、`to top left` 这样的方向（只认上、右、
+/// 下、左和四个对角）。每个色标是颜色加可选的百分比，起点色标省略位置时为
+/// 0，终点色标省略时为 100%；位置钳到 0 到 100%。不认识的写法为 `None`。
+pub fn parse_background(value : String) -> @scene.Background? {
+  if parse_color(value) is Some(color) {
+    return Some(Solid(color))
+  }
+  guard parse_linear_gradient(value) is Some(gradient) else { return None }
+  Some(@scene.linear_gradient(gradient.angle, gradient.from, gradient.to))
+}
+
+///|
+/// 同 `parse_background`，但每个颜色的 alpha 各自钳到不超过 `max`：渐变的每个
+/// 色标分别钳，所以过亮的终点色标（或透明的起点色标）不会把画出来的高亮顶过
+/// `max`。和 `Background::opacity` 不同，后者给所有色标乘同一个系数。
+pub fn parse_background_clamped(
+  value : String,
+  max : Float,
+) -> @scene.Background? {
+  if parse_color(value) is Some(color) {
+    return Some(Solid(clamp_alpha(color, max)))
+  }
+  guard parse_linear_gradient(value) is Some(gradient) else { return None }
+  let clamp = (stop : @scene.LinearColorStop) => {
+    @scene.linear_color_stop(clamp_alpha(stop.color, max), stop.percentage)
+  }
+  Some(
+    @scene.linear_gradient(
+      gradient.angle,
+      clamp(gradient.from),
+      clamp(gradient.to),
+    ),
+  )
+}
+
+///|
+/// 主题底色的代表色：纯色就是它自己，渐变取起点色标的颜色。
+pub fn parse_theme_color(value : String) -> @scene.Rgba? {
+  if parse_color(value) is Some(color) {
+    return Some(color)
+  }
+  guard parse_linear_gradient(value) is Some(gradient) else { return None }
+  Some(gradient.from.color)
+}
+
+///|
+fn is_space(c : Char) -> Bool {
+  c == ' ' ||
+  c == '\t' ||
+  c == '\n' ||
+  c == '\r' ||
+  c == '\u{0B}' ||
+  c == '\u{0C}'
+}
+
+///|
+/// 按空白切分，丢掉空段。
+fn split_whitespace(value : String) -> Array[String] {
+  let parts : Array[String] = []
+  let word = StringBuilder()
+  let mut in_word = false
+  for c in value {
+    if is_space(c) {
+      if in_word {
+        parts.push(word.to_string())
+        word.reset()
+        in_word = false
+      }
+    } else {
+      word.write_char(c)
+      in_word = true
+    }
+  }
+  if in_word {
+    parts.push(word.to_string())
+  }
+  parts
+}
+
+///|
+/// 按最外层的逗号切分，括号里的逗号不算，每段去掉首尾空白。
+fn split_top_level_commas(value : String) -> Array[String] {
+  let parts : Array[String] = []
+  let part = StringBuilder()
+  let mut depth = 0
+  for c in value {
+    match c {
+      '(' => {
+        depth += 1
+        part.write_char(c)
+      }
+      ')' => {
+        depth = (depth - 1).max(0)
+        part.write_char(c)
+      }
+      ',' if depth == 0 => {
+        parts.push(part.to_string().trim().to_owned())
+        part.reset()
+      }
+      _ => part.write_char(c)
+    }
+  }
+  parts.push(part.to_string().trim().to_owned())
+  parts
+}
+
+///|
+fn parse_linear_gradient(value : String) -> ParsedLinearGradient? {
+  let value = value.trim().to_owned()
+  let prefix = "linear-gradient("
+  guard value.to_lower().has_prefix(prefix) && value.has_suffix(")") else {
+    return None
+  }
+  let inner = value
+    .exact_view(start=prefix.length(), end=value.length() - 1)
+    .to_owned()
+  let parts = split_top_level_commas(inner)
+  match parts.length() {
+    2 => {
+      guard parse_linear_color_stop(parts[0], 0.0) is Some(from) else {
+        return None
+      }
+      guard parse_linear_color_stop(parts[1], 1.0) is Some(to) else {
+        return None
+      }
+      Some({ angle: 180.0, from, to, })
+    }
+    3 => {
+      guard parse_linear_gradient_angle(parts[0]) is Some(angle) else {
+        return None
+      }
+      guard parse_linear_color_stop(parts[1], 0.0) is Some(from) else {
+        return None
+      }
+      guard parse_linear_color_stop(parts[2], 1.0) is Some(to) else {
+        return None
+      }
+      Some({ angle, from, to, })
+    }
+    _ => None
+  }
+}
+
+///|
+/// `135deg`（对 360 取模，负数折回正数）或 `to right` 这样的方向。
+fn parse_linear_gradient_angle(angle : String) -> Float? {
+  let angle = angle.trim().to_owned().to_lower()
+  if angle.strip_suffix("deg") is Some(degrees) {
+    guard parse_float(degrees.trim().to_owned()) is Some(degrees) else {
+      return None
+    }
+    return Some(rem_euclid(degrees, 360.0))
+  }
+  if angle.strip_prefix("to ") is Some(direction) {
+    return parse_linear_gradient_direction(direction.to_owned())
+  }
+  None
+}
+
+///|
+fn rem_euclid(value : Float, modulus : Float) -> Float {
+  let rem = value.to_double() % modulus.to_double()
+  Float::from_double(if rem < 0.0 { rem + modulus.to_double() } else { rem })
+}
+
+///|
+fn parse_linear_gradient_direction(direction : String) -> Float? {
+  let mut top = false
+  let mut right = false
+  let mut bottom = false
+  let mut left = false
+  for part in split_whitespace(direction) {
+    match part {
+      "top" => top = true
+      "right" => right = true
+      "bottom" => bottom = true
+      "left" => left = true
+      _ => return None
+    }
+  }
+  match (top, right, bottom, left) {
+    (true, false, false, false) => Some(0.0)
+    (false, true, false, false) => Some(90.0)
+    (false, false, true, false) => Some(180.0)
+    (false, false, false, true) => Some(270.0)
+    (true, true, false, false) => Some(45.0)
+    (false, true, true, false) => Some(135.0)
+    (false, false, true, true) => Some(225.0)
+    (true, false, false, true) => Some(315.0)
+    _ => None
+  }
+}
+
+///|
+fn parse_float(value : String) -> Float? {
+  let parsed = @string.parse_double(value) catch { _ => return None }
+  if parsed.is_nan() || parsed.is_inf() {
+    return None
+  }
+  Some(Float::from_double(parsed))
+}
+
+///|
+/// 色标：颜色加可选的百分比（`red-500 25%`）。百分比写错（带 `%` 但不是数）
+/// 或者没有颜色都不认。
+fn parse_linear_color_stop(
+  stop : String,
+  default_percentage : Float,
+) -> @scene.LinearColorStop? {
+  let stop = stop.trim().to_owned()
+  let parts = split_whitespace(stop)
+  let mut percentage = default_percentage
+  if parts.last() is Some(last) && last.strip_suffix("%") is Some(number) {
+    guard parse_float(number.to_owned()) is Some(value) else { return None }
+    percentage = value / 100.0
+  }
+  if stop.has_suffix("%") {
+    let _ = parts.pop()
+  }
+  let color = parts.join(" ")
+  if color.is_empty() {
+    return None
+  }
+  guard parse_color(color) is Some(color) else { return None }
+  Some(@scene.linear_color_stop(color, percentage.max(0.0).min(1.0)))
+}

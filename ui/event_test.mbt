@@ -175,18 +175,18 @@ test "悬停：鼠标进入元素后重绘出悬停样式；在同一元素内�
     @ui.div().child(@ui.div().size(100.0).bg(base).hover(s => s.bg(hover)))
   }
   frame(window, tree())
-  assert_eq(window.scene().quads()[0].background, base)
+  assert_eq(window.scene().quads()[0].background, Solid(base))
   assert_false(window.is_dirty())
   move_to(window, 10.0, 10.0)
   assert_true(window.is_dirty())
   frame(window, tree())
-  assert_eq(window.scene().quads()[0].background, hover)
+  assert_eq(window.scene().quads()[0].background, Solid(hover))
   move_to(window, 20.0, 20.0)
   assert_false(window.is_dirty())
   window.mouse_exited()
   assert_true(window.is_dirty())
   frame(window, tree())
-  assert_eq(window.scene().quads()[0].background, base)
+  assert_eq(window.scene().quads()[0].background, Solid(base))
 }
 
 ///|

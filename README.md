@@ -323,6 +323,18 @@ impl @ui.Render for Counter with fn render(self, _window, cx) {
 
 尺寸单位是逻辑像素，数值都写成 `Float` 字面量（`16.0`）。颜色用 `@scene.rgb(0xRRGGBBU)` 或 `@scene.rgba(0xRRGGBBAAU)`，`.opacity(0.5)` 可以调透明度。
 
+背景（`bg`，以及 `hover`、`active`、`focus`、`group_hover`、`drag_over` 里的 `bg`）既收纯色，也收两个色标的线性渐变，写法和 GPUI 的 `linear_gradient` 相同：角度的约定与 CSS 一致（0 度自下向上，90 度自左向右，顺时针增大），色标位置是 0 到 1，默认在 sRGB 编码值上插值，`.color_space(Oklab)` 改在 Oklab 里插值：
+
+```moonbit nocheck
+@ui.div().size(120.0).bg(
+  @scene.linear_gradient(
+    135.0,
+    @scene.linear_color_stop(@scene.rgb(0x4F46E5U), 0.0),
+    @scene.linear_color_stop(@scene.rgb(0x06B6D4U), 1.0),
+  ).color_space(Oklab),
+)
+```
+
 `div` 默认是块级布局：子元素从上往下排，每个都占满宽度。调用 `flex_row()` 或 `flex_col()` 以后才是 flex 布局。下面这张成员卡片用到了最常见的几种写法：
 
 ```moonbit
@@ -1634,8 +1646,9 @@ fn main {
 - **启动时调用一次 `@kit.setup(app)`**，登记组件的按键：按钮的回车和空格，复选框、单选框、开关的空格，滑块、单选组、标签栏的方向键。不调用时组件照常显示、响应鼠标，只是不能用键盘操作。
 - **有交互的组件都要给 `id`**，同一个父元素下不能重复。焦点、提示气泡的计时、弹出框的开关、开关滑块的动画都按它跨帧保存。
 - **焦点环只在用键盘切到控件时画**（与 CSS 的 `:focus-visible` 相同），鼠标点击不画。焦点环画在控件外面 3 像素，裁剪内容的祖先会把它切掉，要给它留出空间。
-- **主题一个应用一套**：`Theme::global()` 读当前主题，`Theme::change(Dark, app)` 切换，`Theme::follow_system(window)` 跟随系统外观；直接改了字段后调用 `Theme::refresh(app)` 重画。
-- **自定义主题**：`ThemeConfig::new(名字, 模式, 颜色表)` 后 `apply_config`。颜色表的键和值的写法与 gpui-kit 的主题文件相同（`"primary.background": "blue-600"`、`"#3b82f6"`、`"neutral-200/60"`），没给的颜色按 gpui-kit 的规则从基础色推出来，例如按钮的主色取 `primary`、悬停色取它加深后的颜色。
+- **主题一个应用一套**：`Theme::global()` 读当前主题，`Theme::change(Dark, app)` 切换，`Theme::follow_system(window)` 跟随系统外观；改字号、圆角等非颜色字段后调用 `Theme::refresh(app)` 重画。
+- **改颜色用 `Theme::update`**：主题把颜色存了两份，`theme.colors` 是纯色，`theme.tokens` 是组件画底色用的令牌（`ThemeToken`：代表色加可以是渐变的背景）。`Theme::update(app, theme => { theme.colors.primary = ... })` 改完让两份重新一致并重画；在 `colors` 上改过的颜色会换掉对应令牌里的渐变，只在令牌上改的把代表色写回 `colors`。
+- **自定义主题**：`ThemeConfig::new(名字, 模式, 颜色表)` 后 `apply_config`。颜色表的键和值的写法与 gpui-kit 的主题文件相同（`"primary.background": "blue-600"`、`"#3b82f6"`、`"neutral-200/60"`），没给的颜色按 gpui-kit 的规则从基础色推出来，例如按钮的主色取 `primary`、悬停色取它加深后的颜色。底色类的键还可以写渐变，如 `"primary.background": "linear-gradient(90deg, blue-500, violet-500)"`（角度写 `135deg` 或 `to right`，色标可以带百分比）：主要按钮、开关、进度条这些按令牌画底色的组件就画出渐变，而 `theme.colors.primary` 仍是纯色（渐变起点色标的颜色），文字、边框用它。
 - **尺寸**：`rem(n)` 按主题的基准字号（默认 16）换算；组件的 `xsmall()`、`small()`、`large()` 对应 gpui-kit 的四档尺寸。`Button::refine`、`Skeleton::refine` 可以在组件自己的样式之后再追加样式（如 `w_full`）。
 - **输入框**用 `@ui.TextInput`（输入法、撤销、选词都在它里面），`@kit.input_style()` 给出当前主题下的外观；切换主题后要重新 `set_style`。
 
@@ -1655,7 +1668,7 @@ fn main {
 | `Badge`、`Tag`、`Kbd`、`Separator` | 角标（数字、圆点、图标），标签（含 Tailwind 色系），快捷键提示（macOS 符号），分隔线（实线、虚线、带文字） |
 | `Progress`、`Skeleton`、`Spinner` | 进度条（含不确定进度），骨架屏，加载转圈 |
 
-和 gpui-kit 相比，目前只移植了上面这些基础组件，没有对话框、菜单、下拉选择、表格、日期选择等。另外几处简化：背景只有纯色，没有渐变；弹出框和提示气泡固定放在触发元素的一侧，碰到窗口边缘不会翻转；标签栏的选中标记直接切换，没有滑动动画；滑块只有横向单值。
+和 gpui-kit 相比，目前只移植了上面这些基础组件，没有对话框、菜单、下拉选择、表格、日期选择等。另外几处简化：弹出框和提示气泡固定放在触发元素的一侧，碰到窗口边缘不会翻转；标签栏的选中标记直接切换，没有滑动动画；滑块只有横向单值。
 
 ## 性能
 

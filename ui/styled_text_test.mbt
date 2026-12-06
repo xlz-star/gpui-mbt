@@ -24,7 +24,7 @@ test "StyledText：区间按覆盖的样式着色，底色画在文字后面，�
   let background = scene
     .quads()
     .iter()
-    .filter(q => q.background == color(3))
+    .filter(q => q.background == Solid(color(3)))
     .collect()
   assert_eq(background.length(), 1)
   assert_true(

@@ -353,7 +353,7 @@ test "下划线在基线下方、删除线在基线上方，宽度覆盖整段�
   let under = underlined.quads()[0]
   let strike = struck.quads()[0]
   assert_eq(underlined.quads().length(), 1)
-  assert_eq(under.background, @scene.rgb(0x123456U))
+  assert_eq(under.background, Solid(@scene.rgb(0x123456U)))
   // 设备像素：宽度等于文字宽度，粗细至少 1 像素且竖直方向对齐像素
   assert_true((under.bounds.width - layout.width() * 2.0).abs() < 1.0)
   assert_true(under.bounds.height >= 1.0 && under.bounds.height <= 6.0)

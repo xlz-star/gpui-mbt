@@ -63,7 +63,10 @@ pub impl @ui.IntoElement for Progress with fn into_any(self) {
 ///|
 pub impl @ui.RenderOnce for Progress with fn render(self, window, app) {
   let theme = Theme::global()
-  let color = self.color.unwrap_or(theme.colors.progress_bar)
+  let color : @scene.Background = match self.color {
+    Some(color) => Solid(color)
+    None => theme.tokens.progress_bar.background
+  }
   let (height, pill) : (Float, Float) = match self.size {
     XSmall => (4.0, 2.0)
     Small => (6.0, 3.0)
