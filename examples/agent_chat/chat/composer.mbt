@@ -838,6 +838,7 @@ fn Chat::model_effort(self : Chat) -> String? {
 /// 输入框底部一行：权限、模式胶囊在左，模型胶囊和发送 / 停止按钮在右。
 fn Chat::composer_toolbar(self : Chat, cx : @ui.Context[Chat]) -> @ui.Div {
   let row = @ui.div().flex_row().items_center().gap(2.0)
+  row.child(attach_button(cx)) |> ignore
   let mode = self.permission_mode
   row.child(
     self.with_popover(
@@ -951,7 +952,12 @@ fn Chat::send_button(self : Chat, cx : @ui.Context[Chat]) -> @ui.Div {
 /// 排队的消息：等这一轮回复结束后依次发出；停止回复后暂停，可以手动发。
 fn Chat::queue_view(self : Chat, cx : @ui.Context[Chat]) -> @ui.Div {
   let list = @ui.div().flex_col().gap(4.0)
-  for i, text in self.queue {
+  for i, item in self.queue {
+    let text = if item.attachments.is_empty() {
+      item.text
+    } else {
+      "\{item.text}（\{item.attachments.length()} 个附件）"
+    }
     let row = @ui.div()
       .flex_row()
       .items_center()
@@ -1067,6 +1073,9 @@ fn Chat::composer(self : Chat, cx : @ui.Context[Chat]) -> @ui.Div {
   }
   if self.editing is Some(turn) {
     card.child(self.edit_banner(turn, cx)) |> ignore
+  }
+  if !self.attachments.is_empty() {
+    card.child(self.attachment_bar(cx)) |> ignore
   }
   card.child(self.input).child(self.composer_toolbar(cx)) |> ignore
   @ui.div()

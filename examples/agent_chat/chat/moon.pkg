@@ -5,6 +5,7 @@ import {
   "local/gpui-mbt/scene",
   "local/gpui-mbt/ui",
   "moonbit-community/piediff",
+  "moonbitlang/core/encoding/base64",
   "moonbitlang/core/encoding/utf8",
   "moonbitlang/core/env",
   "moonbitlang/core/json",

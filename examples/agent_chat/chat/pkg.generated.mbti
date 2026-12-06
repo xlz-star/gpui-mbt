@@ -43,6 +43,8 @@ pub(all) enum EntryKind {
 type Transcript
 pub fn Transcript::answer(Self, Int32) -> Int32?
 pub fn Transcript::apply(Self, @json.Json) -> Unit
+pub fn Transcript::attach(Self, Int32, Array[String]) -> Unit
+pub fn Transcript::attachments(Self, Int32) -> ArrayView[String]
 pub fn Transcript::entries(Self) -> ArrayView[Entry]
 pub fn Transcript::finish_replay(Self, Array[Double]) -> Unit
 pub fn Transcript::finish_turn(Self, Double) -> Unit

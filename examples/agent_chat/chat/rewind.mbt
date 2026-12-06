@@ -380,9 +380,17 @@ fn Chat::user_message(
     .child(message_text(text)),
   )
   |> ignore
-  match (from, turn) {
-    (Some(from), Some(t)) =>
-      @ui.div().flex_col().gap(6.0).child(self.rewind_chip(t, from)).child(row)
-    _ => row
+  let attachments = self.transcript.attachments(index)
+  if from is None && attachments.is_empty() {
+    return row
   }
+  let column = @ui.div().flex_col().gap(6.0)
+  if from is Some(from) && turn is Some(t) {
+    column.child(self.rewind_chip(t, from)) |> ignore
+  }
+  column.child(row) |> ignore
+  if !attachments.is_empty() {
+    column.child(attachment_strip(attachments)) |> ignore
+  }
+  column
 }

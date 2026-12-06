@@ -138,7 +138,7 @@ struct Chat {
   transcript : Transcript
   mut permission : Permission?
   /// 会话建立后自动发出的第一条消息
-  mut queued : String?
+  mut queued : Outgoing?
   /// agent 标准错误的最后几行，退出时显示
   stderr_tail : Array[String]
   input : @ui.Entity[@ui.TextInput]
@@ -172,7 +172,11 @@ struct Chat {
   /// 工作区的文件列表，`@` 引用用
   files : FileIndex
   /// 回复中再发的消息，这一轮结束后依次发出
-  queue : Array[String]
+  queue : Array[Outgoing]
+  /// 输入框上面的附件，随下一条消息发出
+  attachments : Array[Attachment]
+  /// agent 收图片（`promptCapabilities.image`）
+  mut can_image : Bool
   /// 停止回复后排队的消息暂停，等用户手动发或者再发一条新消息
   mut queue_paused : Bool
   // ---- 聊天记录 ----
@@ -313,7 +317,7 @@ fn Chat::create(
     pending: Map([]),
     transcript: Transcript::new(),
     permission: None,
-    queued: prompt,
+    queued: prompt.map(text => { text, attachments: [], }),
     stderr_tail: [],
     input: cx.new_entity(cx => {
       @ui.TextInput::new(
@@ -346,6 +350,8 @@ fn Chat::create(
     model_query: "",
     files: FileIndex::new(),
     queue: [],
+    attachments: [],
+    can_image: false,
     queue_paused: false,
     clock: {
       let app = cx.app()
@@ -755,6 +761,10 @@ fn Chat::on_response(
         Some(sessions) => field(sessions, "resume") is Some(_)
         None => false
       }
+      self.can_image = match field(capabilities, "promptCapabilities") {
+        Some(prompts) => field(prompts, "image") is Some(True)
+        None => false
+      }
       self.open_session(cx)
     }
     NewSession | LoadSession | ResumeSession => {
@@ -774,9 +784,9 @@ fn Chat::on_response(
       } else if !config.is_empty() {
         self.config = config
       }
-      if self.queued is Some(text) {
+      if self.queued is Some(message) {
         self.queued = None
-        self.prompt(text, cx)
+        self.prompt(message.text, cx, attachments=message.attachments)
       }
       cx.emit(self.events, Changed)
       self.schedule_idle(cx)
@@ -804,7 +814,8 @@ fn Chat::on_response(
         None => ()
       }
       if !self.queue_paused && !self.queue.is_empty() {
-        self.prompt(self.queue.remove(0), cx)
+        let next = self.queue.remove(0)
+        self.prompt(next.text, cx, attachments=next.attachments)
       }
       self.schedule_idle(cx)
     }
@@ -889,17 +900,39 @@ fn Chat::finish_turn(self : Chat, cx : @ui.Context[Chat]) -> Unit {
 }
 
 ///|
-/// 发出一条提示，开始新的一轮。工作目录是 git 仓库时先拍快照再发（这一轮的
-/// 改动从这里算起）。
-fn Chat::prompt(self : Chat, text : String, cx : @ui.Context[Chat]) -> Unit {
+/// 一条要发出的消息：文字和附件。
+priv struct Outgoing {
+  text : String
+  attachments : Array[Attachment]
+}
+
+///|
+/// 发出一条提示（带上附件），开始新的一轮。工作目录是 git 仓库时先拍快照再发
+/// （这一轮的改动从这里算起）。
+fn Chat::prompt(
+  self : Chat,
+  text : String,
+  cx : @ui.Context[Chat],
+  attachments~ : Array[Attachment] = [],
+) -> Unit {
   guard self.session is Some(session) else { return }
   self.transcript.start_turn(text, (self.clock)())
+  self.transcript.attach(
+    self.transcript.turns()[self.transcript.turns().length() - 1].start,
+    attachments.map(a => a.path),
+  )
   self.turn_git.push(TurnGit::new())
   self.last_stop = None
   let turn = self.turn_git.length() - 1
-  let content : Array[Json] = [{ "type": "text", "text": Json::string(text) }]
+  let content : Array[Json] = []
+  if !text.is_empty() {
+    content.push({ "type": "text", "text": Json::string(text) })
+  }
   for link in self.files.links(text, self.cwd) {
     content.push(link)
+  }
+  for attachment in attachments {
+    content.push(attachment.content(self.can_image))
   }
   let params : Json = {
     "sessionId": Json::string(session),
@@ -930,28 +963,37 @@ fn Chat::prompt(self : Chat, text : String, cx : @ui.Context[Chat]) -> Unit {
 }
 
 ///|
-/// 发出输入框里的文字并清空输入框；回复中按回车先排队，agent 空闲退出了先
-/// 恢复会话再发。只有空白、或 agent 还没就绪时不发。
+/// 取走输入框里的文字和附件（清空输入框和附件条）；两样都没有时返回 `None`。
+fn Chat::take_input(self : Chat, cx : @ui.Context[Chat]) -> Outgoing? {
+  let app = cx.app()
+  let text = self.input.read(app).text().trim().to_owned()
+  guard !text.is_empty() || !self.attachments.is_empty() else { return None }
+  self.input.update(app, (input, cx) => input.set_text("", cx))
+  let attachments = self.attachments.copy()
+  self.attachments.clear()
+  Some({ text, attachments, })
+}
+
+///|
+/// 发出输入框里的文字和附件，清空输入框；回复中按回车先排队，agent 空闲退出
+/// 了先恢复会话再发。什么都没有、或 agent 还没就绪时不发。
 fn Chat::send(self : Chat, cx : @ui.Context[Chat]) -> Unit {
   guard self.phase is (Ready | Prompting | Idle) else { return }
   if self.editing is Some(_) {
     return self.submit_edit(cx)
   }
-  let app = cx.app()
-  let text = self.input.read(app).text().trim().to_owned()
-  guard !text.is_empty() else { return }
-  self.input.update(app, (input, cx) => input.set_text("", cx))
+  guard self.take_input(cx) is Some(message) else { return }
   match self.phase {
     Ready => {
       // 停止后暂停的队列，发了新消息就接着发
       self.queue_paused = false
-      self.prompt(text, cx)
+      self.prompt(message.text, cx, attachments=message.attachments)
     }
     Idle => {
-      self.queued = Some(text)
+      self.queued = Some(message)
       self.wake(cx)
     }
-    _ => self.queue.push(text)
+    _ => self.queue.push(message)
   }
   cx.notify()
 }
@@ -965,7 +1007,8 @@ fn Chat::send_queued(
 ) -> Unit {
   guard self.phase is Ready && index < self.queue.length() else { return }
   self.queue_paused = false
-  self.prompt(self.queue.remove(index), cx)
+  let message = self.queue.remove(index)
+  self.prompt(message.text, cx, attachments=message.attachments)
   cx.notify()
 }
 
@@ -974,7 +1017,12 @@ fn Chat::send_queued(
 /// 先通知 agent 取消当前这一轮，再发新的提示；这一轮在这里结束（标上“已插话”），
 /// 新的一轮从 `text` 开始，agent 带着被打断那一轮的上下文接着做。被取消的那
 /// 一轮的回复回来时不再处理（见 `on_response`）。
-fn Chat::steer(self : Chat, text : String, cx : @ui.Context[Chat]) -> Unit {
+fn Chat::steer(
+  self : Chat,
+  text : String,
+  cx : @ui.Context[Chat],
+  attachments~ : Array[Attachment] = [],
+) -> Unit {
   guard self.phase is Prompting && self.session is Some(session) else { return }
   // 上一条提示还在等快照、没发出去：不发了
   if self.sending is Some(_) {
@@ -992,7 +1040,7 @@ fn Chat::steer(self : Chat, text : String, cx : @ui.Context[Chat]) -> Unit {
   }
   self.finish_turn(cx)
   self.transcript.push(Notice, "已插话")
-  self.prompt(text, cx)
+  self.prompt(text, cx, attachments~)
   cx.notify()
 }
 
@@ -1000,11 +1048,8 @@ fn Chat::steer(self : Chat, text : String, cx : @ui.Context[Chat]) -> Unit {
 /// 输入框里的文字：回复中作为插话发出，否则照常发送（Cmd+回车）。
 fn Chat::steer_input(self : Chat, cx : @ui.Context[Chat]) -> Unit {
   guard self.phase is Prompting else { return self.send(cx) }
-  let app = cx.app()
-  let text = self.input.read(app).text().trim().to_owned()
-  guard !text.is_empty() else { return }
-  self.input.update(app, (input, cx) => input.set_text("", cx))
-  self.steer(text, cx)
+  guard self.take_input(cx) is Some(message) else { return }
+  self.steer(message.text, cx, attachments=message.attachments)
 }
 
 ///|
@@ -1015,7 +1060,8 @@ fn Chat::steer_queued(
   cx : @ui.Context[Chat],
 ) -> Unit {
   guard self.phase is Prompting && index < self.queue.length() else { return }
-  self.steer(self.queue.remove(index), cx)
+  let message = self.queue.remove(index)
+  self.steer(message.text, cx, attachments=message.attachments)
 }
 
 ///|

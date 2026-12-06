@@ -44,11 +44,14 @@ struct Transcript {
   turns : Array[Turn]
   /// 上下文用量：（已用 token，上限，累计花费，单位美元）
   mut usage : (Double, Double, Double?)?
+  /// 用户消息带的附件，按记录下标：本地文件的路径；回放出来的是文件名，图片
+  /// 只有“图片”两个字（回放里只有图片数据，没有路径）
+  attachments : Map[Int32, Array[String]]
 }
 
 ///|
 pub fn Transcript::new() -> Transcript {
-  { entries: [], turns: [], usage: None, }
+  { entries: [], turns: [], usage: None, attachments: Map([]), }
 }
 
 ///|
@@ -59,6 +62,29 @@ pub fn Transcript::entries(self : Transcript) -> ArrayView[Entry] {
 ///|
 pub fn Transcript::usage(self : Transcript) -> (Double, Double, Double?)? {
   self.usage
+}
+
+///|
+/// 第 `index` 条用户消息加上附件。
+pub fn Transcript::attach(
+  self : Transcript,
+  index : Int32,
+  paths : Array[String],
+) -> Unit {
+  guard !paths.is_empty() else { return }
+  self.attachments.get_or_init(index, () => []).append(paths)
+}
+
+///|
+/// 第 `index` 条用户消息的附件。
+pub fn Transcript::attachments(
+  self : Transcript,
+  index : Int32,
+) -> ArrayView[String] {
+  match self.attachments.get(index) {
+    Some(paths) => paths[:]
+    None => [][:]
+  }
 }
 
 ///|
@@ -223,8 +249,25 @@ pub fn Transcript::replay(self : Transcript, update : Json) -> Unit {
   guard get_string(update, "sessionUpdate") == Some("user_message_chunk") else {
     self.apply(update)
   }
-  guard field(update, "content") is Some(content) &&
-    get_string(content, "type") == Some("text") &&
+  guard field(update, "content") is Some(content) else { return }
+  // 用户消息里的图片和文件链接记成附件，挂在这条消息上
+  match get_string(content, "type") {
+    Some("image") | Some("resource_link") | Some("resource") => {
+      if self.entries.last() is Some(last) && last.kind == User {
+        let label = match get_string(content, "name") {
+          Some(name) => name
+          None => "图片"
+        }
+        // 正文里 `@路径` 引用的文件也作为链接发过，不重复显示
+        if !last.text.contains("@\{label}") {
+          self.attach(self.entries.length() - 1, [label])
+        }
+      }
+      return
+    }
+    _ => ()
+  }
+  guard get_string(content, "type") == Some("text") &&
     get_string(content, "text") is Some(text) else {
     return
   }
