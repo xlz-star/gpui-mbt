@@ -396,13 +396,15 @@ pub fn TextSystem::layout(
 /// 单行排版（与 GPUI 的 `truncate` 相同）：只排第一行、不折行，宽度超过
 /// `max_width` 时截短并在末尾加 `ellipsis`；原文不止一行时总是带省略号。截断
 /// 点按字形簇的逻辑顺序累加前进宽度求出，从右到左的文字同样适用；截断处的
-/// 空白去掉。不给 `max_width` 时不截短。
+/// 空白去掉。不给 `max_width` 时不截短。`runs` 同 `layout`，截掉的部分一起去掉，
+/// 省略号用 `style`。
 pub fn TextSystem::layout_truncated(
   self : TextSystem,
   text : String,
   style : TextStyle,
   max_width? : Float,
   ellipsis~ : String = "…",
+  runs~ : Array[TextRun] = [],
 ) -> TextLayout {
   let mut line_end = 0
   while line_end < text.length() &&
@@ -416,9 +418,13 @@ pub fn TextSystem::layout_truncated(
   } else {
     text
   }
-  let full = self.layout(first, style)
+  let full = self.layout(first, style, runs=clip_runs(runs, line_end))
   guard max_width is Some(max_width) else {
-    return if more { self.layout(first + ellipsis, style) } else { full }
+    return if more {
+      self.layout(first + ellipsis, style, runs=clip_runs(runs, line_end))
+    } else {
+      full
+    }
   }
   if !more && full.width <= max_width {
     return full
@@ -455,7 +461,27 @@ pub fn TextSystem::layout_truncated(
   while cut > 0 && is_blank_unit(first, cut - 1) {
     cut -= 1
   }
-  self.layout(first.clamped_view(end=cut).to_owned() + ellipsis, style)
+  self.layout(
+    first.clamped_view(end=cut).to_owned() + ellipsis,
+    style,
+    runs=clip_runs(runs, cut),
+  )
+}
+
+///|
+/// `runs` 只留下覆盖前 `length` 个 UTF-16 单位的部分。
+fn clip_runs(runs : Array[TextRun], length : Int32) -> Array[TextRun] {
+  let out = []
+  let mut pos = 0
+  for run in runs {
+    if pos >= length {
+      break
+    }
+    let len = run.len.min(length - pos)
+    out.push({ ..run, len, })
+    pos += len
+  }
+  out
 }
 
 ///|

@@ -43,7 +43,7 @@ type TextSystem
 pub fn TextSystem::finish_frame(Self) -> Unit
 pub fn TextSystem::font_count(Self) -> Int32
 pub fn TextSystem::layout(Self, String, TextStyle, wrap_width? : Float, runs? : Array[TextRun]) -> TextLayout
-pub fn TextSystem::layout_truncated(Self, String, TextStyle, max_width? : Float, ellipsis? : String) -> TextLayout
+pub fn TextSystem::layout_truncated(Self, String, TextStyle, max_width? : Float, ellipsis? : String, runs? : Array[TextRun]) -> TextLayout
 pub fn TextSystem::load_font(Self, Bytes) -> Unit
 pub fn TextSystem::load_system_fonts(Self) -> Int32
 pub fn TextSystem::new() -> Self

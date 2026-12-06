@@ -415,6 +415,37 @@ test "单行截短：放得下原样返回；放不下截到字形簇边界再�
 }
 
 ///|
+test "富文本单行截短：分段跟着截掉，省略号用整段的样式" {
+  let text = system_text()
+  let style = @text.TextStyle::new(font_size=14.0, line_height=20.0)
+  let bold = { ..style, weight: 700, }
+  let runs : Array[@text.TextRun] = [
+    { len: 6, style: bold, },
+    { len: 5, style, },
+  ]
+  let width = (s : String) => text.layout(s, style).width()
+  let cut = text.layout_truncated(
+    "hello world",
+    style,
+    max_width=width("hello …") + 1.0,
+    runs~,
+  )
+  assert_true(
+    physical_equal(
+      cut,
+      text.layout("hello…", style, runs=[{ len: 5, style: bold, }]),
+    ),
+  )
+  // 放得下时和不截短的富文本排版是同一个
+  assert_true(
+    physical_equal(
+      text.layout_truncated("hello world", style, max_width=500.0, runs~),
+      text.layout("hello world", style, runs~),
+    ),
+  )
+}
+
+///|
 test "emoji 字体：“✓”“★”有现成字形时不加载；真正的 emoji 或带 U+FE0F 时才加载" {
   let text = system_text()
   let style = @text.TextStyle::new()

@@ -402,9 +402,9 @@ pub fn Div::overflow_hidden(self : Div) -> Div {
 }
 
 ///|
-/// 文字只排一行，超出宽度时截短并在末尾加省略号（由子孙的文字元素继承，与
-/// GPUI 的 `truncate` 相同），同时裁剪超出边框的内容。富文本（`styled_text`）
-/// 不截短。在横排的 flex 容器里要能缩窄时配合 `min_w(0.0)`。
+/// 文字只排一行，超出宽度时截短并在末尾加省略号（由子孙的文字元素和富文本
+/// 继承，与 GPUI 的 `truncate` 相同），同时裁剪超出边框的内容。在横排的 flex
+/// 容器里要能缩窄时配合 `min_w(0.0)`。
 pub fn Div::truncate(self : Div) -> Div {
   self.update(s => {
     s.text.truncate = Some(true)

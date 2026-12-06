@@ -126,7 +126,7 @@ pub fn HighlightStyle::new(
 ///|
 /// 富文本元素（与 GPUI 的 `StyledText`、`InteractiveText` 相同）：一段文字，
 /// 其中若干区间按 `HighlightStyle` 覆盖继承来的样式；可以让一些区间响应点击
-/// （链接）。宽度受限时自动换行。
+/// （链接）。宽度受限时自动换行，继承到 `truncate` 时只排一行、超宽截短。
 struct StyledText {
   content : String
   /// (起点, 终点, 样式)，UTF-16 偏移，按起点排好、互不重叠
@@ -306,13 +306,26 @@ pub impl Element for StyledText with fn request_layout(self, window) {
             MaxContent => None
           }
       }
-      let layout = text_system.layout(content, style, wrap_width?, runs~)
+      let layout = if self.resolved.truncate {
+        text_system.layout_truncated(
+          content,
+          style,
+          max_width?=wrap_width,
+          runs~,
+        )
+      } else {
+        text_system.layout(content, style, wrap_width?, runs~)
+      }
       (
         known_width.unwrap_or(layout.width().ceil()),
         known_height.unwrap_or(layout.height().ceil()),
       )
     },
-    key=key.to_string(),
+    key=if self.resolved.truncate {
+      "truncate\u{1}" + key.to_string()
+    } else {
+      key.to_string()
+    },
   )
 }
 
@@ -320,14 +333,22 @@ pub impl Element for StyledText with fn request_layout(self, window) {
 pub impl Element for StyledText with fn prepaint(self, bounds, window) {
   window.with_element_id(self.id, () => {
     self.global_id = window.global_element_id()
-    let layout = window
-      .text_system()
-      .layout(
+    let text_system = window.text_system()
+    let layout = if self.resolved.truncate {
+      text_system.layout_truncated(
+        self.content,
+        self.resolved.style,
+        max_width=bounds.width,
+        runs=self.runs,
+      )
+    } else {
+      text_system.layout(
         self.content,
         self.resolved.style,
         wrap_width=bounds.width,
         runs=self.runs,
       )
+    }
     self.layout = Some(layout)
     self.hitboxes.clear()
     guard self.on_click is Some(_) else { return }
