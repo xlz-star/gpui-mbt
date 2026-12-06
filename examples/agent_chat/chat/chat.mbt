@@ -1,8 +1,9 @@
 // 和一个 ACP（Agent Client Protocol）agent 对话：agent 作为子进程运行，双方通过
 // 它的标准输入输出收发 JSON-RPC 2.0，一行一条消息。
 //
-// 这一版只用到协议的一小部分：initialize、session/new、session/prompt、
-// session/cancel，agent 发来的 session/update 和 session/request_permission。
+// 这一版只用到协议的一小部分：initialize、session/new、session/fork、
+// session/prompt、session/cancel，agent 发来的 session/update 和
+// session/request_permission。
 // 不提供读写文件和终端的能力（initialize 里声明为 false），agent 用自己的工具。
 
 ///|
@@ -76,6 +77,8 @@ priv enum Pending {
   NewSession
   LoadSession
   ResumeSession
+  /// 从另一个会话分叉出新会话（`session/fork`，分叉的线程和旁聊用）
+  ForkSession
   /// 第几轮的提示（插话后，被顶掉的那一轮的回复要忽略）
   Prompt(Int32)
   /// 改设置项：编号、改之前的值、失败时是否不提示（沿用上次的选择时）
@@ -122,6 +125,10 @@ priv enum ChatEvent {
   OpenFile(String, Int32?)
   /// 要存盘的状态变了（会话、轮次、快照），见 `persist.mbt`
   Changed
+  /// 要从最新的回复分叉出新线程（点了“分叉”或输入了 `/fork`）
+  Fork
+  /// 要开旁聊（`/side`、`/btw`），带着第一个问题；问题为空时开一个空的
+  Side(String)
 }
 
 ///|
@@ -140,7 +147,7 @@ struct Chat {
   mut session : String?
   mut next_id : Int32
   pending : Map[Int32, Pending]
-  transcript : Transcript
+  mut transcript : Transcript
   mut permission : Permission?
   /// 会话建立后自动发出的第一条消息
   mut queued : Outgoing?
@@ -233,6 +240,14 @@ struct Chat {
   /// 从 state.json 恢复、还没回放的线程：标题和每轮的用时、快照
   mut saved_title : String?
   mut saved_turns : Array[SavedTurn]
+  /// agent 支持 `session/fork`（initialize 的回复里带）
+  mut can_fork : Bool
+  /// 分叉出来的线程第一次启动时要分叉的父会话编号；分叉成功后清掉
+  mut fork_from : String?
+  /// 分叉出来的线程沿用父线程当时的设置项（编号 → 值），不用窗口共用的选择
+  mut inherited : Map[String, String]?
+  /// 是旁聊时：从哪个线程分出来的，见 `fork.mbt`
+  mut side : SideInfo?
 }
 
 ///|
@@ -291,6 +306,12 @@ fn Chat::restore(
   chat.session = Some(saved.session)
   chat.saved_title = Some(saved.title)
   chat.saved_turns = saved.turns
+  // 旁聊的主线程标题回放前还不知道，由工作区补上（见 `Workspace::new`）
+  chat.side = saved.side.map(side => {
+    parent: side.0,
+    skip: side.1,
+    parent_title: "",
+  })
   if saved.worktree is Some((root, branch, base)) {
     chat.repo = Repo({
       root,
@@ -389,6 +410,10 @@ fn Chat::create(
     replay: Live,
     saved_title: None,
     saved_turns: [],
+    can_fork: false,
+    fork_from: None,
+    inherited: None,
+    side: None,
   }
   // 输入框的文字和光标变了就看要不要补全；模型搜索框变了就重新筛
   cx.observe(chat.input, (this, _, cx) => this.update_completion(cx)) |> ignore
@@ -483,6 +508,20 @@ fn Chat::wake(self : Chat, cx : @ui.Context[Chat]) -> Unit {
 fn Chat::open_session(self : Chat, cx : @ui.Context[Chat]) -> Unit {
   let cwd = Json::string(self.cwd)
   guard self.session is Some(session) else {
+    // 分叉出来的线程第一次启动：从父会话分叉，不开新会话；失败时说明原因，
+    // 不退回新会话（那样 agent 不带父线程的上下文，用户却不知道）
+    if self.fork_from is Some(parent) {
+      if self.can_fork {
+        self.request(ForkSession, "session/fork", {
+          "sessionId": Json::string(parent),
+          "cwd": cwd,
+          "mcpServers": [],
+        })
+      } else {
+        self.fail("分叉失败：agent 不支持 session/fork")
+      }
+      return
+    }
     self.request(NewSession, "session/new", { "cwd": cwd, "mcpServers": [] })
     return
   }
@@ -535,6 +574,10 @@ fn Chat::finish_replay(self : Chat, cx : @ui.Context[Chat]) -> Unit {
   self.replay = Live
   let saved = self.saved_turns
   self.saved_turns = []
+  // 旁聊：回放出来的前几轮是主线程的，藏起来；存下的用时只有旁聊自己的轮次
+  if self.side is Some(side) {
+    self.hide_parent_turns(side.skip)
+  }
   self.transcript.finish_replay(saved.map(turn => turn.duration))
   self.turn_git.clear()
   for t in 0..<self.transcript.turns().length() {
@@ -746,6 +789,7 @@ fn Chat::on_response(
       }
       LoadSession | ResumeSession =>
         self.forget_session("恢复会话失败（\{text}）", cx)
+      ForkSession => self.fail("分叉失败：\{text}")
       _ => self.fail("agent 返回错误：\{text}")
     }
     return
@@ -771,15 +815,25 @@ fn Chat::on_response(
         Some(sessions) => field(sessions, "resume") is Some(_)
         None => false
       }
+      self.can_fork = match field(capabilities, "sessionCapabilities") {
+        Some(sessions) => field(sessions, "fork") is Some(_)
+        None => false
+      }
       self.can_image = match field(capabilities, "promptCapabilities") {
         Some(prompts) => field(prompts, "image") is Some(True)
         None => false
       }
       self.open_session(cx)
     }
-    NewSession | LoadSession | ResumeSession => {
-      if kind is NewSession {
-        self.session = get_string(result, "sessionId")
+    NewSession | ForkSession | LoadSession | ResumeSession => {
+      if kind is (NewSession | ForkSession) {
+        let id = get_string(result, "sessionId")
+        if kind is ForkSession && id is None {
+          self.fail("分叉失败：agent 没有返回会话编号")
+          return
+        }
+        self.session = id
+        self.fork_from = None
       }
       if self.replay is Apply {
         self.finish_replay(cx)
@@ -788,7 +842,7 @@ fn Chat::on_response(
       self.phase = Ready
       let config = parse_config_options(result)
       // 恢复的会话用它自己的设置；回复里没带设置时保留原来的
-      if kind is NewSession {
+      if kind is (NewSession | ForkSession) {
         self.config = config
         self.apply_preferences()
       } else if !config.is_empty() {
@@ -989,6 +1043,11 @@ fn Chat::take_input(self : Chat, cx : @ui.Context[Chat]) -> Outgoing? {
   let text = self.input.read(app).text().trim().to_owned()
   guard !text.is_empty() || !self.attachments.is_empty() else { return None }
   self.input.update(app, (input, cx) => input.set_text("", cx))
+  // 客户端自己的命令（`/fork`、`/side`、`/btw`）不发给 agent
+  if self.attachments.is_empty() && parse_client_command(text) is Some(command) {
+    self.run_client_command(command, cx)
+    return None
+  }
   let attachments = self.attachments.copy()
   self.attachments.clear()
   Some({ text, attachments, })
@@ -1225,8 +1284,13 @@ fn Chat::restore_config(self : Chat, id : String, previous : String) -> Unit {
 /// 会话建立后沿用上次的选择：只改 agent 认识、而且值在可选列表里的设置项。
 /// 按 agent 给的顺序改（模型在思考强度前面）。
 fn Chat::apply_preferences(self : Chat) -> Unit {
+  // 分叉出来的线程沿用父线程的设置，其余的沿用窗口里最近的选择
+  let wanted = match self.inherited {
+    Some(inherited) => inherited
+    None => self.prefs.config
+  }
   for option in self.config {
-    if self.prefs.config.get(option.id) is Some(value) &&
+    if wanted.get(option.id) is Some(value) &&
       option.choices.iter().any(choice => choice.value == value) {
       self.set_config(option.id, value, quiet=true)
     }

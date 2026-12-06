@@ -34,6 +34,9 @@ priv struct SavedThread {
   last_active : Double
   /// 后台结束了一轮（或来了审批请求）而用户还没看过
   unread : Bool
+  /// 旁聊：它从哪个线程（编号）分出来，和分出来时主线程已有的轮数（恢复时回放
+  /// 出来的前这么多轮是主线程的，要藏起来）；不是旁聊时是 `None`
+  side : (String, Int32)?
 }
 
 ///|
@@ -98,6 +101,12 @@ fn SavedThread::to_json(self : SavedThread) -> Json {
   if self.unread {
     obj["unread"] = Json::boolean(true)
   }
+  if self.side is Some((parent, skip)) {
+    obj["side"] = {
+      "parent": Json::string(parent),
+      "skip": Json::number(skip.to_double()),
+    }
+  }
   Json::object(obj)
 }
 
@@ -156,6 +165,14 @@ fn parse_thread(json : Json) -> SavedThread? {
     archived: field(json, "archived") is Some(True),
     last_active: get_number(json, "last_active").unwrap_or(0.0),
     unread: field(json, "unread") is Some(True),
+    side: match field(json, "side") {
+      Some(side) =>
+        match (get_string(side, "parent"), get_number(side, "skip")) {
+          (Some(parent), Some(skip)) => Some((parent, skip.to_int()))
+          _ => None
+        }
+      None => None
+    },
   })
 }
 
@@ -249,5 +266,6 @@ fn Chat::saved(self : Chat, project : String) -> SavedThread? {
     archived: false,
     last_active: 0.0,
     unread: false,
+    side: self.side.map(side => (side.parent, side.skip)),
   })
 }

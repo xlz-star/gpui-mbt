@@ -52,14 +52,22 @@ fn Chat::prelude_item(self : Chat, cx : @ui.Context[Chat]) -> @ui.Div {
   let entries = self.transcript.entries()
   let turns = self.transcript.turns()
   let column = item_column().pt(20.0)
+  if self.side is Some(side) {
+    column.child(side_notice(side)) |> ignore
+  }
   if entries.is_empty() {
-    return column.child(self.empty_state())
+    // 旁聊还没有对话时只有开头的说明
+    return if self.side is Some(_) {
+      column
+    } else {
+      column.child(self.empty_state())
+    }
   }
   let first = if turns.is_empty() { entries.length() } else { turns[0].start }
   for i in 0..<first {
     column.child(self.entry_view(i, entries[i], cx)) |> ignore
   }
-  if first > 0 {
+  if first > 0 || self.side is Some(_) {
     column.pb(16.0) |> ignore
   }
   column
@@ -132,7 +140,7 @@ fn Chat::turn_item(
         .flex_col()
         .gap(6.0)
         .child(self.entry_view(i, entries[i], cx))
-        .child(self.copy_button(i, entries[i].text, window, cx)),
+        .child(self.reply_actions(t, i, entries[i].text, window, cx)),
       )
       |> ignore
       if !changes.is_empty() {
@@ -269,5 +277,50 @@ fn Chat::copy_button(
     )
     .child(@icons.icon(if copied { Check } else { Copy }).size(13.0))
     .child(if copied { "已复制" } else { "复制" }),
+  )
+}
+
+///|
+/// 最后一条回复下面的操作：复制，最新的一轮还有分叉（`session/fork` 总是复制整个
+/// 会话，不能从旧的回复分叉）。
+fn Chat::reply_actions(
+  self : Chat,
+  turn : Int32,
+  index : Int32,
+  text : String,
+  window : @ui.Window,
+  cx : @ui.Context[Chat],
+) -> @ui.Div {
+  let actions = @ui.div()
+    .flex_row()
+    .gap(2.0)
+    .child(self.copy_button(index, text, window, cx))
+  if turn == self.transcript.turns().length() - 1 && self.can_fork_latest() {
+    actions.child(fork_button(cx)) |> ignore
+  }
+  actions
+}
+
+///|
+/// “分叉”按钮：从这一轮（最新的）分叉出新线程，工作区接手（见 `Workspace::fork_thread`）。
+fn fork_button(cx : @ui.Context[Chat]) -> @ui.Div {
+  @ui.div()
+  .flex_row()
+  .child(
+    @ui.div()
+    .id("fork-latest")
+    .flex_row()
+    .items_center()
+    .gap(4.0)
+    .px(6.0)
+    .py(3.0)
+    .rounded(6.0)
+    .text_size(12.0)
+    .text_color(text_subtle)
+    .hover(s => s.bg(surface_hover))
+    .cursor_pointer()
+    .on_click(cx.listener((this, _, _, cx) => cx.emit(this.events, Fork)))
+    .child(@icons.icon(GitFork).size(13.0))
+    .child("分叉"),
   )
 }
