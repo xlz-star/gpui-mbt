@@ -1,0 +1,12 @@
+import {
+  "bobzhang/codemirror-lang" @codemirror,
+  "bobzhang/codemirror-lang/tokenizer",
+  "local/gpui-mbt/scene",
+  "local/gpui-mbt/ui",
+}
+
+import {
+  "local/gpui-mbt/highlight",
+} for "test"
+
+supported_targets = "native"
