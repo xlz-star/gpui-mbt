@@ -7,7 +7,17 @@ import {
 }
 
 // Values
+pub fn clipboard_files() -> Array[String]
+
+pub fn clipboard_image() -> Bytes?
+
+pub fn notify(String, String) -> Unit
+
+pub fn request_user_attention(critical? : Bool) -> Unit
+
 pub fn run(@ui.App, WindowOptions, (@ui.Window, @ui.App) -> Unit) -> Unit
+
+pub fn set_dock_badge(String) -> Unit
 
 // Errors
 

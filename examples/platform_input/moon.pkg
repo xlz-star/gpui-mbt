@@ -1,0 +1,9 @@
+import {
+  "local/gpui-mbt/platform",
+  "local/gpui-mbt/scene",
+  "local/gpui-mbt/ui",
+}
+
+supported_targets = "native"
+
+pkgtype(kind: "executable")

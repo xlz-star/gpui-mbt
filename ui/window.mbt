@@ -61,6 +61,8 @@ struct Window {
   /// 下一个命中区域的编号：跨帧递增，缓存视图重放的监听者拿着的编号仍然有效
   mut next_hitbox_id : Int32
   mouse_listeners : Array[MouseListener]
+  /// 文件放下的监听者：绘制阶段登记，每帧重建
+  drop_listeners : Array[DropListener]
   dispatch_nodes : Array[DispatchNode]
   mut dispatch_current : Int32
   tab_stops : Array[Int32]
@@ -94,6 +96,12 @@ struct Window {
   mut click_count : Int32
   /// 元素请求结束输入法当前的组字，平台层处理后清除
   mut ime_reset : Bool
+  /// 窗口在前台（拥有键盘焦点），平台层按聚焦事件更新，见 `Window::set_active`
+  mut active : Bool
+  /// 前台状态变化的观察者（订阅编号, 回调）
+  active_observers : Array[(Int32, (Bool, Window, App) -> Unit)]
+  /// 正在拖进窗口的文件（路径），没有拖动时为 `None`，见 `Window::dispatch_file_drop`
+  mut file_drag : Array[String]?
   // ---- 重绘调度 ----
   mut dirty : Bool
   mut on_invalidate : (() -> Unit)?
@@ -133,6 +141,7 @@ pub fn Window::new(app : App) -> Window {
     hitboxes: [],
     next_hitbox_id: 0,
     mouse_listeners: [],
+    drop_listeners: [],
     dispatch_nodes: [],
     dispatch_current: 0,
     tab_stops: [],
@@ -154,6 +163,9 @@ pub fn Window::new(app : App) -> Window {
     last_down: None,
     click_count: 0,
     ime_reset: false,
+    active: true,
+    active_observers: [],
+    file_drag: None,
     dirty: true,
     on_invalidate: None,
     root: None,

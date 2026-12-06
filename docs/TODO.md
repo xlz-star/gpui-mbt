@@ -279,6 +279,16 @@ Windows / Linux / Web 留好接口，后续再接。
 - [x] 验收：消息流和子进程的单测（按行、最后一行没有换行、20 万字节的一行、标准输入 UTF-8、工作目录、启动失败、kill、释放后关闭标准输入）；`background`、`process` 的测试在 ThreadSanitizer 下没有报告
 - [x] 写标准输入不阻塞：第一次写入时启动写线程，`write` 把数据复制进队列就返回，写线程按顺序写进管道；`close_stdin` 和对象释放都等队列写完再关。写失败（子进程退出、管道断开）记下错误，之后的写入报错。验收：子进程等标记文件出现才开始读，主线程先写 1.2 MB（远超 64 KB 的管道缓冲区）再建标记文件，三行按顺序完整读到
 
+### MVP 之后：平台输入（剪贴板图片和文件、拖放、通知）✅
+
+- [x] 剪贴板图片和文件：`App::read_clipboard_image`（统一成 PNG 字节：已是 PNG 的原样返回，TIFF、JPEG 等按剪贴板声明的顺序转成 PNG）、`App::read_clipboard_files`（访达里复制的文件路径）；平台层在 `macos_native.m` 里用 NSPasteboard 读（`moonbit-community/clipboard` 只有文字），经 `App::set_clipboard_media` 注入，测试里可以换成假的
+- [x] 拖放文件：窗口库已有 `DragEntered` / `DragMoved` / `DragDropped` / `DragLeft`（`draggingUpdated` 带位置，不用补窗口库）；`Window::dispatch_file_drop(FileDropEvent)` 分发，位置同时更新 `mouse_position` 和悬停；`Div::on_drop` 只交给鼠标下最内层登记了回调的元素；`Div::drag_over` 是拖文件经过时的样式，拖文件期间 `hover` 不生效；`Window::dragged_files` 给“松开以添加”之类的提示用；缓存视图重放放下回调
+- [x] 窗口前台状态：`Window::is_active` / `set_active` / `observe_active`，平台层按 `Focused` 事件更新，创建时取 `has_focus`
+- [x] 系统通知、Dock 角标和跳动：`@platform.notify` / `set_dock_badge` / `request_user_attention`，经 `App::set_desktop` 注入后可用 `App::show_notification` / `set_dock_badge` / `request_attention` 调用，测试里默认什么也不做
+  - 通知用 `osascript` 发，标题和正文作为脚本参数传入，不用转义；通知显示在“脚本编辑器”名下。没做 `UNUserNotificationCenter`：它要签名的 .app 和授权弹窗，这里无法验证
+- [x] 验收（`examples/platform_input`）：真实窗口里在后台点按钮读剪贴板，PNG / TIFF / JPEG 都读成 300x200 的 PNG，两个文件（含中文文件名）的路径、纯文字时没有图片；角标设置和清除经程序坞的辅助功能属性确认；切到别的应用后窗口显示“不在前台”、通知和跳动照常触发，切回来恢复；`usernoted` 日志里能看到 `osascript` 的通知连接
+  - 拖放：没有用真实指针从访达拖（后台的 computer use 做不了跨应用拖动，也不该抢用户的指针）。用注入的动态库给窗口发假的 `NSDraggingInfo`（走窗口的 `draggingEntered:` 等入口，经窗口代理进窗口库），截图确认：文件进入后提示变成“松开以放下 2 个文件”、移进放置区高亮、放下后列出两个路径和位置 (380, 150)、再进入再离开后恢复
+
 ### Agent 聊天（`examples/agent_chat`）
 
 agent 作为子进程运行，通过 ACP（Agent Client Protocol：标准输入输出上的 JSON-RPC 2.0，一行一条消息）对话。先接 omp（`omp --mode acp`）；opencode 也原生支持 ACP，Claude Code、Codex 要走适配器。

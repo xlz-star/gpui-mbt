@@ -61,6 +61,10 @@ pub fn run(
   app.set_clipboard(() => @clipboard.read_text().unwrap_or(None), text => {
     @clipboard.write_text(text) |> ignore
   })
+  app.set_clipboard_media(image=clipboard_image, files=clipboard_files)
+  app.set_desktop(notify~, badge=set_dock_badge, attention=critical => {
+    request_user_attention(critical~)
+  })
   // 与 `ControlFlow::WaitUntil` 同一时间基，定时重绘直接用请求的时间
   app.set_clock(macos_now_ms)
   // 后台任务完成时唤醒事件循环，在 `about_to_wait` 里交付结果
@@ -142,6 +146,7 @@ impl @macos.ApplicationHandler for Host with fn can_create_surfaces(
   }
   let window = @ui.Window::new(self.app)
   window.on_invalidate(() => native.request_redraw())
+  window.set_active(native.has_focus())
   self.native = Some(native)
   self.renderer = Some(renderer)
   self.window = Some(window)
@@ -244,6 +249,14 @@ impl @macos.ApplicationHandler for Host with fn window_event(
     Ime(Commit(text)) => window.dispatch_ime_commit(text)
     Ime(DeleteSurrounding(before, after)) =>
       window.dispatch_ime_delete_surrounding(before, after)
+    Focused(focused) => window.set_active(focused)
+    DragEntered(paths, position) =>
+      window.dispatch_file_drop(Entered(paths~, position=point(position)))
+    DragMoved(position) =>
+      window.dispatch_file_drop(Pending(position=point(position)))
+    DragDropped(paths, position) =>
+      window.dispatch_file_drop(Submit(paths~, position=point(position)))
+    DragLeft(_) => window.dispatch_file_drop(Exited)
     _ => ()
   }
   self.sync_cursor(native, window)

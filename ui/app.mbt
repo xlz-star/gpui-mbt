@@ -42,6 +42,16 @@ struct App {
   bindings : Array[KeyBinding]
   /// 剪贴板读写；默认只在进程内保存，平台层换成系统剪贴板
   mut clipboard : (() -> String?, (String) -> Unit)
+  /// 读剪贴板里的图片（统一成 PNG 字节）；默认没有图片
+  mut clipboard_image : () -> Bytes?
+  /// 读剪贴板里的文件路径（访达里复制的文件）；默认没有
+  mut clipboard_files : () -> Array[String]
+  /// 发系统通知（标题, 正文）；默认什么也不做
+  mut notifier : (String, String) -> Unit
+  /// 设置 Dock 图标的角标文字，空串清除；默认什么也不做
+  mut dock_badge : (String) -> Unit
+  /// 让 Dock 图标跳动（参数：是否一直跳到用户回来）；默认什么也不做
+  mut dock_attention : (Bool) -> Unit
   /// 当前时间（毫秒，单调递增）；默认从创建 `App` 起算，平台层换成系统时钟，
   /// 测试里可以换成假时钟
   mut clock : () -> Double
@@ -75,6 +85,11 @@ pub fn App::new() -> App {
     windows: [],
     bindings: [],
     clipboard: (() => memory.val, text => memory.val = Some(text)),
+    clipboard_image: () => None,
+    clipboard_files: () => [],
+    notifier: (_, _) => (),
+    dock_badge: _ => (),
+    dock_attention: _ => (),
     clock: () => @bench.monotonic_clock_end(start) / 1000.0,
     background: None,
     background_callbacks: @hashmap.HashMap([]),
@@ -93,6 +108,42 @@ pub fn App::set_clipboard(
   write : (String) -> Unit,
 ) -> Unit {
   self.clipboard = (read, write)
+}
+
+///|
+/// 换掉读剪贴板图片和文件路径的函数（平台层接入系统剪贴板时调用，测试里可以
+/// 换成假的）。只传其中一个时，另一个保持不变。
+pub fn App::set_clipboard_media(
+  self : App,
+  image? : () -> Bytes?,
+  files? : () -> Array[String],
+) -> Unit {
+  if image is Some(read) {
+    self.clipboard_image = read
+  }
+  if files is Some(read) {
+    self.clipboard_files = read
+  }
+}
+
+///|
+/// 换掉发通知、设角标、让 Dock 图标跳动的函数（平台层接入系统时调用，测试里
+/// 可以换成假的）。只传其中几个时，其余保持不变。
+pub fn App::set_desktop(
+  self : App,
+  notify? : (String, String) -> Unit,
+  badge? : (String) -> Unit,
+  attention? : (Bool) -> Unit,
+) -> Unit {
+  if notify is Some(f) {
+    self.notifier = f
+  }
+  if badge is Some(f) {
+    self.dock_badge = f
+  }
+  if attention is Some(f) {
+    self.dock_attention = f
+  }
 }
 
 ///|
@@ -116,6 +167,45 @@ pub fn App::read_clipboard(self : App) -> String? {
 ///|
 pub fn App::write_clipboard(self : App, text : String) -> Unit {
   (self.clipboard.1)(text)
+}
+
+///|
+/// 读剪贴板里的图片，统一成 PNG 字节；剪贴板里没有图片时返回 `None`。截图、
+/// 浏览器里“复制图片”得到的 TIFF、JPEG 等会转成 PNG，所以可能要花几十毫秒，
+/// 只在用户粘贴时调用。
+pub fn App::read_clipboard_image(self : App) -> Bytes? {
+  (self.clipboard_image)()
+}
+
+///|
+/// 读剪贴板里的文件路径（在访达里复制的文件、文件夹），没有时返回空数组。
+/// 复制的是图片文件时，`read_clipboard_image` 不一定为空：先检查文件，当作
+/// 附件按路径读取。
+pub fn App::read_clipboard_files(self : App) -> Array[String] {
+  (self.clipboard_files)()
+}
+
+///|
+/// 发一条系统通知。窗口在前台时通常不用发，见 `Window::is_active`。
+pub fn App::show_notification(
+  self : App,
+  title : String,
+  body : String,
+) -> Unit {
+  (self.notifier)(title, body)
+}
+
+///|
+/// 设置 Dock 图标的角标文字（例如未读数）；空串清除角标。
+pub fn App::set_dock_badge(self : App, text : String) -> Unit {
+  (self.dock_badge)(text)
+}
+
+///|
+/// 让 Dock 图标跳动以提醒用户，只在应用不在前台时有效。`critical` 为 `false`
+/// 时跳一下，为 `true` 时一直跳到用户切回这个应用。
+pub fn App::request_attention(self : App, critical~ : Bool = false) -> Unit {
+  (self.dock_attention)(critical)
 }
 
 ///|

@@ -89,6 +89,28 @@ pub fn Div::hover(self : Div, f : (StyleRefinement) -> StyleRefinement) -> Div {
 }
 
 ///|
+/// 系统文件（访达、桌面里的文件）拖在元素上方时的外观，用法同 `hover`。拖文件
+/// 期间 `hover` 不生效，只有 `drag_over` 生效；元素和它的外层元素都算被拖过。
+pub fn Div::drag_over(
+  self : Div,
+  f : (StyleRefinement) -> StyleRefinement,
+) -> Div {
+  self.interactivity.drag_over = Some(f(StyleRefinement::new()))
+  self
+}
+
+///|
+/// 把系统文件放到元素上时调用，拿到放下的路径列表。只交给鼠标下最内层登记了
+/// `on_drop` 的元素，外层的收不到，没有登记的元素也收不到。
+pub fn Div::on_drop(
+  self : Div,
+  handler : (DropEvent, Window, App) -> Unit,
+) -> Div {
+  self.interactivity.drop.push(handler)
+  self
+}
+
+///|
 /// 左键按住且鼠标仍在元素上时的外观。
 pub fn Div::active(self : Div, f : (StyleRefinement) -> StyleRefinement) -> Div {
   self.interactivity.active = Some(f(StyleRefinement::new()))

@@ -44,6 +44,7 @@ priv struct Dragging {
 ///|
 fn Window::begin_interaction_frame(self : Window) -> Unit {
   self.hitboxes.clear()
+  self.drop_listeners.clear()
   self.mouse_listeners.clear()
   self.dispatch_nodes.clear()
   // 根节点：没有元素获得焦点时，按键从这里开始分发
@@ -359,6 +360,124 @@ pub fn Window::dispatch_mouse_event(self : Window, event : MouseEvent) -> Unit {
 pub fn Window::mouse_exited(self : Window) -> Unit {
   self.mouse_position = None
   self.update_hover()
+}
+
+// ---- 文件拖放 ----
+
+///|
+/// 文件放下的监听者，见 `Window::on_file_drop`。
+priv struct DropListener {
+  /// 登记它的元素的命中区域
+  hitbox : Int32
+  handler : (DropEvent, Window, App) -> Unit
+}
+
+///|
+/// 登记文件放下的监听者：文件放在 `hitbox` 上，而且 `hitbox` 是鼠标下最内层登记了
+/// 监听者的命中区域时调用。应在绘制阶段调用。
+pub fn Window::on_file_drop(
+  self : Window,
+  hitbox : HitboxId,
+  handler : (DropEvent, Window, App) -> Unit,
+) -> Unit {
+  self.drop_listeners.push({ hitbox: hitbox.0, handler, })
+}
+
+///|
+/// 正在把文件拖在窗口上方（`Entered` 之后、`Submit` 或 `Exited` 之前）。
+/// 这期间 `Div::hover` 的样式不生效，改用 `Div::drag_over`。
+pub fn Window::is_file_dragging(self : Window) -> Bool {
+  self.file_drag is Some(_)
+}
+
+///|
+/// 正在拖进窗口的文件路径；没有在拖文件时为 `None`。用来在窗口上显示“松开以
+/// 添加 N 个文件”这样的提示。
+pub fn Window::dragged_files(self : Window) -> Array[String]? {
+  self.file_drag
+}
+
+///|
+/// 分发系统拖进来的文件。拖动期间鼠标事件不再送到窗口，所以位置取自拖放事件：
+/// 它同时更新 `mouse_position` 和悬停状态，`Div::drag_over` 因此跟着文件走。
+/// 放下时交给鼠标下最内层登记了 `Div::on_drop` 的元素，外层的收不到；鼠标下
+/// 没有这样的元素时丢弃。拖进、放下和离开会让窗口整体重绘（提示可能出现在
+/// 任何地方）。
+pub fn Window::dispatch_file_drop(self : Window, event : FileDropEvent) -> Unit {
+  self.app.update(() => {
+    match event {
+      Entered(paths~, position~) => {
+        self.file_drag = Some(paths)
+        self.mouse_position = Some(position)
+        self.update_hover()
+        self.refresh()
+      }
+      Pending(position~) =>
+        if self.file_drag is Some(_) {
+          self.mouse_position = Some(position)
+          self.update_hover()
+        }
+      Submit(paths~, position~) => {
+        self.file_drag = None
+        self.mouse_position = Some(position)
+        self.update_hover()
+        self.refresh()
+        // 分发过程中不会重绘，监听者列表不会变；拷贝一份以防监听者自己调用 draw
+        let listeners = self.drop_listeners.copy()
+        for id in self.hovered {
+          let handlers = listeners.filter(l => l.hitbox == id)
+          if !handlers.is_empty() {
+            for l in handlers {
+              (l.handler)({ paths, position, }, self, self.app)
+            }
+            break
+          }
+        }
+      }
+      Exited => {
+        let was_dragging = self.file_drag is Some(_)
+        self.file_drag = None
+        self.mouse_position = None
+        self.update_hover()
+        if was_dragging {
+          self.refresh()
+        }
+      }
+    }
+  })
+}
+
+// ---- 前台状态 ----
+
+///|
+/// 窗口是否在前台（拥有键盘焦点）。没有平台层时恒为 `true`。例如：回复完成时
+/// 只有窗口不在前台才发系统通知。
+pub fn Window::is_active(self : Window) -> Bool {
+  self.active
+}
+
+///|
+/// 平台层在窗口得到或失去键盘焦点时调用。状态变了才会整体重绘并通知观察者。
+pub fn Window::set_active(self : Window, active : Bool) -> Unit {
+  guard self.active != active else { return }
+  self.app.update(() => {
+    self.active = active
+    self.refresh()
+    for entry in self.active_observers.copy() {
+      (entry.1)(active, self, self.app)
+    }
+  })
+}
+
+///|
+/// 窗口进入或离开前台时调用 `f`，参数是新的状态。
+pub fn Window::observe_active(
+  self : Window,
+  f : (Bool, Window, App) -> Unit,
+) -> Subscription {
+  let key = self.app.next_id()
+  self.active_observers.push((key, f))
+  { cancel: Some(() => self.active_observers.retain(entry => entry.0 != key)), }
 }
 
 // ---- 焦点 ----

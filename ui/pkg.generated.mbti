@@ -156,9 +156,16 @@ pub fn App::now(Self) -> Double
 pub fn[T] App::observe(Self, Entity[T], (Entity[T], Self) -> Unit) -> Subscription
 pub fn App::poll_background(Self) -> Int32
 pub fn App::read_clipboard(Self) -> String?
+pub fn App::read_clipboard_files(Self) -> Array[String]
+pub fn App::read_clipboard_image(Self) -> Bytes?
 pub fn[T] App::release(Self, Entity[T]) -> Unit
+pub fn App::request_attention(Self, critical? : Bool) -> Unit
 pub fn App::set_clipboard(Self, () -> String?, (String) -> Unit) -> Unit
+pub fn App::set_clipboard_media(Self, image? : () -> Bytes?, files? : () -> Array[String]) -> Unit
 pub fn App::set_clock(Self, () -> Double) -> Unit
+pub fn App::set_desktop(Self, notify? : (String, String) -> Unit, badge? : (String) -> Unit, attention? : (Bool) -> Unit) -> Unit
+pub fn App::set_dock_badge(Self, String) -> Unit
+pub fn App::show_notification(Self, String, String) -> Unit
 pub fn App::spawn_background(Self, @background.Job, (@background.Job, Self) -> Unit) -> BackgroundTask
 pub fn App::text_system(Self) -> @text.TextSystem
 pub fn[R] App::update(Self, () -> R) -> R
@@ -261,6 +268,7 @@ pub fn[E : IntoElement] Div::children(Self, Array[E]) -> Self
 pub fn Div::corner_radii(Self, @scene.Corners) -> Self
 pub fn Div::cursor(Self, CursorStyle) -> Self
 pub fn Div::cursor_pointer(Self) -> Self
+pub fn Div::drag_over(Self, (StyleRefinement) -> StyleRefinement) -> Self
 pub fn Div::flex(Self) -> Self
 pub fn Div::flex_1(Self) -> Self
 pub fn Div::flex_col(Self) -> Self
@@ -308,6 +316,7 @@ pub fn Div::occlude(Self) -> Self
 pub fn Div::on_action(Self, Action, (Window, App) -> Unit) -> Self
 pub fn Div::on_click(Self, (ClickEvent, Window, App) -> Unit) -> Self
 pub fn Div::on_drag(Self, (DragEvent, Window, App) -> Unit) -> Self
+pub fn Div::on_drop(Self, (DropEvent, Window, App) -> Unit) -> Self
 pub fn Div::on_key_down(Self, (KeyDownEvent, Window, App) -> Unit) -> Self
 pub fn Div::on_mouse_down(Self, MouseButton, (MouseDownEvent, Window, App) -> Unit) -> Self
 pub fn Div::on_mouse_down_out(Self, (MouseDownEvent, Window, App) -> Unit) -> Self
@@ -353,6 +362,12 @@ pub(all) enum DragEvent {
   End
 }
 
+#derive(Eq, @debug.Debug)
+pub(all) struct DropEvent {
+  paths : Array[String]
+  position : Point
+}
+
 type Entity[T]
 pub fn[T] Entity::downgrade(Self[T]) -> WeakEntity[T]
 pub fn[T] Entity::id(Self[T]) -> Int32
@@ -364,6 +379,14 @@ pub impl[V : Render] IntoElement for Entity[V]
 type EventEmitter[E]
 pub fn[E] EventEmitter::new() -> Self[E]
 pub fn[E] EventEmitter::subscribe(Self[E], (E, App) -> Unit) -> Subscription
+
+#derive(Eq, @debug.Debug)
+pub(all) enum FileDropEvent {
+  Entered(paths~ : Array[String], position~ : Point)
+  Pending(position~ : Point)
+  Submit(paths~ : Array[String], position~ : Point)
+  Exited
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) enum FlexDirection {
@@ -719,11 +742,13 @@ pub fn Window::click_count(Self) -> Int32
 pub fn Window::content_mask(Self) -> @scene.ContentMask
 pub fn Window::cursor_style(Self) -> CursorStyle
 pub fn Window::dispatch_action(Self, Action) -> Bool
+pub fn Window::dispatch_file_drop(Self, FileDropEvent) -> Unit
 pub fn Window::dispatch_ime_commit(Self, String) -> Unit
 pub fn Window::dispatch_ime_delete_surrounding(Self, Int32, Int32) -> Unit
 pub fn Window::dispatch_ime_preedit(Self, String, (Int32, Int32)?) -> Unit
 pub fn Window::dispatch_key_down(Self, KeyDownEvent) -> Bool
 pub fn Window::dispatch_mouse_event(Self, MouseEvent) -> Unit
+pub fn Window::dragged_files(Self) -> Array[String]?
 pub fn Window::draw(Self, AnyElement, Float, Float, Float) -> Unit
 pub fn Window::focus(Self, Int32) -> Unit
 pub fn Window::focus_next(Self, reverse? : Bool) -> Unit
@@ -734,13 +759,17 @@ pub fn Window::image_error(Self, ImageSource) -> String?
 pub fn Window::image_size(Self, ImageSource) -> (Int32, Int32)?
 pub fn Window::ime_cursor_bounds(Self) -> @scene.Bounds?
 pub fn Window::insert_hitbox(Self, @scene.Bounds, occlude? : Bool, cursor? : CursorStyle) -> HitboxId
+pub fn Window::is_active(Self) -> Bool
 pub fn Window::is_dirty(Self) -> Bool
+pub fn Window::is_file_dragging(Self) -> Bool
 pub fn Window::is_hovered(Self, HitboxId) -> Bool
 pub fn Window::modifiers(Self) -> Modifiers
 pub fn Window::mouse_exited(Self) -> Unit
 pub fn Window::mouse_position(Self) -> Point?
 pub fn Window::new(App) -> Self
 pub fn Window::next_frame_at(Self) -> Double?
+pub fn Window::observe_active(Self, (Bool, Self, App) -> Unit) -> Subscription
+pub fn Window::on_file_drop(Self, HitboxId, (DropEvent, Self, App) -> Unit) -> Unit
 pub fn Window::on_invalidate(Self, () -> Unit) -> Unit
 pub fn Window::on_mouse_event(Self, (MouseEvent, DispatchPhase, Self, App) -> Unit) -> Unit
 pub fn Window::paint_image(Self, ImageSource, @scene.Bounds) -> Unit
@@ -760,6 +789,7 @@ pub fn Window::request_measured_layout(Self, Style, (Float?, Float?, AvailableSp
 pub fn Window::reset_ime(Self) -> Unit
 pub fn Window::scale(Self) -> Float
 pub fn Window::scene(Self) -> @scene.Scene
+pub fn Window::set_active(Self, Bool) -> Unit
 pub fn Window::set_modifiers(Self, Modifiers) -> Unit
 pub fn[V : Render] Window::set_root(Self, Entity[V]) -> Unit
 pub fn Window::stop_propagation(Self) -> Unit
