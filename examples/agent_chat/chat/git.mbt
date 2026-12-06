@@ -12,10 +12,16 @@
 // 同一个线程的 git 命令排队依次执行：快照共用一个临时 index。
 
 ///|
-/// 应用自己的数据目录：`~/.agent-chat`。
+/// 应用自己的数据目录：`~/.agent-chat`；设了 `AGENT_CHAT_DATA` 时用它（验收时
+/// 用真实 agent 的登录，又不碰用户的线程）。
 fn data_dir() -> String {
-  let home = @env.get_env_var("HOME").unwrap_or("/tmp")
-  "\{home}/.agent-chat"
+  match @env.get_env_var("AGENT_CHAT_DATA") {
+    Some(dir) if dir != "" => dir
+    _ => {
+      let home = @env.get_env_var("HOME").unwrap_or("/tmp")
+      "\{home}/.agent-chat"
+    }
+  }
 }
 
 ///|
