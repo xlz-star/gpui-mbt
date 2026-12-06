@@ -320,6 +320,46 @@ pub fn Div::opacity(self : Div, opacity : Float) -> Div {
 }
 
 ///|
+/// 平移（逻辑像素）。变换只影响绘制和鼠标命中，不影响布局；以元素中心为
+/// 原点，几次调用按调用顺序组合，与 CSS 的 `transform` 相同。
+pub fn Div::translate(self : Div, x : Float, y : Float) -> Div {
+  self.transform(@scene.Transform::translate(x, y))
+}
+
+///|
+/// 以元素中心为原点等比缩放，见 `Div::translate`。
+pub fn Div::scale(self : Div, factor : Float) -> Div {
+  self.transform(@scene.Transform::scale(factor, factor))
+}
+
+///|
+/// 以元素中心为原点分别缩放宽和高，见 `Div::translate`。
+pub fn Div::scale_xy(self : Div, x : Float, y : Float) -> Div {
+  self.transform(@scene.Transform::scale(x, y))
+}
+
+///|
+/// 以元素中心为原点顺时针旋转 `radians` 弧度，见 `Div::translate`。
+pub fn Div::rotate(self : Div, radians : Float) -> Div {
+  self.transform(@scene.Transform::rotate(radians))
+}
+
+///|
+/// 追加任意仿射变换（以元素中心为原点），见 `Div::translate`。
+pub fn Div::transform(self : Div, transform : @scene.Transform) -> Div {
+  self.update(s => s.transform = transform.then(s.transform))
+}
+
+///|
+/// 按 `MotionTransform` 平移、旋转、缩放（以元素中心为原点），不透明度乘上
+/// 它的 `opacity`。配合 `Window::transition` 或 `Window::spring` 做组合动画。
+pub fn Div::motion_transform(self : Div, motion : MotionTransform) -> Div {
+  self
+  .transform(motion.to_transform())
+  .update(s => s.opacity = s.opacity * motion.opacity)
+}
+
+///|
 /// 四边边框宽度；颜色用 `border_color` 设置。
 pub fn Div::border(self : Div, width : Float) -> Div {
   self.update(s => s.border_widths = @scene.Edges::all(width))

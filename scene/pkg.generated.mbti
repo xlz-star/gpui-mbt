@@ -101,7 +101,10 @@ pub(all) struct ImageSprite {
   content_mask : ContentMask
   image : Int32
   opacity : Float
+  transform : Transform
+  clip : ContentMask
 }
+pub fn ImageSprite::new(Bounds, Int32, opacity? : Float, content_mask? : ContentMask) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct MonochromeSprite {
@@ -109,7 +112,10 @@ pub(all) struct MonochromeSprite {
   content_mask : ContentMask
   color : Rgba
   tile : AtlasTile
+  transform : Transform
+  clip : ContentMask
 }
+pub fn MonochromeSprite::new(Bounds, Rgba, AtlasTile, content_mask? : ContentMask) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct PolychromeSprite {
@@ -117,7 +123,10 @@ pub(all) struct PolychromeSprite {
   content_mask : ContentMask
   tile : AtlasTile
   opacity : Float
+  transform : Transform
+  clip : ContentMask
 }
+pub fn PolychromeSprite::new(Bounds, AtlasTile, opacity? : Float, content_mask? : ContentMask) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct PrimitiveBatch {
@@ -143,6 +152,8 @@ pub(all) struct Quad {
   border_color : Rgba
   corner_radii : Corners
   border_widths : Edges
+  transform : Transform
+  clip : ContentMask
 }
 pub fn Quad::new(Bounds, background? : Rgba, border_color? : Rgba, corner_radii? : Corners, border_widths? : Edges, content_mask? : ContentMask) -> Self
 
@@ -158,6 +169,7 @@ pub fn Rgba::opacity(Self, Float) -> Self
 type Scene
 pub fn Scene::batches(Self) -> ArrayView[PrimitiveBatch]
 pub fn Scene::clear(Self) -> Unit
+pub fn Scene::clip(Self) -> ContentMask
 pub fn Scene::images(Self) -> ArrayView[ImageSprite]
 pub fn Scene::insert_image(Self, ImageSprite) -> Unit
 pub fn Scene::insert_polychrome_sprite(Self, PolychromeSprite) -> Unit
@@ -172,8 +184,10 @@ pub fn Scene::quads(Self) -> ArrayView[Quad]
 pub fn Scene::record_since(Self, SceneMark) -> SceneRecording
 pub fn Scene::replay(Self, SceneRecording) -> Unit
 pub fn Scene::set_opacity(Self, Float) -> Unit
+pub fn Scene::set_transform(Self, Transform, ContentMask) -> Unit
 pub fn Scene::shadows(Self) -> ArrayView[Shadow]
 pub fn Scene::sprites(Self) -> ArrayView[MonochromeSprite]
+pub fn Scene::transform(Self) -> Transform
 
 type SceneMark
 
@@ -186,9 +200,33 @@ pub(all) struct Shadow {
   content_mask : ContentMask
   color : Rgba
   blur_radius : Float
+  transform : Transform
+  clip : ContentMask
 }
 pub fn Shadow::new(Bounds, Rgba, blur_radius? : Float, corner_radii? : Corners, content_mask? : ContentMask) -> Self
 pub fn Shadow::visible_bounds(Self) -> Bounds
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Transform {
+  a : Float
+  b : Float
+  c : Float
+  d : Float
+  tx : Float
+  ty : Float
+}
+pub fn Transform::apply(Self, Float, Float) -> (Float, Float)
+pub fn Transform::identity() -> Self
+pub fn Transform::inverse(Self) -> Self?
+pub fn Transform::is_axis_aligned(Self) -> Bool
+pub fn Transform::is_identity(Self) -> Bool
+pub fn Transform::map_bounds(Self, Bounds) -> Bounds
+pub fn Transform::map_mask(Self, ContentMask) -> ContentMask
+pub fn Transform::rotate(Float) -> Self
+pub fn Transform::scale(Float, Float) -> Self
+pub fn Transform::scale_translation(Self, Float) -> Self
+pub fn Transform::then(Self, Self) -> Self
+pub fn Transform::translate(Float, Float) -> Self
 
 // Type aliases
 

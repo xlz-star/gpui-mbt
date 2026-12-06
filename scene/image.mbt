@@ -51,4 +51,25 @@ pub(all) struct ImageSprite {
   image : Int32
   /// 不透明度（0 到 1），乘在图片的 alpha 上
   opacity : Float
+  /// 同 `Quad::transform`
+  transform : Transform
+  /// 同 `Quad::clip`
+  clip : ContentMask
+}
+
+///|
+pub fn ImageSprite::new(
+  bounds : Bounds,
+  image : Int32,
+  opacity~ : Float = 1.0,
+  content_mask~ : ContentMask = unmasked,
+) -> ImageSprite {
+  {
+    bounds,
+    content_mask,
+    image,
+    opacity,
+    transform: Transform::identity(),
+    clip: unmasked,
+  }
 }

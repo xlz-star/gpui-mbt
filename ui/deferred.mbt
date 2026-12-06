@@ -13,6 +13,8 @@ priv struct DeferredDraw {
   element_ids : Array[String]
   /// 原位置所在的视图，见 `Window::current_view`
   view : Int32
+  /// 原位置的变换：跟着祖先平移、缩放、旋转，但不受祖先的裁剪
+  transform : @scene.Transform
   /// 原位置的键盘分发节点，推迟绘制的内容挂在它下面
   mut dispatch_parent : Int32
 }
@@ -55,6 +57,7 @@ pub impl Element for Deferred with fn prepaint(self, bounds, window) {
     layout: window.layout_state,
     element_ids: window.element_ids.copy(),
     view: window.current_view,
+    transform: window.transform,
     dispatch_parent: 0,
   })
 }
@@ -85,7 +88,9 @@ fn Window::prepaint_deferred(self : Window) -> Unit {
     self.enter_element_path(draw.element_ids)
     self.current_view = draw.view
     draw.child.bounds = draw.bounds
-    draw.child.element.prepaint(draw.bounds, self)
+    self.with_absolute_transform(draw.transform, () => {
+      draw.child.element.prepaint(draw.bounds, self)
+    })
   }
   self.element_ids.clear()
   self.current_view = -1
@@ -100,7 +105,7 @@ fn Window::paint_deferred(self : Window) -> Unit {
     self.enter_element_path(draw.element_ids)
     self.current_view = draw.view
     self.dispatch_current = draw.dispatch_parent
-    draw.child.paint(self)
+    self.with_absolute_transform(draw.transform, () => draw.child.paint(self))
   }
   self.element_ids.clear()
   self.current_view = -1

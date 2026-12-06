@@ -72,6 +72,32 @@ pub fn pulsating_between(min : Float, max : Float) -> (Float) -> Float {
   t => min + (max - min) * pulse(t)
 }
 
+///|
+/// 三次方先快后慢，适合进场。`Transition` 的默认缓动。
+pub fn ease_out_cubic(t : Float) -> Float {
+  let u = -clamp01(t) + 1.0
+  -(u * u * u) + 1.0
+}
+
+///|
+/// 三次方先慢后快，适合退场。
+pub fn ease_in_cubic(t : Float) -> Float {
+  let t = clamp01(t)
+  t * t * t
+}
+
+///|
+/// 三次方两头慢、中间快，适合位移。
+pub fn ease_in_out_cubic(t : Float) -> Float {
+  let t = clamp01(t)
+  if t < 0.5 {
+    4.0 * t * t * t
+  } else {
+    let u = t * -2.0 + 2.0
+    -(u * u * u) / 2.0 + 1.0
+  }
+}
+
 // ---- 动画元素 ----
 
 ///|
@@ -89,18 +115,27 @@ fn Window::animation_state(
   global_id : String,
   now : Double,
 ) -> AnimationState {
-  match self.next_animations.get(global_id) {
-    Some(state) => state
-    None => {
-      let state = match self.animations.get(global_id) {
-        Some(state) => state
-        None => { start: now, index: 0, }
-      }
-      self.next_animations.set(global_id, state)
-      self.caches.animations.push(global_id)
+  match self.element_state(global_id) {
+    Some(AnimationSlot(state)) => state
+    _ => {
+      let state = { start: now, index: 0, }
+      self.set_element_state(global_id, AnimationSlot(state))
       state
     }
   }
+}
+
+///|
+/// 减少动态效果时动画停在哪：遇到循环的段停在它的起点，否则停在最后一段的
+/// 终点。
+fn reduced(animations : Array[Animation]) -> (Int32, Float) {
+  for i, animation in animations {
+    if !animation.oneshot {
+      return (i, (animation.easing)(0.0))
+    }
+  }
+  let last = animations.length() - 1
+  (last, (animations[last].easing)(1.0))
 }
 
 ///|
@@ -148,11 +183,16 @@ priv struct AnimationElement {
 ///|
 impl Element for AnimationElement with fn request_layout(self, window) {
   window.with_element_id(Some(self.id), () => {
-    let now = window.app.now()
-    let state = window.animation_state(window.global_element_id(), now)
-    let (index, t, done) = advance(self.animations, state, now)
-    if !done {
-      window.request_animation_frame()
+    let (index, t) = if window.app.reduce_motion() {
+      reduced(self.animations)
+    } else {
+      let now = window.app.now()
+      let state = window.animation_state(window.global_element_id(), now)
+      let (index, t, done) = advance(self.animations, state, now)
+      if !done {
+        window.request_animation_frame()
+      }
+      (index, t)
     }
     let child = (self.build)(index, t)
     self.child = Some(child)

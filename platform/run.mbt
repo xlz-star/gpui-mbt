@@ -67,6 +67,8 @@ pub fn run(
   })
   // 与 `ControlFlow::WaitUntil` 同一时间基，定时重绘直接用请求的时间
   app.set_clock(macos_now_ms)
+  // 系统的“减少动态效果”：启动时读一次，窗口回到前台时再读（用户可能刚改过）
+  app.set_system_reduce_motion(macos_reduce_motion() != 0)
   // 后台任务完成时唤醒事件循环，在 `about_to_wait` 里交付结果
   macos_install_background_waker()
   let event_loop = @macos.EventLoop::EventLoop()
@@ -249,7 +251,12 @@ impl @macos.ApplicationHandler for Host with fn window_event(
     Ime(Commit(text)) => window.dispatch_ime_commit(text)
     Ime(DeleteSurrounding(before, after)) =>
       window.dispatch_ime_delete_surrounding(before, after)
-    Focused(focused) => window.set_active(focused)
+    Focused(focused) => {
+      if focused {
+        self.app.set_system_reduce_motion(macos_reduce_motion() != 0)
+      }
+      window.set_active(focused)
+    }
     DragEntered(paths, position) =>
       window.dispatch_file_drop(Entered(paths~, position=point(position)))
     DragMoved(position) =>
@@ -356,6 +363,9 @@ impl @macos.ApplicationHandler for Host with fn about_to_wait(self, event_loop) 
 
 ///|
 extern "C" fn macos_now_ms() -> Double = "gpui_mbt_macos_now_ms"
+
+///|
+extern "C" fn macos_reduce_motion() -> Int32 = "gpui_mbt_macos_reduce_motion"
 
 ///|
 extern "C" fn macos_install_background_waker() = "gpui_mbt_macos_install_background_waker"

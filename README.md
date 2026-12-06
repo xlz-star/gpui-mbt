@@ -1092,6 +1092,64 @@ fn live_dot() -> @ui.AnyElement {
 - 缓动函数有 `linear`、`quadratic`、`ease_in_out`、`ease_out_quint`、`bounce(...)`、`pulsating_between(min, max)`。
 - `with_animations` 按顺序播放几段动画。
 
+**跟着目标走的动画**（移植自 [gpui-kit](https://github.com/longbridge/gpui-kit) 的 Base Motion）：`with_animation` 从头播到尾，中途不能换终点。状态在动画途中可能再变时（开关、选中指示条、展开收起），在 `render` 里把目标值交给窗口，拿回这一帧该画的值：
+
+```moonbit
+///|
+/// 开关：滑块位置和轨道颜色都跟着 `on` 过渡。
+struct Switch {
+  mut on : Bool
+}
+
+///|
+impl @ui.Render for Switch with fn render(self, window, cx) {
+  // 换目标时从当前值接着走；中途反向时，用时按已走的比例缩短
+  let knob : Float = window.transition(
+    "knob",
+    if self.on { 22.0 } else { 2.0 },
+    @ui.Transition::new(220.0),
+  )
+  let track : @scene.Rgba = window.transition(
+    "track",
+    if self.on { @scene.rgb(0x2563EBU) } else { @scene.rgb(0xCBD5E1U) },
+    @ui.Transition::new(220.0).with_easing(EaseInOut),
+  )
+  @ui.div()
+  .id("switch")
+  .w(48.0)
+  .h(28.0)
+  .rounded(14.0)
+  .bg(track)
+  .on_click(
+    cx.listener((this, _, _, cx) => {
+      this.on = !this.on
+      cx.notify()
+    }),
+  )
+  .child(
+    @ui.div()
+    .absolute()
+    .top(2.0)
+    .left(knob)
+    .size(24.0)
+    .rounded(12.0)
+    .bg(@scene.rgb(0xFFFFFFU)),
+  )
+  .into_any()
+}
+```
+
+- `window.transition(id, 目标, Transition)`：类似 CSS transition，可以设延迟（可以为负）和缓动。`Easing` 支持 CSS 关键字、`cubic_bezier`、`steps` 和 `linear_stops`。
+- `window.spring(id, 目标, Spring)`：换目标时保留速度，被打断的弹簧会拐弯而不是重来。`with_damping` 小于 1 时会过冲。
+- `window.animate_keyframes(id, Keyframes, Timing)`：多段关键帧，`Timing` 设延迟、播放次数和方向。
+- `Presence::new(id, 在不在).sample(window)`：退场动画播完才卸载。要先采样，再按 `should_render()` 决定画不画。
+- `Sequence` 依次播放几步；`Stagger` 按下标算错开的延迟；`motion_reveal(id, 进度, 内容)` 量出内容高度后按进度展开。
+- 能做动画的值要实现 `Animatable`（拆成若干 `Double` 分量）。`Float`、`Double`、`Point`、`Bounds`、`Rgba`、`MotionTransform` 已经实现。
+- 状态按 id 跨帧记住，路径里带着父元素的 `id` 和视图的实体编号，同一种视图的几个实例互不干扰。元素还在时每帧都要调用（看不见时也要），某一帧没调用，状态就丢了。要在元素卸载后保留状态（例如虚拟列表里滚出去的行），用调用方自己持有的 `TransitionState`。
+- `app.reduce_motion()` 跟随系统的“减少动态效果”设置，启动时和窗口回到前台时读取。打开时位移类动画直接到终点；`with_animation` 只播一次的停在终点，循环的停在起点；用 `Transition::with_reduced_motion(Continue)` 的淡入淡出照常播放。应用自己调用过 `set_reduce_motion` 后，就不再跟随系统。
+
+**变换**：`translate`、`scale`、`rotate`、`transform` 以元素中心为原点做平移、缩放、旋转，只影响绘制和鼠标命中，不影响布局。旋转后的命中区域按实际形状判断，鼠标事件的位置会换回元素自己的坐标。`motion_transform(MotionTransform)` 一次套上平移、旋转、缩放和不透明度，配合 `transition` 或 `spring` 做组合动画。完整的演示见 `examples/motion`。
+
 **定时器**：
 
 - `cx.after(毫秒, 回调)` 到点后在本实体的更新里调用回调，实体已经释放的话就不调用。
@@ -1484,8 +1542,8 @@ test "提示条两秒后消失" {
 
 | 包 | 内容 |
 |---|---|
-| `ui` | `App`、实体、上下文和效果队列；元素（`div`、`text`、`styled_text`、`svg`、`canvas`、`img`、`view`、`component`、`deferred`、`cached_view`）；样式、动画、虚拟列表、定时器；输入事件、拖动、焦点、动作和按键绑定；`TextInput`；`Window` |
-| `scene` | 几何、颜色、图元（矩形、阴影、单色和彩色精灵、图片）、按绘制顺序合批、字形图集和图片登记 |
+| `ui` | `App`、实体、上下文和效果队列；元素（`div`、`text`、`styled_text`、`svg`、`canvas`、`img`、`view`、`component`、`deferred`、`cached_view`、`motion_reveal`）；样式和变换、动画（过渡、弹簧、关键帧、进出场、减少动态效果）、虚拟列表、定时器；输入事件、拖动、焦点、动作和按键绑定；`TextInput`；`Window` |
+| `scene` | 几何、颜色、仿射变换、图元（矩形、阴影、单色和彩色精灵、图片）、按绘制顺序合批、字形图集和图片登记 |
 | `text` | 字体加载、塑形、富文本、折行、排版缓存、光标和偏移的换算、区间范围、下划线和删除线、字形光栅化 |
 | `markdown` | 可追加的 Markdown 文档（用 `moonbitstack/moonmd` 解析），渲染成元素树 |
 | `highlight` | 121 种语言的语法高亮（用 `bobzhang/codemirror-lang`），语言识别、深浅两套配色、惰性的 `Highlighter` |
@@ -1507,7 +1565,8 @@ test "提示条两秒后消失" {
 | `counter` | 计数器：鼠标、按键绑定、Tab 切换焦点 | `moon run examples/counter --target native` |
 | `todo` | 待办：输入框（支持拼音输入法）、列表、按钮 | `moon run examples/todo --target native` |
 | `platform_input` | 拖放文件、剪贴板图片、通知、Dock 角标、窗口前台状态 | `moon run examples/platform_input --target native` |
-| `snapshot` | 离屏渲染一个视图并写成 BMP | `moon run examples/snapshot --target native -- out.bmp 2 todo` |
+| `motion_window` | 动画演示：弹簧、过渡、进出场、关键帧、依次播放、错开延迟、展开、变换 | `moon run examples/motion_window --target native` |
+| `snapshot` | 离屏渲染一个视图并写成 BMP；`motion` 用假时钟画出动画进行到某一毫秒的样子 | `moon run examples/snapshot --target native -- out.bmp 2 todo` |
 | `agent_chat` | 完整的应用：和 ACP agent 对话的桌面客户端，详见下文 | `moon run examples/agent_chat --target native -- [目录...]` |
 | `frame_bench`、`text_bench`、`highlight_bench` | 每帧重建、文字排版和语法高亮的基准测试 | `moon run examples/frame_bench --target native --release` |
 
@@ -1605,3 +1664,4 @@ Apache-2.0，见 [LICENSE](https://github.com/xlz-star/gpui-mbt/blob/main/LICENS
 - `vendor/chicle`、`vendor/window`、`vendor/moon_cosmic`：Apache-2.0，各自目录里有上游的 `LICENSE`。
 - `vendor/wuffs`：Apache-2.0 或 MIT 双许可。
 - `icons/` 里内嵌的 Lucide 图标：ISC 许可（`icons/LICENSE`）。
+- `ui` 里的动画（`easing.mbt`、`timing.mbt`、`motion*.mbt`）移植自 [gpui-kit](https://github.com/longbridge/gpui-kit) 的 `gpui-base`（Apache-2.0，Longbridge），弹簧的解析解移植自 [gpui-ce](https://github.com/gpui-ce/gpui-ce) 的 `spring.rs`（Apache-2.0）。

@@ -290,6 +290,17 @@ Windows / Linux / Web 留好接口，后续再接。
 - [x] 验收（`examples/platform_input`）：真实窗口里在后台点按钮读剪贴板，PNG / TIFF / JPEG 都读成 300x200 的 PNG，两个文件（含中文文件名）的路径、纯文字时没有图片；角标设置和清除经程序坞的辅助功能属性确认；切到别的应用后窗口显示“不在前台”、通知和跳动照常触发，切回来恢复；`usernoted` 日志里能看到 `osascript` 的通知连接
   - 拖放：没有用真实指针从访达拖（后台的 computer use 做不了跨应用拖动，也不该抢用户的指针）。用注入的动态库给窗口发假的 `NSDraggingInfo`（走窗口的 `draggingEntered:` 等入口，经窗口代理进窗口库），截图确认：文件进入后提示变成“松开以放下 2 个文件”、移进放置区高亮、放下后列出两个路径和位置 (380, 150)、再进入再离开后恢复
 
+### 动画移植：gpui-kit Base Motion 和变换 ✅
+
+- [x] 按 id 跨帧保存的元素状态（`element_state.mbt`）：原来动画专用的两张表推广成通用的，过渡、弹簧、关键帧、进出场、依次播放、展开都存在这里；缓存视图沿用时重放状态的键
+- [x] 视图在元素编号路径里加一段实体编号（同 GPUI 的 `ElementId::View`），同一种视图的几个实例的按下、动画状态不再混在一起
+- [x] 移植 `gpui_base::motion`：`Easing`（CSS 关键字、`cubic-bezier`、`steps`、`linear()`）、`Timing`、`Window::transition` / `TransitionState`（CSS 式反向缩短）、`Window::spring`（gpui-ce 的解析解，保留速度）、`Keyframes` / `Discrete`、`Presence`、`Sequence`、`Stagger`、`motion_reveal`。MoonBit 没有 `Any`，可动画的值通过 `Animatable` 拆成 `Double` 分量存储，弹簧按分量求解
+- [x] 减少动态效果：`App::reduce_motion`，平台层启动和窗口回到前台时读 `accessibilityDisplayShouldReduceMotion`；原有的 `with_animation` 也遵守（只播一次的停在终点，循环的停在起点）
+- [x] 仿射变换：图元带局部到窗口的变换和变换后的裁剪，着色器在局部坐标里算圆角、边框和遮罩（抗锯齿带按屏幕像素宽），变换后的精灵按预乘颜色双线性插值；`Window::with_transform` 让命中区域按变换后的形状命中、鼠标监听收到局部坐标、输入法候选窗位置跟着变换；推迟绘制的元素保留原位置的变换；缓存视图的条件里加上外层变换
+- [x] `Div::translate` / `scale` / `rotate` / `transform` / `motion_transform`，以元素中心为原点，不影响布局
+- [x] 测试：移植 gpui-kit 的缓动、时间轴、过渡、关键帧、进出场、依次播放、弹簧测试，另加多分量弹簧、元素状态丢弃、视图实例隔离、`with_animation` 减少动态效果；变换的几何、离屏像素（平移缩放、旋转抗锯齿、窗口裁剪、遮罩随旋转、精灵双线性）、命中测试和事件坐标
+- [x] 验收（`examples/motion`）：离屏用假时钟截取“全部演示”后 0、120、400、1400 毫秒的画面，各面板的中间状态正确；真实窗口里旋转卡片后，点旋转后的形状内、原矩形外的位置计数加一，点原矩形转走的角不计数
+
 ### Agent 聊天（`examples/agent_chat`）
 
 agent 作为子进程运行，通过 ACP（Agent Client Protocol：标准输入输出上的 JSON-RPC 2.0，一行一条消息）对话。omp（`omp --mode acp`）和 OpenCode（`opencode acp`）原生支持 ACP；Claude Code、Codex 经 npm 上的适配器（`npx -y @agentclientprotocol/claude-agent-acp`、`@agentclientprotocol/codex-acp`）连接。每个线程可以挑一个。

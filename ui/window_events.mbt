@@ -7,8 +7,12 @@ pub struct HitboxId(Int32)
 /// 命中区域：元素在预绘制阶段登记，事件分发和悬停判断都基于它。
 priv struct Hitbox {
   id : Int32
-  /// 已经和当时的裁剪区域求过交集
+  /// 局部坐标，已经和当时的裁剪区域求过交集
   bounds : @scene.Bounds
+  /// 登记时有变换：窗口坐标换回局部坐标的逆变换
+  inverse : @scene.Transform?
+  /// 变换后按窗口坐标的裁剪
+  clip : @scene.Bounds
   /// 挡住它下面的命中区域
   occlude : Bool
   cursor : CursorStyle?
@@ -60,7 +64,7 @@ fn Window::begin_interaction_frame(self : Window) -> Unit {
   self.dispatch_current = 0
   self.tab_stops.clear()
   self.element_ids.clear()
-  self.next_animations.clear()
+  self.next_element_states.clear()
   self.next_rendered_views.clear()
   self.next_input_handler = None
 }
@@ -72,10 +76,10 @@ fn Window::end_interaction_frame(self : Window) -> Unit {
   self.next_rendered_views = rendered
   self.input_handler = self.next_input_handler
   self.caches.end_frame()
-  // 本帧没用到的动画状态随之丢弃
-  let animations = self.animations
-  self.animations = self.next_animations
-  self.next_animations = animations
+  // 本帧没用到的元素状态随之丢弃
+  let states = self.element_states
+  self.element_states = self.next_element_states
+  self.next_element_states = states
 }
 
 // ---- 重绘调度 ----
@@ -211,9 +215,25 @@ pub fn Window::insert_hitbox(
 ) -> HitboxId {
   let id = self.next_hitbox_id
   self.next_hitbox_id += 1
+  let bounds = bounds.intersect(self.content_mask().bounds)
+  let (bounds, inverse, clip) : (
+    @scene.Bounds,
+    @scene.Transform?,
+    @scene.Bounds,
+  ) = if self.transform.is_identity() {
+    (bounds, None, @scene.unbounded)
+  } else {
+    match self.transform.inverse() {
+      Some(inverse) => (bounds, Some(inverse), self.clip.bounds)
+      // 缩放为 0：什么也点不到
+      None => (@scene.Bounds::new(0.0, 0.0, 0.0, 0.0), None, self.clip.bounds)
+    }
+  }
   self.hitboxes.push({
     id,
-    bounds: bounds.intersect(self.content_mask().bounds),
+    bounds,
+    inverse,
+    clip,
     occlude,
     cursor,
     view: self.current_view,
@@ -247,7 +267,11 @@ fn Window::hit_test(self : Window, position : Point?) -> Array[Int32] {
   guard position is Some(p) else { return result }
   for i = self.hitboxes.length() - 1; i >= 0; i = i - 1 {
     let hitbox = self.hitboxes[i]
-    if hitbox.bounds.contains(p.x, p.y) {
+    let (x, y) = match hitbox.inverse {
+      Some(inverse) => inverse.apply(p.x, p.y)
+      None => (p.x, p.y)
+    }
+    if hitbox.bounds.contains(x, y) && hitbox.clip.contains(p.x, p.y) {
       result.push(hitbox.id)
       if hitbox.occlude {
         break
@@ -295,9 +319,16 @@ pub fn Window::cursor_style(self : Window) -> CursorStyle {
 // ---- 鼠标事件 ----
 
 ///|
-/// 登记鼠标事件监听者。应在绘制阶段调用。
+/// 登记鼠标事件监听者。应在绘制阶段调用。在 `Window::with_transform` 里登记
+/// 的监听者收到的事件位置是局部坐标。
 pub fn Window::on_mouse_event(self : Window, listener : MouseListener) -> Unit {
-  self.mouse_listeners.push(listener)
+  if self.transform.is_identity() {
+    self.mouse_listeners.push(listener)
+  } else if self.transform.inverse() is Some(inverse) {
+    self.mouse_listeners.push((event, phase, window, app) => {
+      listener(event.to_local(inverse), phase, window, app)
+    })
+  }
 }
 
 ///|

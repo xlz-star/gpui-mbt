@@ -2,6 +2,7 @@ import {
   "xlz-star/gpui-mbt/gpu",
   "xlz-star/gpui-mbt/ui",
   "xlz-star/gpui-mbt/examples/showcase",
+  "xlz-star/gpui-mbt/examples/motion",
   "moonbitlang/core/env",
   "moonbitlang/core/string",
   "moonbitlang/x/fs",

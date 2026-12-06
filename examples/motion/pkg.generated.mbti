@@ -1,0 +1,35 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "xlz-star/gpui-mbt/examples/motion"
+
+import {
+  "xlz-star/gpui-mbt/scene",
+  "xlz-star/gpui-mbt/ui",
+}
+
+// Values
+pub let background : @scene.Rgba
+
+pub let height : Float
+
+pub let width : Float
+
+// Errors
+
+// Types and methods
+pub struct MotionDemo {
+  mut segment : Int32
+  mut switch_on : Bool
+  mut notice : Bool
+  mut toast : Int32
+  mut list : Int32
+  mut reveal : Bool
+  mut card : Int32
+  mut card_hits : Int32
+}
+pub fn MotionDemo::new(@ui.Context[Self]) -> Self
+pub fn MotionDemo::trigger_all(Self, @ui.Context[Self]) -> Unit
+pub impl @ui.Render for MotionDemo
+
+// Type aliases
+
+// Traits

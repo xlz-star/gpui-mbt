@@ -306,19 +306,23 @@ pub impl Element for Div with fn prepaint(self, bounds, window) {
   let ia = self.interactivity
   window.with_element_id(ia.id, () => {
     ia.global_id = window.global_element_id()
-    // 先于子元素登记：子元素的命中区域在上层
-    ia.hitbox = if self.needs_hitbox() {
-      Some(window.insert_hitbox(bounds, occlude=ia.occlude, cursor?=ia.cursor))
-    } else {
-      None
-    }
-    let offset = self.update_scroll(bounds, window)
-    // 预绘制阶段也乘上不透明度：缓存视图在这时就要知道绘制时的不透明度
-    with_opacity_if(window, self.style.opacity, () => {
-      with_optional_mask(window, self.clip_mask(bounds), () => {
-        for child in self.children {
-          child.prepaint_at(bounds.x, bounds.y - offset, window)
-        }
+    with_element_transform(window, self.style.transform, bounds, () => {
+      // 先于子元素登记：子元素的命中区域在上层
+      ia.hitbox = if self.needs_hitbox() {
+        Some(
+          window.insert_hitbox(bounds, occlude=ia.occlude, cursor?=ia.cursor),
+        )
+      } else {
+        None
+      }
+      let offset = self.update_scroll(bounds, window)
+      // 预绘制阶段也乘上不透明度：缓存视图在这时就要知道绘制时的不透明度
+      with_opacity_if(window, self.style.opacity, () => {
+        with_optional_mask(window, self.clip_mask(bounds), () => {
+          for child in self.children {
+            child.prepaint_at(bounds.x, bounds.y - offset, window)
+          }
+        })
       })
     })
   })
@@ -331,6 +335,27 @@ fn with_opacity_if(window : Window, opacity : Float, f : () -> Unit) -> Unit {
   } else {
     f()
   }
+}
+
+///|
+/// 以 `bounds` 的中心为原点套上元素的变换。
+fn with_element_transform(
+  window : Window,
+  transform : @scene.Transform,
+  bounds : @scene.Bounds,
+  f : () -> Unit,
+) -> Unit {
+  if transform.is_identity() {
+    return f()
+  }
+  let cx = bounds.x + bounds.width / 2.0
+  let cy = bounds.y + bounds.height / 2.0
+  window.with_transform(
+    @scene.Transform::translate(-cx, -cy)
+    .then(transform)
+    .then(@scene.Transform::translate(cx, cy)),
+    f,
+  )
 }
 
 ///|
@@ -359,8 +384,10 @@ pub impl Element for Div with fn paint(self, bounds, window) {
   if style.display is None {
     return
   }
-  with_opacity_if(window, style.opacity, () => {
-    self.paint_contents(bounds, window)
+  with_element_transform(window, style.transform, bounds, () => {
+    with_opacity_if(window, style.opacity, () => {
+      self.paint_contents(bounds, window)
+    })
   })
 }
 

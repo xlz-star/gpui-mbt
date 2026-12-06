@@ -149,6 +149,8 @@ pub(all) struct Style {
   mut box_shadows : Array[BoxShadow]
   /// 整个元素（含子元素）的不透明度，0 到 1
   mut opacity : Float
+  /// 绘制时的变换，以元素中心为原点，见 `Div::translate`
+  mut transform : @scene.Transform
   mut overflow_x : Overflow
   mut overflow_y : Overflow
   mut text : TextRefinement
@@ -185,6 +187,7 @@ pub fn Style::new() -> Style {
     corner_radii: @scene.Corners::all(0.0),
     box_shadows: [],
     opacity: 1.0,
+    transform: @scene.Transform::identity(),
     overflow_x: Visible,
     overflow_y: Visible,
     text: TextRefinement::new(),

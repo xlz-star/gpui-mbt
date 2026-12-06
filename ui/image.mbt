@@ -124,12 +124,13 @@ pub fn Window::paint_image(
   bounds : @scene.Bounds,
 ) -> Unit {
   guard self.image_state(source) is Loaded(id~, ..) else { return }
-  self.scene.insert_image({
-    bounds: self.device(bounds),
-    content_mask: self.device_mask(),
-    image: id,
-    opacity: 1.0,
-  })
+  self.scene.insert_image(
+    @scene.ImageSprite::new(
+      self.device(bounds),
+      id,
+      content_mask=self.device_mask(),
+    ),
+  )
 }
 
 ///|

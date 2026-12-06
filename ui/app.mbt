@@ -66,6 +66,10 @@ struct App {
   streams : Array[StreamListener]
   /// 还没到点的定时器，见 `timer.mbt`
   timers : Array[PendingTimer]
+  /// 减少动态效果，见 `App::reduce_motion`
+  mut reduce_motion : Bool
+  /// 应用自己设置过 `reduce_motion`，之后不再跟随系统设置
+  mut reduce_motion_owned : Bool
 }
 
 ///|
@@ -95,6 +99,8 @@ pub fn App::new() -> App {
     background_callbacks: @hashmap.HashMap([]),
     streams: [],
     timers: [],
+    reduce_motion: false,
+    reduce_motion_owned: false,
   }
   app.bind_keys(text_input_bindings())
   app
@@ -150,6 +156,42 @@ pub fn App::set_desktop(
 /// 当前时间（毫秒）。光标闪烁、连击判断和定时重绘都用它。
 pub fn App::now(self : App) -> Double {
   (self.clock)()
+}
+
+///|
+/// 是否减少动态效果。为真时位移类动画直接到达终点、不再请求重绘：
+/// `with_animation` 只播一次的停在终点、循环的停在起点；`Window::transition`、
+/// `Window::spring`、关键帧、`Presence` 和 `Sequence` 直接取目标值（构造时
+/// 用 `ReducedMotion::Continue` 的过渡除外）。平台层启动时读取系统的
+/// “减少动态效果”设置。动画不能是传达状态的唯一方式。
+pub fn App::reduce_motion(self : App) -> Bool {
+  self.reduce_motion
+}
+
+///|
+/// 设置是否减少动态效果，所有窗口全部重绘。调用之后应用自己负责这个设置，
+/// 不再跟随系统。
+pub fn App::set_reduce_motion(self : App, reduce : Bool) -> Unit {
+  self.reduce_motion_owned = true
+  self.apply_reduce_motion(reduce)
+}
+
+///|
+/// 平台层读到系统的“减少动态效果”设置时调用；应用自己设置过时不覆盖。
+pub fn App::set_system_reduce_motion(self : App, reduce : Bool) -> Unit {
+  if !self.reduce_motion_owned {
+    self.apply_reduce_motion(reduce)
+  }
+}
+
+///|
+fn App::apply_reduce_motion(self : App, reduce : Bool) -> Unit {
+  if self.reduce_motion != reduce {
+    self.reduce_motion = reduce
+    for window in self.windows {
+      window.refresh()
+    }
+  }
 }
 
 ///|

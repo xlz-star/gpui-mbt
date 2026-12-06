@@ -56,6 +56,10 @@ struct Window {
   mut layout_state : LayoutState
   content_masks : Array[@scene.ContentMask]
   text_styles : Array[ResolvedText]
+  /// 当前局部坐标（逻辑像素）到窗口坐标的变换，见 `Window::with_transform`
+  mut transform : @scene.Transform
+  /// 变换之后按窗口坐标（逻辑像素）再做的裁剪：进入变换前外层的裁剪区域
+  mut clip : @scene.ContentMask
   // ---- 每帧重建的交互数据，事件分发时使用上一帧的结果 ----
   hitboxes : Array[Hitbox]
   /// 下一个命中区域的编号：跨帧递增，缓存视图重放的监听者拿着的编号仍然有效
@@ -109,10 +113,9 @@ struct Window {
   mut last_frame : (Float, Float, Float)
   /// 本帧绘制时请求的下一帧时间（`App::now` 的时间基）
   mut next_frame_at : Double?
-  /// 动画状态（按全局元素编号），见 `animation.mbt`。本帧用到的记进
-  /// `next_animations`，帧末替换 `animations`：某一帧没画到的动画就此丢弃
-  mut animations : @hashmap.HashMap[String, AnimationState]
-  mut next_animations : @hashmap.HashMap[String, AnimationState]
+  /// 跨帧保存的元素状态（动画、过渡、弹簧等），见 `element_state.mbt`
+  mut element_states : @hashmap.HashMap[String, ElementState]
+  mut next_element_states : @hashmap.HashMap[String, ElementState]
   /// 视图缓存，见 `view_cache.mbt`
   caches : ViewCaches
 }
@@ -139,6 +142,8 @@ pub fn Window::new(app : App) -> Window {
     content_masks: [],
     text_styles: [],
     hitboxes: [],
+    transform: @scene.Transform::identity(),
+    clip: @scene.unmasked,
     next_hitbox_id: 0,
     mouse_listeners: [],
     drop_listeners: [],
@@ -171,8 +176,8 @@ pub fn Window::new(app : App) -> Window {
     root: None,
     last_frame: (0.0, 0.0, 0.0),
     next_frame_at: None,
-    animations: @hashmap.HashMap([]),
-    next_animations: @hashmap.HashMap([]),
+    element_states: @hashmap.HashMap([]),
+    next_element_states: @hashmap.HashMap([]),
     caches: ViewCaches::new(),
   }
   app.windows.push(window)
@@ -269,6 +274,105 @@ pub fn Window::with_opacity(
 }
 
 ///|
+/// 在 `transform`（作用在当前局部坐标上，逻辑像素）下执行 `f`，可以嵌套。
+/// 期间画的图元都经它变换；登记的命中区域按变换后的形状命中；鼠标监听收到
+/// 的事件位置换回局部坐标。`Window::content_mask` 期间是局部坐标下的保守
+/// 范围，精确的裁剪在变换后按窗口坐标做。
+pub fn Window::with_transform(
+  self : Window,
+  transform : @scene.Transform,
+  f : () -> Unit,
+) -> Unit {
+  if transform.is_identity() {
+    return f()
+  }
+  let outer_transform = self.transform
+  let outer_clip = self.clip
+  // 外层的裁剪换到窗口坐标；外层有旋转时只能取包围盒
+  let mask = self.content_mask()
+  self.clip = outer_clip.intersect(
+    if outer_transform.is_identity() {
+      mask
+    } else {
+      outer_transform.map_mask(mask)
+    },
+  )
+  self.transform = transform.then(outer_transform)
+  self.content_masks.push(self.local_clip())
+  self.sync_scene_transform()
+  f()
+  self.content_masks.pop() |> ignore
+  self.transform = outer_transform
+  self.clip = outer_clip
+  self.sync_scene_transform()
+}
+
+///|
+/// 换成 `transform`（从窗口坐标算起）执行 `f`，不受外层裁剪：推迟绘制的元素
+/// 回到原位置的变换时用。
+fn Window::with_absolute_transform(
+  self : Window,
+  transform : @scene.Transform,
+  f : () -> Unit,
+) -> Unit {
+  if transform.is_identity() && self.transform.is_identity() {
+    return f()
+  }
+  let outer_transform = self.transform
+  let outer_clip = self.clip
+  self.clip = self.content_mask()
+  self.transform = transform
+  self.content_masks.push(self.local_clip())
+  self.sync_scene_transform()
+  f()
+  self.content_masks.pop() |> ignore
+  self.transform = outer_transform
+  self.clip = outer_clip
+  self.sync_scene_transform()
+}
+
+///|
+/// 变换后的裁剪换回局部坐标的包围盒（比精确范围大，只用于剔除）；变换退化时
+/// 为空。
+fn Window::local_clip(self : Window) -> @scene.ContentMask {
+  match self.transform.inverse() {
+    Some(inverse) =>
+      @scene.ContentMask::new(inverse.map_bounds(self.clip.bounds))
+    None => @scene.ContentMask::new(@scene.Bounds::new(0.0, 0.0, 0.0, 0.0))
+  }
+}
+
+///|
+fn Window::sync_scene_transform(self : Window) -> Unit {
+  if self.transform.is_identity() {
+    self.scene.set_transform(@scene.Transform::identity(), @scene.unmasked)
+  } else {
+    self.scene.set_transform(
+      self.transform.scale_translation(self.scale),
+      self.clip.scale(self.scale),
+    )
+  }
+}
+
+///|
+/// 当前局部坐标（逻辑像素）到窗口坐标的变换。
+pub fn Window::transform(self : Window) -> @scene.Transform {
+  self.transform
+}
+
+///|
+/// 窗口坐标的点换成当前局部坐标；变换退化时原样返回。
+pub fn Window::to_local(self : Window, point : Point) -> Point {
+  match self.transform.inverse() {
+    Some(inverse) if !self.transform.is_identity() => {
+      let (x, y) = inverse.apply(point.x, point.y)
+      { x, y, }
+    }
+    _ => point
+  }
+}
+
+///|
 /// chicle 只会在节点编号非法时出错；元素树由框架构建，出错说明框架有缺陷。
 fn[T] layout_call(f : () -> T raise) -> T {
   f() catch {
@@ -308,6 +412,8 @@ fn Window::draw_frame(
   // 需要定时重绘的元素在本帧绘制时重新请求
   self.next_frame_at = None
   self.scene.clear()
+  self.transform = @scene.Transform::identity()
+  self.clip = @scene.unmasked
   self.scale = scale
   self.begin_layout_frame()
   self.content_masks.clear()
@@ -549,19 +655,21 @@ pub fn Window::paint_quad(
   corner_radii~ : @scene.Corners = @scene.Corners::all(0.0),
 ) -> Unit {
   let s = self.scale
-  self.scene.insert_quad({
-    bounds: self.device(bounds),
-    content_mask: self.device_mask(),
-    background,
-    border_color,
-    corner_radii: self.device_corners(corner_radii),
-    border_widths: {
-      top: border_widths.top * s,
-      right: border_widths.right * s,
-      bottom: border_widths.bottom * s,
-      left: border_widths.left * s,
-    },
-  })
+  self.scene.insert_quad(
+    @scene.Quad::new(
+      self.device(bounds),
+      content_mask=self.device_mask(),
+      background~,
+      border_color~,
+      corner_radii=self.device_corners(corner_radii),
+      border_widths={
+        top: border_widths.top * s,
+        right: border_widths.right * s,
+        bottom: border_widths.bottom * s,
+        left: border_widths.left * s,
+      },
+    ),
+  )
 }
 
 ///|
@@ -578,13 +686,15 @@ pub fn Window::paint_shadow(
     bounds.width,
     bounds.height,
   ).dilate(shadow.spread)
-  self.scene.insert_shadow({
-    bounds: self.device(shadow_bounds),
-    corner_radii: self.device_corners(corner_radii),
-    content_mask: self.device_mask(),
-    color: shadow.color,
-    blur_radius: shadow.blur * self.scale,
-  })
+  self.scene.insert_shadow(
+    @scene.Shadow::new(
+      self.device(shadow_bounds),
+      shadow.color,
+      corner_radii=self.device_corners(corner_radii),
+      content_mask=self.device_mask(),
+      blur_radius=shadow.blur * self.scale,
+    ),
+  )
 }
 
 ///|

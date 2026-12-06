@@ -11,6 +11,7 @@ import {
   "moonbitlang/core/hashset",
   "moonbit-community/unicode-segmentation" @segmentation,
   "moonbitlang/core/bench",
+  "moonbitlang/core/math",
 }
 
 import {

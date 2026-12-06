@@ -31,6 +31,13 @@ double gpui_mbt_macos_now_ms(void) {
   return CFAbsoluteTimeGetCurrent() * 1000.0;
 }
 
+// 系统设置里的“减少动态效果”（辅助功能 > 显示）。
+int32_t gpui_mbt_macos_reduce_motion(void) {
+  return [[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceMotion]
+             ? 1
+             : 0;
+}
+
 // 后台任务完成时由工作线程调用，唤醒主线程的事件循环。不能用窗口库的
 // `EventLoopProxy::wake_up`：它会执行 MoonBit 代码，只能在主线程调用。
 // 这里只发信号给一个什么也不做的 run loop source，事件循环醒来处理完它，

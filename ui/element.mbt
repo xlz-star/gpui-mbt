@@ -118,19 +118,34 @@ priv struct Lazy {
 }
 
 ///|
+/// 视图在元素编号路径里占的一段（与 GPUI 的 `ElementId::View` 相同）：同一种
+/// 视图的几个实例各自的按下、动画等状态不会混在一起。组件没有这一段。
+fn Lazy::path_id(self : Lazy) -> String? {
+  if self.view >= 0 {
+    Some("view-\{self.view}")
+  } else {
+    None
+  }
+}
+
+///|
 impl Element for Lazy with fn request_layout(self, window) {
-  let child = (self.build)(window)
-  self.child = Some(child)
-  child.request_layout(window)
+  window.with_element_id(self.path_id(), () => {
+    let child = (self.build)(window)
+    self.child = Some(child)
+    child.request_layout(window)
+  })
 }
 
 ///|
 impl Element for Lazy with fn prepaint(self, bounds, window) {
   if self.child is Some(child) {
-    window.in_view(self.view, () => {
-      // 子元素的布局节点就是本元素的节点，位置相同
-      child.bounds = bounds
-      child.element.prepaint(bounds, window)
+    window.with_element_id(self.path_id(), () => {
+      window.in_view(self.view, () => {
+        // 子元素的布局节点就是本元素的节点，位置相同
+        child.bounds = bounds
+        child.element.prepaint(bounds, window)
+      })
     })
   }
 }
@@ -138,7 +153,9 @@ impl Element for Lazy with fn prepaint(self, bounds, window) {
 ///|
 impl Element for Lazy with fn paint(self, _bounds, window) {
   if self.child is Some(child) {
-    window.in_view(self.view, () => child.paint(window))
+    window.with_element_id(self.path_id(), () => {
+      window.in_view(self.view, () => child.paint(window))
+    })
   }
 }
 

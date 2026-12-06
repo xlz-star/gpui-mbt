@@ -16,7 +16,10 @@ priv struct ViewCacheKey {
   text : ResolvedText
   opacity : Float
   scale : Float
-  /// 元素编号路径：按下状态和动画状态都按它记
+  /// 外层的变换和变换后的裁剪：录下的图元和命中区域都带着它们
+  transform : @scene.Transform
+  clip : @scene.ContentMask
+  /// 元素编号路径：按下状态和元素状态都按它记
   element_path : String
 }
 
@@ -24,7 +27,7 @@ priv struct ViewCacheKey {
 /// 一个阶段（预绘制或绘制）开始时各处记录的位置，见 `Window::record_phase`。
 priv struct PhaseMark {
   views : Int32
-  animations : Int32
+  states : Int32
   frame_requests : Int32
   text : Int32
   hitboxes : Int32
@@ -36,8 +39,8 @@ priv struct PhaseMark {
 priv struct PhaseRecord {
   /// 渲染过的视图，包括里面的缓存视图沿用时记下的
   views : Array[Int32]
-  /// 用到的动画状态的键
-  animations : Array[String]
+  /// 用到的元素状态的键
+  states : Array[String]
   /// 请求的最早的定时重绘时间
   frame_at : Double?
   text : @text.TextUsage
@@ -85,7 +88,7 @@ priv struct ViewCaches {
   replayed_hitboxes : Array[Int32]
   // ---- 本帧的记录，录制时按位置截取 ----
   views : Array[Int32]
-  animations : Array[String]
+  states : Array[String]
   frame_requests : Array[Double]
   /// 存进 `next_entries` 的缓存视图，按存入顺序
   stored : Array[Int32]
@@ -103,7 +106,7 @@ fn ViewCaches::new() -> ViewCaches {
     next_entries: @hashmap.HashMap([]),
     replayed_hitboxes: [],
     views: [],
-    animations: [],
+    states: [],
     frame_requests: [],
     stored: [],
   }
@@ -127,7 +130,7 @@ fn ViewCaches::begin_frame(
   self.next_entries.clear()
   self.replayed_hitboxes.clear()
   self.views.clear()
-  self.animations.clear()
+  self.states.clear()
   self.frame_requests.clear()
   self.stored.clear()
 }
@@ -192,7 +195,7 @@ fn Window::redraw_stale_hover(self : Window, hovered : Array[Int32]) -> Unit {
 fn Window::phase_mark(self : Window) -> PhaseMark {
   {
     views: self.caches.views.length(),
-    animations: self.caches.animations.length(),
+    states: self.caches.states.length(),
     frame_requests: self.caches.frame_requests.length(),
     text: self.app.text_system.usage_mark(),
     hitboxes: self.hitboxes.length(),
@@ -213,7 +216,7 @@ fn Window::record_phase(self : Window, mark : PhaseMark) -> PhaseRecord {
   }
   {
     views: self.caches.views[mark.views:].to_owned(),
-    animations: self.caches.animations[mark.animations:].to_owned(),
+    states: self.caches.states[mark.states:].to_owned(),
     frame_at,
     text: self.app.text_system.usage_since(mark.text),
     hitboxes: self.hitboxes[mark.hitboxes:].to_owned(),
@@ -227,14 +230,14 @@ fn Window::replay_phase(self : Window, record : PhaseRecord) -> Unit {
   for id in record.views {
     self.record_view(id)
   }
-  // 动画状态和其它状态一样，某一帧没用到就丢弃；沿用的视图里的（已经播完的）
-  // 动画要接着保留
-  for key in record.animations {
-    if !self.next_animations.contains(key) &&
-      self.animations.get(key) is Some(state) {
-      self.next_animations.set(key, state)
+  // 元素状态和其它状态一样，某一帧没用到就丢弃；沿用的视图里的（已经播完
+  // 的动画、停下的弹簧等）要接着保留
+  for key in record.states {
+    if !self.next_element_states.contains(key) &&
+      self.element_states.get(key) is Some(state) {
+      self.next_element_states.set(key, state)
     }
-    self.caches.animations.push(key)
+    self.caches.states.push(key)
   }
   if record.frame_at is Some(at) {
     self.request_frame_at(at)
@@ -310,6 +313,8 @@ impl Element for CachedView with fn prepaint(self, bounds, window) {
     mask: window.content_mask(),
     text: self.text,
     opacity: window.scene.opacity(),
+    transform: window.transform,
+    clip: window.clip,
     scale: window.scale,
     element_path: window.global_element_id(),
   }

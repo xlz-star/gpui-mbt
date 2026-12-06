@@ -1,7 +1,10 @@
 ///|
 /// 离屏渲染演示画面并写成 BMP，不需要窗口。
 ///
-/// 用法：`moon run examples/snapshot --target native -- <输出路径> [缩放系数] [showcase | counter | todo]`
+/// 用法：`moon run examples/snapshot --target native -- <输出路径> [缩放系数] [showcase | counter | todo | motion] [毫秒]`
+///
+/// `motion` 用假时钟：初始动画播完后点一次“全部演示”，画出之后第 `毫秒` 毫秒
+/// （默认 150）的样子。
 fn main {
   let args = @env.args()
   guard args.length() >= 2 else {
@@ -19,13 +22,28 @@ fn main {
   } else {
     2.0
   }
-  // 第三个参数选择视图：showcase（默认）、counter 或 todo
+  // 第三个参数选择视图：showcase（默认）、counter、todo 或 motion
   let name = if args.length() >= 4 { args[3] } else { "showcase" }
+  let offset = if args.length() >= 5 {
+    @string.parse_double(args[4]) catch {
+      _ => {
+        println("毫秒数不是数字: \{args[4]}")
+        return
+      }
+    }
+  } else {
+    150.0
+  }
   let app = @ui.App::new()
   if app.text_system().load_system_fonts() == 0 {
     println("没有找到系统字体，文字不会显示")
   }
   let window = @ui.Window::new(app)
+  let now = Ref(0.0)
+  if name == "motion" {
+    app.set_clock(() => now.val)
+  }
+  let mut motion_demo : @ui.Entity[@motion.MotionDemo]? = None
   let (logical_width, logical_height) = match name {
     "counter" => {
       @showcase.bind_counter_keys(app)
@@ -37,12 +55,33 @@ fn main {
       window.set_root(app.new_entity(@showcase.Todo::new))
       (@showcase.todo_width, @showcase.todo_height)
     }
+    "motion" => {
+      let entity = app.new_entity(@motion.MotionDemo::new)
+      motion_demo = Some(entity)
+      window.set_root(entity)
+      (@motion.width, @motion.height)
+    }
     _ => {
       window.set_root(app.new_entity(_ => @showcase.Showcase::new(app)))
       (@showcase.width, @showcase.height)
     }
   }
   window.render_root(logical_width, logical_height, scale) |> ignore
+  if motion_demo is Some(entity) {
+    // 按大约 60 帧每秒推进假时钟；和平台层一样，到了动画请求的时间才重画
+    let advance = (ms : Double) => {
+      let end = now.val + ms
+      while now.val < end {
+        now.val = (now.val + 16.0).min(end)
+        window.advance_time() |> ignore
+        window.render_root(logical_width, logical_height, scale) |> ignore
+      }
+    }
+    advance(3000.0)
+    entity.update(app, (demo, cx) => demo.trigger_all(cx))
+    window.render_root(logical_width, logical_height, scale) |> ignore
+    advance(offset)
+  }
   if name == "todo" {
     // 走真实的输入路径：输入法提交文字、回车添加，最后留一段拼音预编辑
     let enter : @ui.KeyDownEvent = {
@@ -85,7 +124,11 @@ fn main {
   let rgba = @gpu.render_offscreen(
     window.scene(),
     window.atlas(),
-    @showcase.background,
+    if name == "motion" {
+      @motion.background
+    } else {
+      @showcase.background
+    },
     width,
     height,
   ) catch {

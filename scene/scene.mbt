@@ -9,6 +9,11 @@ pub(all) struct Quad {
   border_color : Rgba
   corner_radii : Corners
   border_widths : Edges
+  /// 局部坐标到窗口坐标的变换；`bounds` 和 `content_mask` 都在局部坐标里。
+  /// 插入时取场景当前的变换，见 `Scene::set_transform`
+  transform : Transform
+  /// 变换之后再按窗口坐标裁剪
+  clip : ContentMask
 }
 
 ///|
@@ -27,6 +32,8 @@ pub fn Quad::new(
     border_color,
     corner_radii,
     border_widths,
+    transform: Transform::identity(),
+    clip: unmasked,
   }
 }
 
@@ -39,6 +46,10 @@ pub(all) struct Shadow {
   content_mask : ContentMask
   color : Rgba
   blur_radius : Float
+  /// 同 `Quad::transform`
+  transform : Transform
+  /// 同 `Quad::clip`
+  clip : ContentMask
 }
 
 ///|
@@ -49,7 +60,15 @@ pub fn Shadow::new(
   corner_radii~ : Corners = Corners::all(0.0),
   content_mask~ : ContentMask = unmasked,
 ) -> Shadow {
-  { bounds, corner_radii, content_mask, color, blur_radius, }
+  {
+    bounds,
+    corner_radii,
+    content_mask,
+    color,
+    blur_radius,
+    transform: Transform::identity(),
+    clip: unmasked,
+  }
 }
 
 ///|
@@ -60,18 +79,39 @@ pub fn Shadow::visible_bounds(self : Shadow) -> Bounds {
 
 ///|
 /// 单色精灵：从图集取覆盖率，乘以 `color` 绘制（字形）。
-/// `bounds` 与 `tile` 尺寸一致，按 1:1 纹素对齐采样。
+/// `bounds` 与 `tile` 尺寸一致，按 1:1 纹素对齐采样；有变换时双线性采样。
 #derive(Eq, Debug)
 pub(all) struct MonochromeSprite {
   bounds : Bounds
   content_mask : ContentMask
   color : Rgba
   tile : AtlasTile
+  /// 同 `Quad::transform`
+  transform : Transform
+  /// 同 `Quad::clip`
+  clip : ContentMask
+}
+
+///|
+pub fn MonochromeSprite::new(
+  bounds : Bounds,
+  color : Rgba,
+  tile : AtlasTile,
+  content_mask~ : ContentMask = unmasked,
+) -> MonochromeSprite {
+  {
+    bounds,
+    content_mask,
+    color,
+    tile,
+    transform: Transform::identity(),
+    clip: unmasked,
+  }
 }
 
 ///|
 /// 彩色精灵：直接画出图集彩色页里的 RGBA 图像（emoji 等），不着色。
-/// `bounds` 与 `tile` 尺寸一致，按 1:1 纹素对齐采样。
+/// `bounds` 与 `tile` 尺寸一致，按 1:1 纹素对齐采样；有变换时双线性采样。
 #derive(Eq, Debug)
 pub(all) struct PolychromeSprite {
   bounds : Bounds
@@ -79,6 +119,27 @@ pub(all) struct PolychromeSprite {
   tile : AtlasTile
   /// 不透明度（0 到 1），乘在图像的 alpha 上
   opacity : Float
+  /// 同 `Quad::transform`
+  transform : Transform
+  /// 同 `Quad::clip`
+  clip : ContentMask
+}
+
+///|
+pub fn PolychromeSprite::new(
+  bounds : Bounds,
+  tile : AtlasTile,
+  opacity~ : Float = 1.0,
+  content_mask~ : ContentMask = unmasked,
+) -> PolychromeSprite {
+  {
+    bounds,
+    content_mask,
+    tile,
+    opacity,
+    transform: Transform::identity(),
+    clip: unmasked,
+  }
 }
 
 ///|
@@ -118,6 +179,9 @@ struct Scene {
   batches : Array[PrimitiveBatch]
   /// 之后插入的图元整体乘上的不透明度，见 `Scene::set_opacity`
   mut opacity : Float
+  /// 之后插入的图元的变换和变换后的裁剪，见 `Scene::set_transform`
+  mut transform : Transform
+  mut clip : ContentMask
 }
 
 ///|
@@ -130,11 +194,14 @@ pub fn Scene::new() -> Scene {
     images: [],
     batches: [],
     opacity: 1.0,
+    transform: Transform::identity(),
+    clip: unmasked,
   }
 }
 
 ///|
-/// 清空图元，保留已分配的容量供下一帧复用；不透明度恢复为 1。
+/// 清空图元，保留已分配的容量供下一帧复用；不透明度恢复为 1，变换恢复为
+/// 不变换。
 pub fn Scene::clear(self : Scene) -> Unit {
   self.quads.clear()
   self.shadows.clear()
@@ -143,6 +210,8 @@ pub fn Scene::clear(self : Scene) -> Unit {
   self.images.clear()
   self.batches.clear()
   self.opacity = 1.0
+  self.transform = Transform::identity()
+  self.clip = unmasked
 }
 
 ///|
@@ -158,6 +227,54 @@ pub fn Scene::opacity(self : Scene) -> Float {
 }
 
 ///|
+/// 之后插入的图元从局部坐标经 `transform` 变到窗口坐标，变换后再按窗口坐标
+/// 的 `clip` 裁剪。图元自己的位置和遮罩都在局部坐标里，所以圆角、边框和
+/// 遮罩在旋转、缩放后仍然精确。元素的 `transform` 样式通过它生效。
+pub fn Scene::set_transform(
+  self : Scene,
+  transform : Transform,
+  clip : ContentMask,
+) -> Unit {
+  self.transform = transform
+  self.clip = clip
+}
+
+///|
+pub fn Scene::transform(self : Scene) -> Transform {
+  self.transform
+}
+
+///|
+pub fn Scene::clip(self : Scene) -> ContentMask {
+  self.clip
+}
+
+///|
+/// 局部坐标下 `bounds` 的图元是否完全看不见：被自己的遮罩或变换后的裁剪裁掉。
+fn Scene::culled(self : Scene, bounds : Bounds, mask : ContentMask) -> Bool {
+  let visible = bounds.intersect(mask.bounds)
+  if self.opacity <= 0.0 || visible.is_empty() {
+    return true
+  }
+  let on_screen = if self.transform.is_identity() {
+    visible
+  } else {
+    self.transform.map_bounds(visible)
+  }
+  on_screen.intersect(self.clip.bounds).is_empty()
+}
+
+///|
+/// 图元记下的变换和裁剪是否已经是场景当前的。
+fn Scene::stamped(
+  self : Scene,
+  transform : Transform,
+  clip : ContentMask,
+) -> Bool {
+  transform == self.transform && clip == self.clip
+}
+
+///|
 fn Scene::push_batch(self : Scene, kind : PrimitiveKind, index : Int32) -> Unit {
   match self.batches.last() {
     Some(last) if last.kind == kind =>
@@ -167,19 +284,20 @@ fn Scene::push_batch(self : Scene, kind : PrimitiveKind, index : Int32) -> Unit 
 }
 
 ///|
-/// 追加一个矩形，颜色乘上当前不透明度；完全被遮罩裁掉的直接丢弃。
+/// 追加一个矩形，颜色乘上当前不透明度、记下当前变换；完全看不见的直接丢弃。
 pub fn Scene::insert_quad(self : Scene, quad : Quad) -> Unit {
-  if self.opacity <= 0.0 ||
-    quad.bounds.intersect(quad.content_mask.bounds).is_empty() {
+  if self.culled(quad.bounds, quad.content_mask) {
     return
   }
   self.push_batch(Quad, self.quads.length())
   self.quads.push(
-    if self.opacity < 1.0 {
+    if self.opacity < 1.0 || !self.stamped(quad.transform, quad.clip) {
       {
         ..quad,
         background: quad.background.opacity(self.opacity),
         border_color: quad.border_color.opacity(self.opacity),
+        transform: self.transform,
+        clip: self.clip,
       }
     } else {
       quad
@@ -188,16 +306,20 @@ pub fn Scene::insert_quad(self : Scene, quad : Quad) -> Unit {
 }
 
 ///|
-/// 追加一个阴影，颜色乘上当前不透明度；完全被遮罩裁掉的直接丢弃。
+/// 追加一个阴影，颜色乘上当前不透明度、记下当前变换；完全看不见的直接丢弃。
 pub fn Scene::insert_shadow(self : Scene, shadow : Shadow) -> Unit {
-  if self.opacity <= 0.0 ||
-    shadow.visible_bounds().intersect(shadow.content_mask.bounds).is_empty() {
+  if self.culled(shadow.visible_bounds(), shadow.content_mask) {
     return
   }
   self.push_batch(Shadow, self.shadows.length())
   self.shadows.push(
-    if self.opacity < 1.0 {
-      { ..shadow, color: shadow.color.opacity(self.opacity), }
+    if self.opacity < 1.0 || !self.stamped(shadow.transform, shadow.clip) {
+      {
+        ..shadow,
+        color: shadow.color.opacity(self.opacity),
+        transform: self.transform,
+        clip: self.clip,
+      }
     } else {
       shadow
     },
@@ -205,16 +327,21 @@ pub fn Scene::insert_shadow(self : Scene, shadow : Shadow) -> Unit {
 }
 
 ///|
-/// 追加一个单色精灵，颜色乘上当前不透明度；完全被遮罩裁掉的直接丢弃。
+/// 追加一个单色精灵，颜色乘上当前不透明度、记下当前变换；完全看不见的直接
+/// 丢弃。
 pub fn Scene::insert_sprite(self : Scene, sprite : MonochromeSprite) -> Unit {
-  if self.opacity <= 0.0 ||
-    sprite.bounds.intersect(sprite.content_mask.bounds).is_empty() {
+  if self.culled(sprite.bounds, sprite.content_mask) {
     return
   }
   self.push_batch(MonochromeSprite(sprite.tile.page), self.sprites.length())
   self.sprites.push(
-    if self.opacity < 1.0 {
-      { ..sprite, color: sprite.color.opacity(self.opacity), }
+    if self.opacity < 1.0 || !self.stamped(sprite.transform, sprite.clip) {
+      {
+        ..sprite,
+        color: sprite.color.opacity(self.opacity),
+        transform: self.transform,
+        clip: self.clip,
+      }
     } else {
       sprite
     },
@@ -222,13 +349,13 @@ pub fn Scene::insert_sprite(self : Scene, sprite : MonochromeSprite) -> Unit {
 }
 
 ///|
-/// 追加一个彩色精灵，不透明度乘上当前不透明度；完全被遮罩裁掉的直接丢弃。
+/// 追加一个彩色精灵，不透明度乘上当前不透明度、记下当前变换；完全看不见的
+/// 直接丢弃。
 pub fn Scene::insert_polychrome_sprite(
   self : Scene,
   sprite : PolychromeSprite,
 ) -> Unit {
-  if self.opacity <= 0.0 ||
-    sprite.bounds.intersect(sprite.content_mask.bounds).is_empty() {
+  if self.culled(sprite.bounds, sprite.content_mask) {
     return
   }
   self.push_batch(
@@ -236,8 +363,13 @@ pub fn Scene::insert_polychrome_sprite(
     self.polychrome_sprites.length(),
   )
   self.polychrome_sprites.push(
-    if self.opacity < 1.0 {
-      { ..sprite, opacity: sprite.opacity * self.opacity, }
+    if self.opacity < 1.0 || !self.stamped(sprite.transform, sprite.clip) {
+      {
+        ..sprite,
+        opacity: sprite.opacity * self.opacity,
+        transform: self.transform,
+        clip: self.clip,
+      }
     } else {
       sprite
     },
@@ -265,16 +397,21 @@ pub fn Scene::polychrome_sprites(self : Scene) -> ArrayView[PolychromeSprite] {
 }
 
 ///|
-/// 追加一张图片，不透明度乘上当前不透明度；完全被遮罩裁掉的直接丢弃。
+/// 追加一张图片，不透明度乘上当前不透明度、记下当前变换；完全看不见的直接
+/// 丢弃。
 pub fn Scene::insert_image(self : Scene, image : ImageSprite) -> Unit {
-  if self.opacity <= 0.0 ||
-    image.bounds.intersect(image.content_mask.bounds).is_empty() {
+  if self.culled(image.bounds, image.content_mask) {
     return
   }
   self.push_batch(Image(image.image), self.images.length())
   self.images.push(
-    if self.opacity < 1.0 {
-      { ..image, opacity: image.opacity * self.opacity, }
+    if self.opacity < 1.0 || !self.stamped(image.transform, image.clip) {
+      {
+        ..image,
+        opacity: image.opacity * self.opacity,
+        transform: self.transform,
+        clip: self.clip,
+      }
     } else {
       image
     },

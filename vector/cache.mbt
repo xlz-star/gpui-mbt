@@ -143,17 +143,19 @@ fn insert_raster(
   color : @scene.Rgba,
   content_mask : @scene.ContentMask,
 ) -> Unit {
-  scene.insert_sprite({
-    bounds: @scene.Bounds::new(
-      Float::from_int(x + raster.left),
-      Float::from_int(y + raster.top),
-      Float::from_int(raster.tile.width),
-      Float::from_int(raster.tile.height),
+  scene.insert_sprite(
+    @scene.MonochromeSprite::new(
+      @scene.Bounds::new(
+        Float::from_int(x + raster.left),
+        Float::from_int(y + raster.top),
+        Float::from_int(raster.tile.width),
+        Float::from_int(raster.tile.height),
+      ),
+      color,
+      raster.tile,
+      content_mask~,
     ),
-    content_mask,
-    color,
-    tile: raster.tile,
-  })
+  )
 }
 
 ///|

@@ -791,19 +791,18 @@ pub fn TextSystem::paint(
         Float::from_int(g.tile.height),
       )
       if g.color {
-        scene.insert_polychrome_sprite({
-          bounds,
-          content_mask,
-          tile: g.tile,
-          opacity: 1.0,
-        })
+        scene.insert_polychrome_sprite(
+          @scene.PolychromeSprite::new(bounds, g.tile, content_mask~),
+        )
       } else {
-        scene.insert_sprite({
-          bounds,
-          content_mask,
-          color: glyph_color(glyph),
-          tile: g.tile,
-        })
+        scene.insert_sprite(
+          @scene.MonochromeSprite::new(
+            bounds,
+            glyph_color(glyph),
+            g.tile,
+            content_mask~,
+          ),
+        )
       }
     }
     // 回退字体（英文用 SF、汉字用苹方）会把一段装饰拆成几个区段，各带各的字体

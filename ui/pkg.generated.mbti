@@ -26,7 +26,13 @@ pub fn[E : IntoElement] deferred(E) -> Deferred
 
 pub fn div() -> Div
 
+pub fn ease_in_cubic(Float) -> Float
+
 pub fn ease_in_out(Float) -> Float
+
+pub fn ease_in_out_cubic(Float) -> Float
+
+pub fn ease_out_cubic(Float) -> Float
 
 pub fn ease_out_quint(Float) -> Float
 
@@ -92,9 +98,13 @@ pub let input_word_left : Action
 
 pub let input_word_right : Action
 
+pub fn[T : Animatable] interpolate(T, T, Float) -> T
+
 pub fn linear(Float) -> Float
 
 pub fn[E : IntoElement] list(ListState, Style, (Int32) -> E) -> AnyElement
+
+pub fn motion_reveal(String, Float, AnyElement) -> AnyElement
 
 pub fn pulsating_between(Float, Float) -> (Float) -> Float
 
@@ -115,6 +125,32 @@ pub fn[E : IntoElement] with_animation(E, String, Animation, (E, Float) -> E) ->
 pub fn[E : IntoElement] with_animations(E, String, Array[Animation], (E, Int32, Float) -> E) -> AnyElement
 
 // Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror DiscreteError {
+  InvalidSwitchPoint
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror EasingError {
+  InvalidBezierControlPoint
+  InvalidStepCount
+  InvalidLinearStops
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror KeyframeError {
+  TooFewFrames
+  OffsetNotFinite
+  OffsetOutOfRange
+  OffsetsNotMonotonic
+  MissingEndpoint
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) suberror SpringError {
+  InvalidDamping
+  InvalidEpsilon
+}
 
 // Types and methods
 #derive(Eq, Hash, @debug.Debug)
@@ -159,6 +195,7 @@ pub fn App::poll_background(Self) -> Int32
 pub fn App::read_clipboard(Self) -> String?
 pub fn App::read_clipboard_files(Self) -> Array[String]
 pub fn App::read_clipboard_image(Self) -> Bytes?
+pub fn App::reduce_motion(Self) -> Bool
 pub fn[T] App::release(Self, Entity[T]) -> Unit
 pub fn App::request_attention(Self, critical? : Bool) -> Unit
 pub fn App::set_clipboard(Self, () -> String?, (String) -> Unit) -> Unit
@@ -166,6 +203,8 @@ pub fn App::set_clipboard_media(Self, image? : () -> Bytes?, files? : () -> Arra
 pub fn App::set_clock(Self, () -> Double) -> Unit
 pub fn App::set_desktop(Self, notify? : (String, String) -> Unit, badge? : (String) -> Unit, attention? : (Bool) -> Unit) -> Unit
 pub fn App::set_dock_badge(Self, String) -> Unit
+pub fn App::set_reduce_motion(Self, Bool) -> Unit
+pub fn App::set_system_reduce_motion(Self, Bool) -> Unit
 pub fn App::show_notification(Self, String, String) -> Unit
 pub fn App::spawn_background(Self, @background.Job, (@background.Job, Self) -> Unit) -> BackgroundTask
 pub fn App::text_system(Self) -> @text.TextSystem
@@ -239,6 +278,15 @@ type Deferred
 pub impl Element for Deferred
 pub impl IntoElement for Deferred
 
+pub struct Discrete[T] {
+  from : T
+  to : T
+  switch_at : Float
+}
+pub fn[T] Discrete::new(T, T) -> Self[T]
+pub fn[T] Discrete::sample(Self[T], Float) -> T
+pub fn[T] Discrete::switch_at(Self[T], Float) -> Self[T] raise DiscreteError
+
 #derive(Eq, @debug.Debug)
 pub(all) enum DispatchPhase {
   Capture
@@ -311,6 +359,7 @@ pub fn Div::mb(Self, Float) -> Self
 pub fn Div::min_h(Self, Float) -> Self
 pub fn Div::min_w(Self, Float) -> Self
 pub fn Div::ml_auto(Self) -> Self
+pub fn Div::motion_transform(Self, MotionTransform) -> Self
 pub fn Div::mt(Self, Float) -> Self
 pub fn Div::mx(Self, Float) -> Self
 pub fn Div::my(Self, Float) -> Self
@@ -336,7 +385,10 @@ pub fn Div::pt(Self, Float) -> Self
 pub fn Div::px(Self, Float) -> Self
 pub fn Div::py(Self, Float) -> Self
 pub fn Div::right(Self, Float) -> Self
+pub fn Div::rotate(Self, Float) -> Self
 pub fn Div::rounded(Self, Float) -> Self
+pub fn Div::scale(Self, Float) -> Self
+pub fn Div::scale_xy(Self, Float, Float) -> Self
 pub fn Div::self_center(Self) -> Self
 pub fn Div::shadow(Self, @scene.Rgba, offset_x? : Float, offset_y? : Float, blur? : Float, spread? : Float) -> Self
 pub fn Div::shadow_lg(Self) -> Self
@@ -349,6 +401,8 @@ pub fn Div::text_color(Self, @scene.Rgba) -> Self
 pub fn Div::text_size(Self, Float) -> Self
 pub fn Div::top(Self, Float) -> Self
 pub fn Div::track_focus(Self, FocusHandle) -> Self
+pub fn Div::transform(Self, @scene.Transform) -> Self
+pub fn Div::translate(Self, Float, Float) -> Self
 pub fn Div::truncate(Self) -> Self
 pub fn Div::underline(Self) -> Self
 pub fn Div::w(Self, Float) -> Self
@@ -369,6 +423,23 @@ pub(all) struct DropEvent {
   paths : Array[String]
   position : Point
 }
+
+pub(all) enum Easing {
+  Linear
+  Ease
+  EaseIn
+  EaseOut
+  EaseInOut
+  CubicBezier(Float, Float, Float, Float)
+  Steps(Int32, StepPosition)
+  LinearStops(Array[(Float, Float)])
+  Custom((Float) -> Float)
+}
+pub fn Easing::cubic_bezier(Float, Float, Float, Float) -> Self raise EasingError
+pub fn Easing::linear_stops(Array[LinearStop]) -> Self raise EasingError
+pub fn Easing::sample(Self, Float) -> Float
+pub fn Easing::steps(Int32, StepPosition) -> Self raise EasingError
+pub impl Default for Easing
 
 type Entity[T]
 pub fn[T] Entity::downgrade(Self[T]) -> WeakEntity[T]
@@ -447,6 +518,12 @@ pub(all) struct InputHandler {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) enum IterationCount {
+  Finite(Int32)
+  Infinite
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) enum Justify {
   Start
   End
@@ -470,6 +547,21 @@ pub(all) struct KeyDownEvent {
   is_held : Bool
 }
 
+pub struct Keyframe[T] {
+  offset : Float
+  value : T
+  easing : Easing
+}
+pub fn[T] Keyframe::new(Float, T) -> Self[T]
+pub fn[T] Keyframe::with_easing(Self[T], Easing) -> Self[T]
+
+pub struct Keyframes[T] {
+  frames : Array[Keyframe[T]]
+}
+pub fn[T] Keyframes::length(Self[T]) -> Int32
+pub fn[T] Keyframes::new(Array[Keyframe[T]]) -> Self[T] raise KeyframeError
+pub fn[T : Animatable] Keyframes::sample(Self[T], Float) -> T
+
 #derive(Eq, @debug.Debug)
 pub(all) struct Keystroke {
   modifiers : Modifiers
@@ -488,6 +580,14 @@ pub(all) enum Length {
   Px(Float)
   Fraction(Float)
 }
+
+#derive(Eq, @debug.Debug)
+pub(all) struct LinearStop {
+  output : Float
+  input : Float?
+}
+pub fn LinearStop::at(Float, Float) -> Self
+pub fn LinearStop::new(Float) -> Self
 
 pub(all) enum ListAlignment {
   Top
@@ -512,6 +612,41 @@ pub(all) struct Modifiers {
   platform : Bool
 }
 pub fn Modifiers::none() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MotionPhase {
+  Before
+  Active
+  After
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MotionStatus {
+  Idle
+  Delayed
+  Running
+  Finished
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MotionTransform {
+  translate_x : Float
+  translate_y : Float
+  scale_x : Float
+  scale_y : Float
+  rotation : Float
+  opacity : Float
+}
+pub fn MotionTransform::identity() -> Self
+pub fn MotionTransform::to_transform(Self) -> @scene.Transform
+pub impl Default for MotionTransform
+pub impl Animatable for MotionTransform
+
+#derive(Eq, @debug.Debug)
+pub(all) struct MotionValue[T] {
+  value : T
+  status : MotionStatus
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) enum MouseButton {
@@ -568,15 +703,55 @@ pub(all) enum Overflow {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) enum PlaybackDirection {
+  Normal
+  Reverse
+  Alternate
+  AlternateReverse
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) struct Point {
   x : Float
   y : Float
 }
+pub impl Animatable for Point
 
 #derive(Eq, @debug.Debug)
 pub(all) enum Position {
   Relative
   Absolute
+}
+
+pub struct Presence {
+  id : String
+  present : Bool
+  transition : Transition
+}
+pub fn Presence::new(String, Bool) -> Self
+pub fn Presence::sample(Self, Window) -> PresenceSample
+pub fn Presence::with_transition(Self, Transition) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum PresencePhase {
+  Entering
+  Present
+  Exiting
+  Absent
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct PresenceSample {
+  phase : PresencePhase
+  progress : Float
+  status : MotionStatus
+}
+pub fn PresenceSample::should_render(Self) -> Bool
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ReducedMotion {
+  Finish
+  Continue
 }
 
 #derive(Eq, @debug.Debug)
@@ -602,6 +777,30 @@ pub(all) struct ScrollWheelEvent {
   modifiers : Modifiers
 }
 
+pub struct Sequence[T] {
+  id : String
+  from : T
+  steps : Array[SequenceStep[T]]
+}
+pub fn[T] Sequence::new(String, T) -> Self[T]
+pub fn[T : Animatable] Sequence::sample(Self[T], Window) -> SequenceSample[T]
+pub fn[T] Sequence::with_step(Self[T], T, Transition) -> Self[T]
+pub fn[T] Sequence::with_steps(Self[T], Array[SequenceStep[T]]) -> Self[T]
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SequenceSample[T] {
+  value : T
+  step : Int32
+  status : MotionStatus
+}
+pub fn[T] SequenceSample::is_finished(Self[T]) -> Bool
+
+pub struct SequenceStep[T] {
+  target : T
+  transition : Transition
+}
+pub fn[T] SequenceStep::new(T, Transition) -> Self[T]
+
 #derive(Eq, @debug.Debug)
 pub(all) struct Sides {
   top : Length
@@ -610,6 +809,63 @@ pub(all) struct Sides {
   left : Length
 }
 pub fn Sides::all(Length) -> Self
+
+pub struct Spring {
+  response : Double
+  damping : Double
+  epsilon : Double
+  travel : Bool
+}
+pub fn Spring::config(Self) -> SpringConfig
+pub fn Spring::epsilon(Self) -> Double
+pub fn Spring::new(Double) -> Self
+pub fn Spring::try_with_damping(Self, Double) -> Self raise SpringError
+pub fn Spring::try_with_epsilon(Self, Double) -> Self raise SpringError
+pub fn Spring::with_damping(Self, Double) -> Self
+pub fn Spring::with_epsilon(Self, Double) -> Self
+pub fn Spring::with_travel(Self, Bool) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SpringConfig {
+  stiffness : Double
+  damping : Double
+  mass : Double
+}
+pub fn SpringConfig::canonical(Self) -> (Double, Double)
+pub fn SpringConfig::is_settled(Self, SpringState, Double, Double) -> Bool
+pub fn SpringConfig::new(Double, Double, Double) -> Self
+pub fn SpringConfig::propagator(Self, Double) -> (Double, Double, Double, Double)
+pub fn SpringConfig::step(Self, SpringState, Double, Double) -> SpringState
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SpringState {
+  position : Double
+  velocity : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub struct Stagger {
+  interval : Double
+  origin : StaggerOrigin
+}
+pub fn Stagger::delay(Self, Int32, Int32) -> Double
+pub fn Stagger::new(Double, StaggerOrigin) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum StaggerOrigin {
+  First
+  Last
+  Center
+  Index(Int32)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum StepPosition {
+  JumpStart
+  JumpEnd
+  JumpNone
+  JumpBoth
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) struct Style {
@@ -640,6 +896,7 @@ pub(all) struct Style {
   mut corner_radii : @scene.Corners
   mut box_shadows : Array[BoxShadow]
   mut opacity : Float
+  mut transform : @scene.Transform
   mut overflow_x : Overflow
   mut overflow_y : Overflow
   mut text : TextRefinement
@@ -733,12 +990,54 @@ pub struct Timer {
 pub fn Timer::cancel(Self) -> Unit
 pub fn Timer::is_pending(Self) -> Bool
 
+pub struct Timing {
+  delay : Double
+  duration : Double
+  iterations : IterationCount
+  direction : PlaybackDirection
+  easing : Easing
+}
+pub fn Timing::new(Double) -> Self
+pub fn Timing::sample(Self, Double) -> TimingSample
+pub fn Timing::with_delay(Self, Double) -> Self
+pub fn Timing::with_direction(Self, PlaybackDirection) -> Self
+pub fn Timing::with_easing(Self, Easing) -> Self
+pub fn Timing::with_iterations(Self, IterationCount) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TimingSample {
+  phase : MotionPhase
+  directed_progress : Float
+  iteration : Int32
+  active : Bool
+  finished : Bool
+}
+
+pub struct Transition {
+  duration : Double
+  delay : Double
+  easing : Easing
+  reduced_motion : ReducedMotion
+}
+pub fn Transition::duration(Self) -> Double
+pub fn Transition::new(Double) -> Self
+pub fn Transition::with_delay(Self, Double) -> Self
+pub fn Transition::with_easing(Self, Easing) -> Self
+pub fn Transition::with_reduced_motion(Self, ReducedMotion) -> Self
+
+pub struct TransitionState {
+  // private fields
+}
+pub fn TransitionState::new() -> Self
+pub fn[T : Animatable] TransitionState::sample(Self, T, Transition, Window) -> MotionValue[T]
+
 type WeakEntity[T]
 pub fn[T] WeakEntity::upgrade(Self[T]) -> Entity[T]?
 
 type Window
 pub fn Window::accepts_text_input(Self) -> Bool
 pub fn Window::advance_time(Self) -> Bool
+pub fn[T : Animatable] Window::animate_keyframes(Self, String, Keyframes[T], Timing) -> MotionValue[T]
 pub fn Window::app(Self) -> App
 pub fn Window::atlas(Self) -> @scene.Atlas
 pub fn Window::blur(Self) -> Unit
@@ -796,14 +1095,20 @@ pub fn Window::scene(Self) -> @scene.Scene
 pub fn Window::set_active(Self, Bool) -> Unit
 pub fn Window::set_modifiers(Self, Modifiers) -> Unit
 pub fn[V : Render] Window::set_root(Self, Entity[V]) -> Unit
+pub fn[T : Animatable] Window::spring(Self, String, T, Spring) -> T
 pub fn Window::stop_propagation(Self) -> Unit
 pub fn Window::take_ime_reset(Self) -> Bool
 pub fn Window::text_style(Self) -> ResolvedText
 pub fn Window::text_system(Self) -> @text.TextSystem
+pub fn Window::to_local(Self, Point) -> Point
+pub fn Window::transform(Self) -> @scene.Transform
+pub fn[T : Animatable] Window::transition(Self, String, T, Transition) -> T
+pub fn[T : Animatable] Window::transition_with_status(Self, String, T, Transition) -> MotionValue[T]
 pub fn Window::with_content_mask(Self, @scene.Bounds, () -> Unit, corner_radii? : @scene.Corners) -> Unit
 pub fn[T] Window::with_element_id(Self, String?, () -> T) -> T
 pub fn Window::with_opacity(Self, Float, () -> Unit) -> Unit
 pub fn Window::with_text_style(Self, TextRefinement, () -> Unit) -> Unit
+pub fn Window::with_transform(Self, @scene.Transform, () -> Unit) -> Unit
 
 // Type aliases
 pub type MeasureFn = (Float?, Float?, AvailableSpace, AvailableSpace) -> (Float, Float)
@@ -811,6 +1116,15 @@ pub type MeasureFn = (Float?, Float?, AvailableSpace, AvailableSpace) -> (Float,
 pub type MouseListener = (MouseEvent, DispatchPhase, Window, App) -> Unit
 
 // Traits
+pub(open) trait Animatable {
+  fn to_components(Self) -> Array[Double]
+  fn from_components(Array[Double]) -> Self
+}
+pub impl Animatable for Float
+pub impl Animatable for Double
+pub impl Animatable for @scene.Bounds
+pub impl Animatable for @scene.Rgba
+
 pub(open) trait Element {
   fn request_layout(Self, Window) -> LayoutId
   fn prepaint(Self, @scene.Bounds, Window) -> Unit

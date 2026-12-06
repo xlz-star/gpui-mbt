@@ -25,6 +25,18 @@ pub fn Window::handle_input(
   handler : InputHandler,
 ) -> Unit {
   if focus.is_focused(self) {
+    let handler = if self.transform.is_identity() {
+      handler
+    } else {
+      // 输入法要窗口坐标：光标矩形换成变换后的包围盒
+      let transform = self.transform
+      {
+        ..handler,
+        cursor_bounds: () => {
+          (handler.cursor_bounds)().map(b => transform.map_bounds(b))
+        },
+      }
+    }
     self.next_input_handler = Some((focus.id, handler))
   }
 }

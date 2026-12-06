@@ -202,3 +202,146 @@ pub fn ContentMask::scale(self : ContentMask, factor : Float) -> ContentMask {
     },
   }
 }
+
+///|
+/// 二维仿射变换，与 CSS `matrix(a, b, c, d, tx, ty)` 相同：
+/// x' = a·x + c·y + tx，y' = b·x + d·y + ty。
+#derive(Eq, Debug)
+pub(all) struct Transform {
+  a : Float
+  b : Float
+  c : Float
+  d : Float
+  tx : Float
+  ty : Float
+}
+
+///|
+/// 不做任何变换。
+pub fn Transform::identity() -> Transform {
+  { a: 1.0, b: 0.0, c: 0.0, d: 1.0, tx: 0.0, ty: 0.0, }
+}
+
+///|
+pub fn Transform::translate(x : Float, y : Float) -> Transform {
+  { a: 1.0, b: 0.0, c: 0.0, d: 1.0, tx: x, ty: y, }
+}
+
+///|
+/// 以原点为中心缩放。
+pub fn Transform::scale(sx : Float, sy : Float) -> Transform {
+  { a: sx, b: 0.0, c: 0.0, d: sy, tx: 0.0, ty: 0.0, }
+}
+
+///|
+/// 以原点为中心顺时针旋转 `radians` 弧度（y 轴朝下）。
+pub fn Transform::rotate(radians : Float) -> Transform {
+  let r = radians.to_double()
+  let cos = Float::from_double(@math.cos(r))
+  let sin = Float::from_double(@math.sin(r))
+  { a: cos, b: sin, c: -sin, d: cos, tx: 0.0, ty: 0.0, }
+}
+
+///|
+/// 先做 `self` 再做 `next` 的变换。
+pub fn Transform::then(self : Transform, next : Transform) -> Transform {
+  {
+    a: next.a * self.a + next.c * self.b,
+    b: next.b * self.a + next.d * self.b,
+    c: next.a * self.c + next.c * self.d,
+    d: next.b * self.c + next.d * self.d,
+    tx: next.a * self.tx + next.c * self.ty + next.tx,
+    ty: next.b * self.tx + next.d * self.ty + next.ty,
+  }
+}
+
+///|
+/// 变换一个点。
+pub fn Transform::apply(
+  self : Transform,
+  x : Float,
+  y : Float,
+) -> (Float, Float) {
+  (self.a * x + self.c * y + self.tx, self.b * x + self.d * y + self.ty)
+}
+
+///|
+/// 逆变换；退化（某个方向缩放为 0）时为 `None`。
+pub fn Transform::inverse(self : Transform) -> Transform? {
+  let det = self.a * self.d - self.b * self.c
+  if det.abs() < 1.0e-12 {
+    return None
+  }
+  let a = self.d / det
+  let b = -self.b / det
+  let c = -self.c / det
+  let d = self.a / det
+  Some({
+    a,
+    b,
+    c,
+    d,
+    tx: -(a * self.tx + c * self.ty),
+    ty: -(b * self.tx + d * self.ty),
+  })
+}
+
+///|
+pub fn Transform::is_identity(self : Transform) -> Bool {
+  self.a == 1.0 &&
+  self.b == 0.0 &&
+  self.c == 0.0 &&
+  self.d == 1.0 &&
+  self.tx == 0.0 &&
+  self.ty == 0.0
+}
+
+///|
+/// 只有平移和缩放（矩形变换后仍是轴对齐的矩形）。
+pub fn Transform::is_axis_aligned(self : Transform) -> Bool {
+  self.b == 0.0 && self.c == 0.0
+}
+
+///|
+/// 平移部分乘以 `factor`：逻辑像素下的变换换成设备像素下的。
+pub fn Transform::scale_translation(
+  self : Transform,
+  factor : Float,
+) -> Transform {
+  { ..self, tx: self.tx * factor, ty: self.ty * factor, }
+}
+
+///|
+/// 矩形变换后的轴对齐包围盒。
+pub fn Transform::map_bounds(self : Transform, bounds : Bounds) -> Bounds {
+  let (x0, y0) = self.apply(bounds.x, bounds.y)
+  let (x1, y1) = self.apply(bounds.right(), bounds.y)
+  let (x2, y2) = self.apply(bounds.x, bounds.bottom())
+  let (x3, y3) = self.apply(bounds.right(), bounds.bottom())
+  let left = x0.min(x1).min(x2).min(x3)
+  let top = y0.min(y1).min(y2).min(y3)
+  let right = x0.max(x1).max(x2).max(x3)
+  let bottom = y0.max(y1).max(y2).max(y3)
+  { x: left, y: top, width: right - left, height: bottom - top, }
+}
+
+///|
+/// 遮罩变换后的遮罩。只有平移和缩放时是精确的（圆角按较小的缩放比例算）；
+/// 有旋转或错切时取包围盒，丢掉圆角。
+pub fn Transform::map_mask(self : Transform, mask : ContentMask) -> ContentMask {
+  let bounds = self.map_bounds(mask.bounds)
+  if !self.is_axis_aligned() {
+    return { bounds, corner_radii: Corners::all(0.0), }
+  }
+  let factor = self.a.abs().min(self.d.abs())
+  let c = mask.corner_radii
+  {
+    bounds,
+    corner_radii: {
+      top_left: c.top_left * factor,
+      top_right: c.top_right * factor,
+      bottom_right: c.bottom_right * factor,
+      bottom_left: c.bottom_left * factor,
+    },
+  }
+}

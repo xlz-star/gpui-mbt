@@ -91,6 +91,24 @@ pub fn MouseEvent::position(self : MouseEvent) -> Point {
 }
 
 ///|
+/// 位置经 `inverse` 换成局部坐标的同一事件（滚动量不变）。
+fn MouseEvent::to_local(
+  self : MouseEvent,
+  inverse : @scene.Transform,
+) -> MouseEvent {
+  let map = (p : Point) => {
+    let (x, y) = inverse.apply(p.x, p.y)
+    { x, y, }
+  }
+  match self {
+    Down(e) => Down({ ..e, position: map(e.position), })
+    Up(e) => Up({ ..e, position: map(e.position), })
+    Move(e) => Move({ ..e, position: map(e.position), })
+    ScrollWheel(e) => ScrollWheel({ ..e, position: map(e.position), })
+  }
+}
+
+///|
 /// 事件分发阶段：先从外到内捕获，再从内到外冒泡。
 #derive(Eq, Debug)
 pub(all) enum DispatchPhase {
