@@ -193,6 +193,7 @@ pub fn ObjectFit::fit(
 ///|
 /// 图片元素。没给尺寸时取图片的像素尺寸（按逻辑像素），只给宽或高时按宽高比
 /// 算出另一边；摆放方式见 `ObjectFit`，默认 `Contain`（与 GPUI 一致）。
+/// `shrink_to_fit` 让图片不超出父元素的宽度。
 ///
 /// 文件和编码数据在后台线程解码。加载超过 200 ms 后显示 `loading` 给的元素，
 /// 解不出来时（原因见 `Window::image_error`）显示 `fallback` 给的元素；没给或
@@ -206,6 +207,8 @@ struct Img {
   mut fallback : AnyElement?
   /// 本帧代替图片显示的元素
   mut placeholder : AnyElement?
+  /// 宽度不超过可用宽度，见 `Img::shrink_to_fit`
+  mut shrink : Bool
 }
 
 ///|
@@ -218,6 +221,7 @@ pub fn img(source : ImageSource) -> Img {
     loading: None,
     fallback: None,
     placeholder: None,
+    shrink: false,
   }
 }
 
@@ -252,6 +256,16 @@ pub fn Img::w(self : Img, width : Float) -> Img {
 ///|
 pub fn Img::h(self : Img, height : Float) -> Img {
   self.style.height = Px(height)
+  self
+}
+
+///|
+/// 宽度不超过父元素：自然尺寸比可用宽度宽时，按宽高比缩小到刚好放下；窄的图片
+/// 保持原尺寸，不放大。图片靠父元素的起始边摆放，不被拉伸（相当于 CSS 的
+/// `max-width: 100%`）。没给 `w`、`h` 时才有意义。
+pub fn Img::shrink_to_fit(self : Img) -> Img {
+  self.shrink = true
+  self.style.align_self = Some(Start)
   self
 }
 
@@ -310,9 +324,10 @@ pub impl Element for Img with fn request_layout(self, window) {
   if self.placeholder is Some(child) {
     return window.request_layout(self.style, [child.request_layout(window)])
   }
+  let shrink = self.shrink
   window.request_measured_layout(
     self.style,
-    (known_width, known_height, _, _) => {
+    (known_width, known_height, available_width, _) => {
       match size {
         None => (known_width.unwrap_or(0.0), known_height.unwrap_or(0.0))
         Some((iw, ih)) => {
@@ -322,7 +337,17 @@ pub impl Element for Img with fn request_layout(self, window) {
             (Some(kw), Some(kh)) => (kw, kh)
             (Some(kw), None) => (kw, kw * h / w)
             (None, Some(kh)) => (kh * w / h, kh)
-            (None, None) => (w, h)
+            (None, None) =>
+              if !shrink {
+                (w, h)
+              } else {
+                match available_width {
+                  Definite(aw) if aw < w => (aw, aw * h / w)
+                  // 最小内容宽度按 0 算，图片才能在 flex 行里缩窄
+                  MinContent => (0.0, 0.0)
+                  _ => (w, h)
+                }
+              }
           }
         }
       }
@@ -330,6 +355,7 @@ pub impl Element for Img with fn request_layout(self, window) {
     // 加载完成后尺寸变了，测量结果不能沿用
     key="img\u{1}" +
       self.source.cache_key() +
+      (if shrink { "\u{1}s" } else { "" }) +
       (match size {
         Some((w, h)) => "\u{1}\{w}x\{h}"
         None => ""

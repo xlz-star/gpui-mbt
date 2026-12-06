@@ -1,0 +1,81 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "local/gpui-mbt/highlight"
+
+import {
+  "local/gpui-mbt/ui",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn language_for_fence(String) -> String?
+
+pub fn language_for_path(String) -> String?
+
+pub fn tokenize(String, String) -> Array[Array[TokenSpan]]?
+
+// Errors
+
+// Types and methods
+pub struct Highlighter {
+  // private fields
+}
+pub fn Highlighter::language(Self) -> String
+pub fn Highlighter::line_count(Self) -> Int32
+pub fn Highlighter::line_range(Self, Int32) -> (Int32, Int32)
+pub fn Highlighter::line_text(Self, Int32) -> StringView
+pub fn Highlighter::new(String, String) -> Self?
+pub fn Highlighter::source(Self) -> String
+pub fn Highlighter::styled_line(Self, Int32, Theme) -> @ui.StyledText
+pub fn Highlighter::styled_lines(Self, Int32, Int32, Theme) -> @ui.StyledText
+pub fn Highlighter::styled_text(Self, Theme) -> @ui.StyledText
+pub fn Highlighter::tokens(Self, Int32) -> Array[TokenSpan]
+
+pub struct Theme {
+  // private fields
+}
+pub fn Theme::apply(Self, @ui.StyledText, Array[TokenSpan], offset? : Int32) -> @ui.StyledText
+pub fn Theme::dark() -> Self
+pub fn Theme::light() -> Self
+pub fn Theme::new((Token) -> @ui.HighlightStyle?) -> Self
+pub fn Theme::style(Self, Token) -> @ui.HighlightStyle?
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum Token {
+  Keyword
+  String
+  StringSpecial
+  Number
+  Comment
+  Definition
+  Type
+  Variable
+  Variable2
+  Property
+  Operator
+  Punctuation
+  Tag
+  Attribute
+  Constant
+  Builtin
+  Meta
+  Heading
+  Quote
+  Emphasis
+  Strong
+  Link
+  Inserted
+  Deleted
+  Error
+}
+pub fn Token::from_style(String) -> Self?
+
+#derive(Eq, @debug.Debug)
+pub(all) struct TokenSpan {
+  start : Int32
+  end : Int32
+  token : Token
+}
+
+// Type aliases
+
+// Traits

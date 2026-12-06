@@ -431,6 +431,7 @@ pub fn Img::into_any(Self) -> AnyElement
 pub fn[E : IntoElement] Img::loading(Self, E) -> Self
 pub fn Img::object_fit(Self, ObjectFit) -> Self
 pub fn Img::rounded(Self, Float) -> Self
+pub fn Img::shrink_to_fit(Self) -> Self
 pub fn Img::size(Self, Float) -> Self
 pub fn Img::w(Self, Float) -> Self
 pub fn Img::w_full(Self) -> Self
@@ -656,6 +657,7 @@ pub fn StyleRefinement::new() -> Self
 
 type StyledText
 pub fn StyledText::highlight(Self, Int32, Int32, HighlightStyle) -> Self
+pub fn StyledText::hover_color(Self, @scene.Rgba) -> Self
 pub fn StyledText::into_any(Self) -> AnyElement
 pub fn StyledText::on_click(Self, String, Array[(Int32, Int32)], (Int32, Window, App) -> Unit) -> Self
 pub impl Element for StyledText

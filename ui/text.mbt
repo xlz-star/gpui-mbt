@@ -134,6 +134,8 @@ struct StyledText {
   mut id : String?
   click_ranges : Array[(Int32, Int32)]
   mut on_click : ((Int32, Window, App) -> Unit)?
+  /// 鼠标在可点击区间上时，区间里的文字改用这个颜色
+  mut hover_color : @scene.Rgba?
   // ---- 本帧 ----
   mut resolved : ResolvedText
   /// 交给文本系统的分段样式和各段颜色，布局阶段按继承到的样式算出
@@ -153,6 +155,7 @@ pub fn styled_text(content : String) -> StyledText {
     id: None,
     click_ranges: [],
     on_click: None,
+    hover_color: None,
     resolved: default_text,
     runs: [],
     colors: [],
@@ -191,6 +194,46 @@ pub fn StyledText::on_click(
   }
   self.on_click = Some(handler)
   self
+}
+
+///|
+/// 鼠标悬停在可点击区间（`on_click`）上时，区间里的文字改用 `color`。只换
+/// 整段落在区间里的文字的颜色；和相邻区间样式相同、合并成一段的文字不换。
+pub fn StyledText::hover_color(
+  self : StyledText,
+  color : @scene.Rgba,
+) -> StyledText {
+  self.hover_color = Some(color)
+  self
+}
+
+///|
+/// 本帧各段文字的颜色：鼠标悬停在可点击区间上并设了 `hover_color` 时，整段
+/// 落在这个区间里的文字换成悬停色。
+fn StyledText::paint_colors(
+  self : StyledText,
+  window : Window,
+) -> Array[@scene.Rgba] {
+  guard self.hover_color is Some(color) else { return self.colors }
+  let mut hovered = -1
+  for entry in self.hitboxes {
+    if window.is_hovered(entry.1) {
+      hovered = entry.0
+      break
+    }
+  }
+  guard hovered >= 0 else { return self.colors }
+  let (start, end) = self.click_ranges[hovered]
+  let colors = self.colors.copy()
+  let mut pos = 0
+  for i, run in self.runs {
+    let run_end = pos + run.len
+    if run.len > 0 && pos >= start && run_end <= end {
+      colors[i] = color
+    }
+    pos = run_end
+  }
+  colors
 }
 
 ///|
@@ -332,7 +375,7 @@ pub impl Element for StyledText with fn paint(self, bounds, window) {
     bounds.x,
     bounds.y,
     self.resolved.color,
-    run_colors=self.colors,
+    run_colors=self.paint_colors(window),
   )
   guard self.on_click is Some(handler) && !self.hitboxes.is_empty() else {
     return

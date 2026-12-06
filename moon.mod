@@ -27,4 +27,5 @@ import {
   "moonbit-community/unicode-segmentation@0.8.1",
   "moonbitstack/moonmd@0.2.1",
   "moonbit-community/piediff@0.1.2",
+  "bobzhang/codemirror-lang@0.1.1",
 }
