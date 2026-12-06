@@ -202,6 +202,8 @@ type App
 pub fn App::active_window(Self) -> Window?
 pub fn App::after(Self, Double, (Self) -> Unit) -> Timer
 pub fn App::bind_keys(Self, Array[KeyBinding]) -> Unit
+pub fn App::binding_for_action_in_context(Self, Action, String?) -> KeyBinding?
+pub fn App::bindings_for_action(Self, Action) -> Array[KeyBinding]
 pub fn[E] App::emit(Self, EventEmitter[E], E) -> Unit
 pub fn App::focus_handle(Self) -> FocusHandle
 pub fn App::listen(Self, @background.Stream, (Bytes, Self) -> Unit, on_finished? : (Int32, Self) -> Unit) -> Unit
@@ -1164,6 +1166,8 @@ pub fn[T : Animatable] Window::animate_keyframes(Self, String, Keyframes[T], Tim
 pub fn Window::app(Self) -> App
 pub fn Window::appearance(Self) -> WindowAppearance
 pub fn Window::atlas(Self) -> @scene.Atlas
+pub fn Window::binding_for_action(Self, Action) -> KeyBinding?
+pub fn Window::binding_for_action_in(Self, Action, FocusHandle) -> KeyBinding?
 pub fn Window::blur(Self) -> Unit
 pub fn Window::click_count(Self) -> Int32
 pub fn Window::content_mask(Self) -> @scene.ContentMask

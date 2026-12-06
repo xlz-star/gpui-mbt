@@ -604,8 +604,14 @@ fn Window::pop_dispatch_node(self : Window) -> Unit {
 ///|
 /// 从获得焦点的节点到根节点的路径；焦点元素不在上一帧的树里时只有根节点。
 fn Window::focus_path(self : Window) -> Array[Int32] {
+  self.dispatch_path_from(self.focused)
+}
+
+///|
+/// 从焦点句柄编号为 `focus_id` 的节点到根节点的路径；没有这个节点时只有根节点。
+fn Window::dispatch_path_from(self : Window, focus_id : Int32?) -> Array[Int32] {
   let mut node = 0
-  if self.focused is Some(id) {
+  if focus_id is Some(id) {
     for i, n in self.dispatch_nodes {
       if n.focus_id == Some(id) {
         node = i
@@ -622,6 +628,27 @@ fn Window::focus_path(self : Window) -> Array[Int32] {
 }
 
 ///|
+/// 绑定沿 `path`（从内到外）生效时的优先级：上下文所在的元素离路径起点越近
+/// 越高；没有上下文的为 0；上下文不在路径上的为 -1，不生效。
+fn Window::binding_score(
+  self : Window,
+  binding : KeyBinding,
+  path : Array[Int32],
+) -> Int32 {
+  match binding.context {
+    None => 0
+    Some(context) => {
+      for j, node in path {
+        if has_context(self.dispatch_nodes[node].context, context) {
+          return path.length() - j
+        }
+      }
+      -1
+    }
+  }
+}
+
+///|
 /// 与按键匹配的绑定的动作，按优先级排好：上下文所在的元素越靠近焦点越优先，
 /// 同等时后登记的优先；没有上下文的绑定优先级最低，上下文不在焦点路径上的
 /// 绑定不算。
@@ -635,19 +662,7 @@ fn Window::matching_actions(
     if !binding.keystroke.matches(keystroke) {
       continue
     }
-    let score = match binding.context {
-      None => 0
-      Some(context) => {
-        let mut depth = -1
-        for j, node in path {
-          if has_context(self.dispatch_nodes[node].context, context) {
-            depth = path.length() - j
-            break
-          }
-        }
-        depth
-      }
-    }
+    let score = self.binding_score(binding, path)
     if score >= 0 {
       found.push((score, i, binding.action))
     }
