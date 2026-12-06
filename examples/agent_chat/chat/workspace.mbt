@@ -26,17 +26,12 @@ priv struct Project {
 }
 
 ///|
-priv struct Thread {
-  /// 所在项目的下标
-  project : Int32
-  chat : @ui.Entity[Chat]
-}
-
-///|
 #derive(Eq)
 priv enum PanelTab {
   Changes
   Details
+  /// 只读查看的文件（打开了文件才有这一页）
+  Files
 }
 
 ///|
@@ -63,6 +58,39 @@ struct Workspace {
   prefs : Preferences
   /// 不显示的线程空闲多久（毫秒）后 agent 退出
   idle_timeout : Double
+  /// 侧栏的分组方式
+  mut group_mode : GroupMode
+  /// 侧栏底部的“已归档”是否展开
+  mut archive_open : Bool
+  mut sidebar_tab : SidebarTab
+  /// 鼠标正悬停着的线程行（显示“⋯”按钮）
+  mut hovered : Thread?
+  /// 这次鼠标移动里有线程行处理过：鼠标移到别处时据此清掉 `hovered`
+  mut hover_hit : Bool
+  /// 线程行上打开的右键菜单
+  mut menu : ThreadMenu?
+  /// 等用户确认的删除
+  mut confirm : DeleteConfirm?
+  /// 正在原地改标题的线程
+  mut renaming : Rename?
+  rename_input : @ui.Entity[@ui.TextInput]
+  mut focus_rename : Bool
+  palette : Palette
+  mut focus_palette : Bool
+  /// 侧栏文件页的过滤框和上一次的内容
+  files_filter : @ui.Entity[@ui.TextInput]
+  mut files_query : String
+  /// 各工作目录的文件树
+  trees : Map[String, FileTree]
+  /// 右面板“文件”页里打开的文件
+  mut file_view : FileView?
+  /// 窗口左下角的提示
+  mut toast : String?
+  mut toast_timer : @ui.Timer?
+  /// 本地时区相对 UTC 的偏移（毫秒），显示日期用
+  mut tz_offset : Double
+  /// 观察输入框和聊天的订阅已经建立（第一次渲染时建立，见 `Workspace::attach`）
+  mut attached : Bool
 }
 
 ///|
@@ -79,6 +107,34 @@ pub fn Workspace::new(
   idle_timeout~ : Double = 600000.0,
 ) -> Workspace {
   let prefs = Preferences::new()
+  cx.app().bind_keys(workspace_bindings())
+  let rename_style : @ui.TextInputStyle = {
+    ..bare_input_style(),
+    padding_x: 6.0,
+    padding_y: 2.0,
+    corner_radius: 4.0,
+    border_width: 1.0,
+    border_color: accent,
+    focus_border_color: accent,
+    background: surface,
+  }
+  let new_input = (
+    placeholder : String,
+    style : @ui.TextInputStyle,
+    context : String,
+  ) => {
+    cx.new_entity(cx => {
+      let input = @ui.TextInput::new(cx, placeholder~, style~)
+      input.set_key_context(context, cx)
+      input
+    })
+  }
+  let palette_input = new_input(
+    "搜索线程和命令",
+    bare_input_style(),
+    "Palette",
+  )
+  let files_filter = new_input("过滤文件", bare_input_style(), "")
   let workspace = {
     command,
     projects: [],
@@ -95,9 +151,37 @@ pub fn Workspace::new(
     focus_active: false,
     prefs,
     idle_timeout,
+    group_mode: ByProject,
+    archive_open: false,
+    sidebar_tab: Threads,
+    hovered: None,
+    hover_hit: false,
+    menu: None,
+    confirm: None,
+    renaming: None,
+    rename_input: new_input("标题", rename_style, "Rename"),
+    focus_rename: false,
+    palette: {
+      input: palette_input,
+      open: false,
+      selected: 0,
+      query: "",
+      scroll: @ui.ScrollHandle::new(),
+    },
+    focus_palette: false,
+    files_filter,
+    files_query: "",
+    trees: Map([]),
+    file_view: None,
+    toast: None,
+    toast_timer: None,
+    tz_offset: 0.0,
+    attached: false,
   }
   let saved = load_state()
   if saved is Some(state) {
+    workspace.group_mode = state.group
+    workspace.archive_open = state.archive_open
     for project in state.projects {
       let index = workspace.add_project(project.0, cx)
       workspace.projects[index].collapsed = project.1
@@ -107,19 +191,29 @@ pub fn Workspace::new(
     workspace.add_project(dir, cx) |> ignore
   }
   let first = workspace.add_project(dirs[0], cx)
-  // 第一个项目里要切过去的线程，和它是不是上次用的那个
+  // 第一个项目里要切过去的线程，和它是不是上次用的那个（归档的不算）
   let mut reopen : (Int32, Bool)? = None
   if saved is Some(state) {
-    for thread in state.threads {
-      let project = workspace.add_project(thread.project, cx)
+    for saved_thread in state.threads {
+      let project = workspace.add_project(saved_thread.project, cx)
       let chat = cx.new_entity(cx => {
-        Chat::restore(cx, command, thread, prefs, idle_timeout~)
+        Chat::restore(cx, command, saved_thread, prefs, idle_timeout~)
       })
-      workspace.add_thread(project, chat, cx)
+      let thread = workspace.add_thread(project, chat, cx)
+      thread.custom_title = saved_thread.custom_title
+      thread.pinned = saved_thread.pinned
+      thread.archived = saved_thread.archived
+      thread.last_active = saved_thread.last_active
+      thread.unread = saved_thread.unread
       // 上次用的线程优先，没有时用这个项目最后一个线程
-      if project == first && !(reopen is Some((_, true))) {
+      if project == first &&
+        !saved_thread.archived &&
+        !(reopen is Some((_, true))) {
         reopen = Some(
-          (workspace.threads.length() - 1, state.active == Some(thread.id)),
+          (
+            workspace.threads.length() - 1,
+            state.active == Some(saved_thread.id),
+          ),
         )
       }
     }
@@ -130,13 +224,16 @@ pub fn Workspace::new(
       let chat = cx.new_entity(cx => {
         Chat::new(cx, command, dirs[0], prefs, prompt?, idle_timeout~)
       })
-      workspace.add_thread(first, chat, cx)
+      workspace.add_thread(first, chat, cx) |> ignore
       workspace.active = workspace.threads.length() - 1
     }
   }
+  workspace.threads[workspace.active].unread = false
   workspace.threads[workspace.active].chat.update(cx.app(), (chat, cx) => {
     chat.set_foreground(true, cx)
   })
+  start_clock(cx)
+  workspace.load_tz_offset(cx)
   workspace
 }
 
@@ -198,26 +295,40 @@ fn Workspace::pick_project(
 
 ///|
 /// 登记线程，订阅它的事件：点了改动卡就打开面板的改动页，要存盘的状态变了
-/// 就存盘。
+/// 就存盘；观察它的通知，记最后活动的时间和未读（见 `Workspace::chat_changed`）。
 fn Workspace::add_thread(
   self : Workspace,
   project : Int32,
   chat : @ui.Entity[Chat],
   cx : @ui.Context[Workspace],
-) -> Unit {
-  self.threads.push({ project, chat, })
-  cx.subscribe(chat.read(cx.app()).events, (this, event, cx) => {
-    match event {
-      OpenChanges => {
-        this.panel_open = true
-        this.panel_tab = Changes
-        this.sync_diff(cx)
-        cx.notify()
+) -> Thread {
+  let app = cx.app()
+  let thread = Thread::new(
+    project,
+    chat,
+    chat.read(app).activity(),
+    wall_clock(),
+  )
+  self.threads.push(thread)
+  thread.subscriptions.push(
+    cx.subscribe(chat.read(app).events, (this, event, cx) => {
+      match event {
+        OpenChanges => {
+          this.panel_open = true
+          this.panel_tab = Changes
+          this.sync_diff(cx)
+          cx.notify()
+        }
+        Changed => this.save(cx)
       }
-      Changed => this.save(cx)
-    }
-  })
-  |> ignore
+    }),
+  )
+  if self.attached {
+    thread.subscriptions.push(
+      cx.observe(chat, (this, _, cx) => this.chat_changed(thread, cx)),
+    )
+  }
+  thread
 }
 
 ///|
@@ -235,7 +346,7 @@ fn Workspace::open_thread(
   let chat = cx.new_entity(cx => {
     Chat::new(cx, command, path, prefs, worktree~, idle_timeout~)
   })
-  self.add_thread(project, chat, cx)
+  self.add_thread(project, chat, cx) |> ignore
   self.thread_menu = None
   self.focus_active = true
   self.activate(self.threads.length() - 1, cx)
@@ -267,6 +378,7 @@ fn Workspace::activate(
   let app = cx.app()
   let previous = self.active
   self.active = index
+  self.threads[index].unread = false
   if previous != index {
     self.threads[previous].chat.update(app, (chat, cx) => {
       chat.set_foreground(false, cx)
@@ -288,13 +400,22 @@ fn Workspace::save(self : Workspace, cx : @ui.Context[Workspace]) -> Unit {
   for thread in self.threads {
     let project = self.projects[thread.project].path
     if thread.chat.read(app).saved(project) is Some(saved) {
-      threads.push(saved)
+      threads.push({
+        ..saved,
+        custom_title: thread.custom_title,
+        pinned: thread.pinned,
+        archived: thread.archived,
+        last_active: thread.last_active,
+        unread: thread.unread,
+      })
     }
   }
   save_state({
     projects: self.projects.map(project => (project.path, project.collapsed)),
     threads,
     active: Some(self.threads[self.active].chat.read(app).thread_id),
+    group: self.group_mode,
+    archive_open: self.archive_open,
   })
 }
 
@@ -312,11 +433,21 @@ fn Workspace::sync_diff(self : Workspace, cx : @ui.Context[Workspace]) -> Unit {
 
 ///|
 pub impl @ui.Render for Workspace with fn render(self, window, cx) {
+  self.attach(cx)
+  let app = cx.app()
   let thread = self.threads[self.active]
-  let state = thread.chat.read(cx.app())
+  let state = thread.chat.read(app)
   if self.focus_active {
     self.focus_active = false
-    state.input.read(cx.app()).focus_handle().focus(window)
+    state.input.read(app).focus_handle().focus(window)
+  }
+  if self.focus_rename {
+    self.focus_rename = false
+    self.rename_input.read(app).focus_handle().focus(window)
+  }
+  if self.focus_palette {
+    self.focus_palette = false
+    self.palette.input.read(app).focus_handle().focus(window)
   }
   let root = @ui.div()
     .size_full()
@@ -324,6 +455,100 @@ pub impl @ui.Render for Workspace with fn render(self, window, cx) {
     .bg(background)
     .text_color(text_primary)
     .text_size(14.0)
+    .key_context("Workspace")
+    .on_mouse_move(
+      // 鼠标移到没有线程行的地方：清掉悬停的线程行
+      cx.listener((this, _, _, cx) => {
+        if !this.hover_hit && this.hovered is Some(_) {
+          this.hovered = None
+          cx.notify()
+        }
+        this.hover_hit = false
+      }),
+    )
+    .on_action(
+      new_thread_action,
+      cx.handler((this, window, cx) => this.perform(NewThread, window, cx)),
+    )
+    .on_action(
+      new_worktree_action,
+      cx.handler((this, window, cx) => {
+        this.perform(NewWorktreeThread, window, cx)
+      }),
+    )
+    .on_action(
+      palette_action,
+      cx.handler((this, _, cx) => {
+        if this.palette.open {
+          this.close_palette(cx)
+        } else {
+          this.open_palette(cx)
+        }
+      }),
+    )
+    .on_action(
+      toggle_sidebar_action,
+      cx.handler((this, window, cx) => this.perform(ToggleSidebar, window, cx)),
+    )
+    .on_action(
+      toggle_panel_action,
+      cx.handler((this, window, cx) => this.perform(TogglePanel, window, cx)),
+    )
+    .on_action(
+      show_files_action,
+      cx.handler((this, window, cx) => this.perform(ShowFiles, window, cx)),
+    )
+    .on_action(
+      next_thread_action,
+      cx.handler((this, window, cx) => this.select_step(1, window, cx)),
+    )
+    .on_action(
+      previous_thread_action,
+      cx.handler((this, window, cx) => this.select_step(-1, window, cx)),
+    )
+  for i, action in nth_thread_actions {
+    root.on_action(
+      action,
+      cx.handler((this, window, cx) => this.select_nth(i, window, cx)),
+    )
+    |> ignore
+  }
+  // 浮层打开时 Esc 关浮层；没有浮层时不接管，留给对话区
+  if self.palette.open ||
+    self.menu is Some(_) ||
+    self.confirm is Some(_) ||
+    self.renaming is Some(_) {
+    root.on_action(
+      overlay_close_action,
+      cx.handler((this, _, cx) => this.close_overlays(cx)),
+    )
+    |> ignore
+  }
+  if self.renaming is Some(_) {
+    root.on_action(
+      rename_commit_action,
+      cx.handler((this, _, cx) => this.commit_rename(cx)),
+    )
+    |> ignore
+  }
+  if self.palette.open {
+    root
+    .on_action(
+      palette_up_action,
+      cx.handler((this, _, cx) => this.palette_move(-1, cx)),
+    )
+    .on_action(
+      palette_down_action,
+      cx.handler((this, _, cx) => this.palette_move(1, cx)),
+    )
+    .on_action(
+      palette_accept_action,
+      cx.handler((this, window, cx) => {
+        this.palette_accept(this.palette.selected, window, cx)
+      }),
+    )
+    |> ignore
+  }
   if self.sidebar_open {
     root
     .child(self.sidebar(cx))
@@ -352,7 +577,7 @@ pub impl @ui.Render for Workspace with fn render(self, window, cx) {
     .min_w(0.0)
     .h_full()
     .flex_col()
-    .child(self.top_bar(state, cx))
+    .child(self.top_bar(thread, cx))
     .child(thread.chat),
   )
   |> ignore
@@ -378,64 +603,19 @@ pub impl @ui.Render for Workspace with fn render(self, window, cx) {
     .child(self.panel(thread.chat, state, cx))
     |> ignore
   }
-  root.into_any()
-}
-
-///|
-/// 左侧栏：标题、加项目和新线程按钮，下面按项目分组的线程列表。
-fn Workspace::sidebar(self : Workspace, cx : @ui.Context[Workspace]) -> @ui.Div {
-  let app = cx.app()
-  let list = @ui.div()
-    .flex_1()
-    .min_h(0.0)
-    .flex_col()
-    .gap(2.0)
-    .px(8.0)
-    .pb(8.0)
-    .overflow_y_scroll(self.thread_scroll)
-  for p, project in self.projects {
-    list.child(self.project_row(p, project, cx)) |> ignore
-    if project.collapsed {
-      continue
-    }
-    for i, thread in self.threads {
-      if thread.project == p {
-        list.child(thread_row(i, thread.chat.read(app), i == self.active, cx))
-        |> ignore
-      }
-    }
+  if self.palette.open {
+    root.child(self.palette_overlay(cx)) |> ignore
   }
-  @ui.div()
-  .flex_none()
-  .w(self.sidebar_width)
-  .h_full()
-  .flex_col()
-  .bg(panel_bg)
-  .child(
-    @ui.div()
-    .flex_none()
-    .flex_row()
-    .items_center()
-    .gap(2.0)
-    .h(48.0)
-    .pl(16.0)
-    .pr(10.0)
-    .child(@ui.div().flex_1().font_weight(600).child("Agent Chat"))
-    .child(
-      icon_button("add-project", FolderPlus).on_click(
-        cx.listener((this, _, _, cx) => this.pick_project(cx)),
-      ),
-    )
-    .child(
-      // 在当前线程的项目里开新线程
-      icon_button("new-thread", Plus).on_click(
-        cx.listener((this, _, _, cx) => {
-          this.open_thread(this.threads[this.active].project, false, cx)
-        }),
-      ),
-    ),
-  )
-  .child(list)
+  if self.confirm is Some(confirm) {
+    root.child(confirm_overlay(confirm, cx)) |> ignore
+  }
+  if self.menu is Some(menu) {
+    root.child(menu_overlay(menu, window, cx)) |> ignore
+  }
+  if self.toast is Some(message) {
+    root.child(toast_overlay(message)) |> ignore
+  }
+  root.into_any()
 }
 
 ///|
@@ -445,6 +625,7 @@ fn Workspace::project_row(
   self : Workspace,
   index : Int32,
   project : Project,
+  first : Bool,
   cx : @ui.Context[Workspace],
 ) -> @ui.Div {
   let add = icon_button("project-add-\{index}", Plus)
@@ -477,7 +658,7 @@ fn Workspace::project_row(
   .h(30.0)
   .pl(6.0)
   .pr(4.0)
-  .mt(if index == 0 { 0.0 } else { 8.0 })
+  .mt(if first { 0.0 } else { 8.0 })
   .rounded(6.0)
   .text_size(12.0)
   .text_color(text_subtle)
@@ -584,62 +765,42 @@ fn Workspace::thread_menu_card(
 }
 
 ///|
-/// 侧栏里的一个线程：状态图标、标题、状态文字；开在 worktree 里的线程标题后面
-/// 有分支图标。
-fn thread_row(
-  index : Int32,
-  chat : Chat,
-  active : Bool,
-  cx : @ui.Context[Workspace],
-) -> @ui.Div {
-  let (icon, color, label) = chat.thread_state()
-  let row = @ui.div()
-    .id("thread-\{index}")
-    .flex_none()
-    .flex_row()
-    .items_center()
-    .gap(8.0)
-    .h(32.0)
-    .pl(22.0)
-    .pr(8.0)
-    .rounded(6.0)
-    .cursor_pointer()
-    .hover(s => s.bg(surface_hover))
-    .on_click(
-      cx.listener((this, _, window, cx) => this.select(index, window, cx)),
-    )
-    .child(@icons.icon(icon).size(14.0).text_color(color))
-    .child(
-      @ui.div()
-      .flex_1()
-      .min_w(0.0)
-      .truncate()
-      .text_color(if active { text_primary } else { text_muted })
-      .child(chat.title()),
-    )
-  if chat.branch() is Some(_) {
-    row.child(@icons.icon(GitBranch).size(12.0).text_color(text_subtle))
-    |> ignore
-  }
-  row.child(
-    @ui.div().flex_none().text_size(11.0).text_color(text_subtle).child(label),
-  )
-  |> ignore
-  if active {
-    row.bg(surface_hover) |> ignore
-  }
-  row
-}
-
-///|
-/// 对话上方的标题栏：开关侧栏、项目 / 线程标题、分支、状态、用量、开关右面板。
+/// 对话上方的标题栏：开关侧栏、项目 / 线程标题（点一下改标题）、分支、状态、用量、
+/// 开关右面板。
 fn Workspace::top_bar(
   self : Workspace,
-  chat : Chat,
+  thread : Thread,
   cx : @ui.Context[Workspace],
 ) -> @ui.Div {
+  let chat = thread.chat.read(cx.app())
   let (status, status_color) = chat.status()
-  let project = self.projects[self.threads[self.active].project]
+  let project = self.projects[thread.project]
+  let editing = self.renaming is Some({ thread: target, in_top_bar: true, }) &&
+    physical_equal(target, thread)
+  let title = if editing {
+    @ui.div()
+    .flex_1()
+    .min_w(120.0)
+    .on_mouse_down_out(cx.listener((this, _, _, cx) => this.commit_rename(cx)))
+    .child(self.rename_input)
+  } else {
+    @ui.div()
+    .flex_1()
+    .min_w(120.0)
+    .flex_row()
+    .child(
+      @ui.div()
+      .id("top-title")
+      .min_w(0.0)
+      .truncate()
+      .font_weight(600)
+      .cursor_pointer()
+      .on_click(
+        cx.listener((this, _, _, cx) => this.begin_rename(thread, true, cx)),
+      )
+      .child(thread.display_title(cx.app())),
+    )
+  }
   let bar = @ui.div()
     .flex_none()
     .flex_row()
@@ -663,14 +824,7 @@ fn Workspace::top_bar(
       .text_color(text_subtle)
       .child("\{basename(project.path)} /"),
     )
-    .child(
-      @ui.div()
-      .flex_1()
-      .min_w(120.0)
-      .truncate()
-      .font_weight(600)
-      .child(chat.title()),
-    )
+    .child(title)
   if chat.branch() is Some(branch) {
     bar.child(
       @ui.div()
@@ -722,7 +876,7 @@ fn Workspace::top_bar(
 }
 
 ///|
-/// 右面板：上面切换“改动”和“详情”两页。
+/// 右面板：上面切换“改动”“详情”，打开了文件时还有“文件”页。
 fn Workspace::panel(
   self : Workspace,
   entity : @ui.Entity[Chat],
@@ -744,15 +898,13 @@ fn Workspace::panel(
   let content = match self.panel_tab {
     Changes => diff_panel(entity, chat)
     Details => details(chat)
+    Files =>
+      match self.file_view {
+        Some(view) => file_page_view(view, cx)
+        None => hint_text("在侧栏的文件列表里点一个文件查看")
+      }
   }
-  @ui.div()
-  .flex_none()
-  .w(self.panel_width)
-  .h_full()
-  .flex_col()
-  .bg(panel_bg)
-  .child(
-    @ui.div()
+  let tabs = @ui.div()
     .flex_none()
     .flex_row()
     .items_center()
@@ -764,6 +916,17 @@ fn Workspace::panel(
     .border_color(border)
     .child(tab("tab-changes", "改动", Changes))
     .child(tab("tab-details", "详情", Details))
+  if self.file_view is Some(_) {
+    tabs.child(tab("tab-files", "文件", Files)) |> ignore
+  }
+  @ui.div()
+  .flex_none()
+  .w(self.panel_width)
+  .h_full()
+  .flex_col()
+  .bg(panel_bg)
+  .child(
+    tabs
     .child(@ui.div().flex_1())
     .child(
       icon_button("close-panel", X).on_click(
