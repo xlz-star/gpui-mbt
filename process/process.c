@@ -16,18 +16,27 @@
 
 // 子进程：posix_spawnp 启动，标准输入、输出、错误各接一根管道。一个读线程用
 // poll 同时读输出和错误，按行推进两个消息流（`@background.Stream`）；两边都读到
-// 结尾后等子进程退出，以退出状态结束两个流。读线程只跑 C 代码。
+// 结尾后等子进程退出，以退出状态结束两个流。第一次写标准输入时启动写线程：
+// 主线程把数据放进队列就返回，写线程按顺序写进管道，子进程不读时卡住的是写
+// 线程而不是主线程。两个线程都只跑 C 代码。
 //
 // 子进程自成一个进程组（组号等于它的 pid），kill 发给整个组，连同它启动的
 // 孙进程一起结束。
 
 extern char **environ;
 
+// 写队列里的一段数据。
+typedef struct gpui_proc_chunk {
+  struct gpui_proc_chunk *next;
+  size_t len;
+  uint8_t data[];
+} gpui_proc_chunk;
+
 typedef struct {
   pid_t pid;
   // 启动失败时的 errno，成功为 0
   int32_t error;
-  // 主线程用；-1 表示已关闭
+  // 写线程启动前归主线程，之后归写线程；-1 表示已关闭
   int stdin_fd;
   // 读线程用
   int stdout_fd;
@@ -37,8 +46,18 @@ typedef struct {
   // 以下由 gpui_proc_mutex 保护
   // 读线程等到子进程退出（还没回收，pid 不会被复用）后置 1，之后不再发信号
   int32_t exited;
-  // MoonBit 对象一份，读线程一份
+  // MoonBit 对象、读线程、写线程（启动后）各一份
   int32_t refs;
+  // 写队列，写线程从头取
+  gpui_proc_chunk *queue_head;
+  gpui_proc_chunk *queue_tail;
+  pthread_cond_t write_cond;
+  // 写线程已启动
+  int32_t writer;
+  // 不再接受写入；写线程写完队列后关闭标准输入
+  int32_t closing;
+  // 写失败时的 errno，之后的写入都报这个错
+  int32_t write_error;
 } gpui_proc;
 
 static pthread_mutex_t gpui_proc_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -54,6 +73,7 @@ static void gpui_proc_release(gpui_proc *p) {
   int32_t free_it = p->refs == 0;
   pthread_mutex_unlock(&gpui_proc_mutex);
   if (free_it) {
+    pthread_cond_destroy(&p->write_cond);
     free(p);
   }
 }
@@ -66,14 +86,30 @@ static void gpui_proc_signal(gpui_proc *p, int sig) {
   pthread_mutex_unlock(&gpui_proc_mutex);
 }
 
-// MoonBit 释放子进程对象：关闭标准输入（之后没人能再写它），子进程读到结尾。
+// 不再接受写入。写线程在跑时由它写完排队的数据再关闭标准输入，否则直接关闭。
+static void gpui_proc_close_input(gpui_proc *p) {
+  int fd = -1;
+  pthread_mutex_lock(&gpui_proc_mutex);
+  if (!p->closing) {
+    p->closing = 1;
+    if (p->writer) {
+      pthread_cond_signal(&p->write_cond);
+    } else {
+      fd = p->stdin_fd;
+      p->stdin_fd = -1;
+    }
+  }
+  pthread_mutex_unlock(&gpui_proc_mutex);
+  if (fd >= 0) {
+    close(fd);
+  }
+}
+
+// MoonBit 释放子进程对象：关闭标准输入（排队的数据照样写完），子进程读到结尾。
 // 不结束子进程：调用方可能只留着输出流，继续读到子进程退出。
 static void gpui_proc_finalize(void *payload) {
   gpui_proc *p = *(gpui_proc **)payload;
-  if (p->stdin_fd >= 0) {
-    close(p->stdin_fd);
-    p->stdin_fd = -1;
-  }
+  gpui_proc_close_input(p);
   gpui_proc_release(p);
 }
 
@@ -101,6 +137,7 @@ MOONBIT_FFI_EXPORT void *gpui_proc_spawn(moonbit_bytes_t argv_bytes, int32_t arg
   p->stdout_fd = -1;
   p->stderr_fd = -1;
   p->refs = 1;
+  pthread_cond_init(&p->write_cond, NULL);
   *payload = p;
 
   char **argv = (char **)calloc((size_t)argc + 1, sizeof(char *));
@@ -346,18 +383,13 @@ MOONBIT_FFI_EXPORT void gpui_proc_start(void *object) {
   pthread_attr_destroy(&attr);
 }
 
-// ---- 主线程上的操作 ----
+// ---- 写线程 ----
 
-// 把 `data` 全部写进标准输入，阻塞到写完。成功返回 0，否则返回 errno。
-MOONBIT_FFI_EXPORT int32_t gpui_proc_write(void *object, moonbit_bytes_t data) {
-  gpui_proc *p = *(gpui_proc **)object;
-  if (p->stdin_fd < 0) {
-    return EBADF;
-  }
-  size_t len = (size_t)Moonbit_array_length(data);
+// 把 `data` 全部写进 `fd`，阻塞到写完。成功返回 0，否则返回 errno。
+static int32_t gpui_proc_write_all(int fd, const uint8_t *data, size_t len) {
   size_t done = 0;
   while (done < len) {
-    ssize_t n = write(p->stdin_fd, data + done, len - done);
+    ssize_t n = write(fd, data + done, len - done);
     if (n < 0) {
       if (errno == EINTR) {
         continue;
@@ -369,12 +401,94 @@ MOONBIT_FFI_EXPORT int32_t gpui_proc_write(void *object, moonbit_bytes_t data) {
   return 0;
 }
 
-MOONBIT_FFI_EXPORT void gpui_proc_close_stdin(void *object) {
-  gpui_proc *p = *(gpui_proc **)object;
-  if (p->stdin_fd >= 0) {
-    close(p->stdin_fd);
-    p->stdin_fd = -1;
+// 按顺序写队列里的数据，直到关闭标准输入（队列写完后）或写失败（丢掉剩下的）。
+static void *gpui_proc_writer(void *arg) {
+  gpui_proc *p = (gpui_proc *)arg;
+  pthread_mutex_lock(&gpui_proc_mutex);
+  int fd = p->stdin_fd;
+  for (;;) {
+    while (p->queue_head == NULL && !p->closing) {
+      pthread_cond_wait(&p->write_cond, &gpui_proc_mutex);
+    }
+    gpui_proc_chunk *chunk = p->queue_head;
+    if (chunk == NULL) {
+      break;
+    }
+    p->queue_head = chunk->next;
+    if (p->queue_head == NULL) {
+      p->queue_tail = NULL;
+    }
+    pthread_mutex_unlock(&gpui_proc_mutex);
+    int32_t error = gpui_proc_write_all(fd, chunk->data, chunk->len);
+    free(chunk);
+    pthread_mutex_lock(&gpui_proc_mutex);
+    if (error != 0) {
+      p->write_error = error;
+      while (p->queue_head != NULL) {
+        gpui_proc_chunk *next = p->queue_head->next;
+        free(p->queue_head);
+        p->queue_head = next;
+      }
+      p->queue_tail = NULL;
+      break;
+    }
   }
+  p->stdin_fd = -1;
+  pthread_mutex_unlock(&gpui_proc_mutex);
+  close(fd);
+  gpui_proc_release(p);
+  return NULL;
+}
+
+// ---- 主线程上的操作 ----
+
+// 把 `data` 复制进写队列，由写线程按顺序写进标准输入，不等待。标准输入已经
+// 关闭、之前的写入失败或子进程已经退出时不写，返回 errno；否则返回 0。
+MOONBIT_FFI_EXPORT int32_t gpui_proc_write(void *object, moonbit_bytes_t data) {
+  gpui_proc *p = *(gpui_proc **)object;
+  size_t len = (size_t)Moonbit_array_length(data);
+  gpui_proc_chunk *chunk = (gpui_proc_chunk *)malloc(sizeof(gpui_proc_chunk) + len);
+  if (chunk == NULL) {
+    gpui_proc_fatal("out of memory");
+  }
+  chunk->next = NULL;
+  chunk->len = len;
+  memcpy(chunk->data, data, len);
+  pthread_mutex_lock(&gpui_proc_mutex);
+  int32_t error = p->write_error != 0 ? p->write_error
+                  : p->closing        ? EBADF
+                  : p->exited         ? EPIPE
+                                      : 0;
+  if (error == 0) {
+    if (p->queue_tail != NULL) {
+      p->queue_tail->next = chunk;
+    } else {
+      p->queue_head = chunk;
+    }
+    p->queue_tail = chunk;
+    chunk = NULL;
+    if (p->writer) {
+      pthread_cond_signal(&p->write_cond);
+    } else {
+      p->writer = 1;
+      p->refs += 1;
+      pthread_attr_t attr;
+      pthread_attr_init(&attr);
+      pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+      pthread_t thread;
+      if (pthread_create(&thread, &attr, gpui_proc_writer, p) != 0) {
+        gpui_proc_fatal("pthread_create failed");
+      }
+      pthread_attr_destroy(&attr);
+    }
+  }
+  pthread_mutex_unlock(&gpui_proc_mutex);
+  free(chunk);
+  return error;
+}
+
+MOONBIT_FFI_EXPORT void gpui_proc_close_stdin(void *object) {
+  gpui_proc_close_input(*(gpui_proc **)object);
 }
 
 MOONBIT_FFI_EXPORT void gpui_proc_kill(void *object, int32_t sig) {

@@ -1,12 +1,14 @@
 // 子进程：启动外部程序，写它的标准输入，按行读它的标准输出和标准错误。
 //
-// 输出由 C 线程读取（`process.c`），通过 `@background.Stream` 交给主线程，主
-// 线程不会因为等输出而卡住。mooncakes 上的子进程包要么同步阻塞读，要么依赖
+// 输出由 C 线程读取，标准输入由另一个 C 线程写（`process.c`），通过
+// `@background.Stream` 和写队列与主线程交接，主线程不会因为等输出或者子进程
+// 不读输入而卡住。mooncakes 上的子进程包要么同步阻塞读写，要么依赖
 // `moonbitlang/async` 自己的事件循环，和窗口程序主线程上的 AppKit 事件循环没法
 // 共存，所以自己写。
 
 ///|
-/// 子进程在 C 端的句柄。被释放时关闭子进程的标准输入，不结束子进程。
+/// 子进程在 C 端的句柄。被释放时关闭子进程的标准输入（排队的数据照样写完），
+/// 不结束子进程。
 priv type RawChild
 
 ///|
@@ -122,7 +124,9 @@ pub fn Child::pid(self : Child) -> Int32 {
 }
 
 ///|
-/// 把 `data` 全部写进标准输入，阻塞到写完（管道缓冲区满时要等子进程读走）。
+/// 把 `data` 交给写线程写进标准输入，不等待写完；多次写入按调用顺序写。标准
+/// 输入已经关闭、子进程已经退出，或者之前的写入失败了（比如子进程退出后管道
+/// 断开，下一次写入时才知道）时报错。
 pub fn Child::write(self : Child, data : Bytes) -> Unit raise ProcessError {
   let error = proc_write(self.raw, data)
   if error != 0 {
@@ -145,7 +149,7 @@ pub fn Child::write_line(
 }
 
 ///|
-/// 关闭标准输入，子进程读到结尾。
+/// 关闭标准输入：已经交给 `write` 的数据写完后关闭，子进程读到结尾。
 pub fn Child::close_stdin(self : Child) -> Unit {
   proc_close_stdin(self.raw)
 }

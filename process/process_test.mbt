@@ -82,10 +82,35 @@ test "子进程：超长的一行完整送出" {
 }
 
 ///|
-test "子进程：对象被释放后关闭标准输入，子进程读到结尾退出，输出流照常读完" {
+test "子进程：对象被释放后关闭标准输入，排队的数据照样写完，子进程读到结尾退出，输出流照常读完" {
   let stdout = {
     let child = @process.spawn("/bin/sh", ["-c", "cat; echo done"])
     child.stdout()
   }
   assert_eq(drain(stdout), (["done"], 0))
+  let stdout = {
+    let child = @process.spawn("/bin/sh", ["-c", "cat; echo done"])
+    child.write_line("最后一行")
+    child.stdout()
+  }
+  assert_eq(drain(stdout), (["最后一行", "done"], 0))
+}
+
+///|
+test "子进程：写入不等子进程读，超过管道缓冲区也立即返回；按顺序写完后才关闭标准输入" {
+  let dir = drain(@process.spawn("mktemp", ["-d"]).stdout()).0[0]
+  let flag = "\{dir}/go"
+  // 子进程等标记文件出现后才开始读标准输入
+  let child = @process.spawn("/bin/sh", [
+    "-c", "while [ ! -e \"$1\" ]; do sleep 0.01; done; cut -c1", "sh", flag,
+  ])
+  // 每行 40 万字节，远超 64 KB 的管道缓冲区；同步写的话这里会一直卡住
+  for c in ["a", "b", "c"] {
+    child.write_line(c.repeat(400000))
+  }
+  child.close_stdin()
+  assert_true(raises_process_error(() => child.write_line("x")))
+  assert_eq(drain(@process.spawn("touch", [flag]).stdout()).1, 0)
+  assert_eq(drain(child.stdout()), (["a", "b", "c"], 0))
+  drain(@process.spawn("rm", ["-r", dir]).stdout()) |> ignore
 }
