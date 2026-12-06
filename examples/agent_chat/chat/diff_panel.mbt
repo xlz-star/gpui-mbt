@@ -1,7 +1,9 @@
-// 右面板的“改动”页（参考 T3 Code 的 Diff 面板和 Orca 的合并 diff）：顶部切换
-// 来源（本轮 / 未提交 / 分支）和轮次，下面是文件列表和所有文件连在一起的统一
-// diff，两侧行号，增删行带底色，文件可以折叠。diff 用等高行的虚拟列表画，再长
-// 也只画看得见的行；长行不折行，截短。
+// 右面板的“改动”页（参考 T3 Code 的 Diff 面板和 Orca 的合并 diff）：顶部是 Git
+// 卡片（分支、提交、推送、PR），下面切换来源（本轮 / 未提交 / 分支 / 相对主分
+// 支）和轮次，再下面是文件列表和所有文件连在一起的统一 diff，两侧行号，增删
+// 行带底色、成对的增删行按词标出变化的片段，文件可以折叠，悬停一行可以在下面
+// 批注。diff 用变高度的虚拟列表画（批注行比代码行高），再长也只画看得见的行；
+// 长行不折行，截短。
 
 ///|
 priv enum DiffSource {
@@ -11,6 +13,8 @@ priv enum DiffSource {
   Uncommitted
   /// worktree 相对起点的改动，包括已经提交的
   Branch
+  /// 主分支和 HEAD 的 merge-base 到当前工作区的改动，包括已经提交和未提交的
+  MainBranch
 }
 
 ///|
@@ -43,9 +47,20 @@ priv struct DiffView {
   mut version : Int32
   /// 这些文件里最大的行号有几位，定行号栏的宽度
   mut digits : Int32
-  scroll : @ui.ScrollHandle
+  list : @ui.ListState
   file_scroll : @ui.ScrollHandle
   mut files_open : Bool
+  /// 鼠标悬停的那一行（在 `rows` 里的下标），行号旁显示“+”
+  mut hover : Int32?
+  git : GitCard
+  /// 所有来源的批注，见 `annotations.mbt`
+  notes : Array[Annotation]
+  /// 正在写的批注
+  mut draft : Draft?
+  /// 批注输入框，第一次写批注时才建
+  mut note_input : @ui.Entity[@ui.TextInput]?
+  /// 发送批注时的提示（agent 还没就绪）
+  mut notes_message : String?
 }
 
 ///|
@@ -63,9 +78,15 @@ fn DiffView::new() -> DiffView {
     rows_version: -1,
     version: 0,
     digits: 3,
-    scroll: @ui.ScrollHandle::new(),
+    list: @ui.ListState::new(0),
     file_scroll: @ui.ScrollHandle::new(),
     files_open: true,
+    hover: None,
+    git: GitCard::new(),
+    notes: [],
+    draft: None,
+    note_input: None,
+    notes_message: None,
   }
 }
 
@@ -110,6 +131,11 @@ fn Chat::live_diff_target(self : Chat) -> (String, String)? {
       match info.worktree {
         Some(worktree) => Some(("branch", worktree.base))
         None => None
+      }
+    MainBranch =>
+      match self.diff.git.status {
+        Some({ main: Some(main), .. }) => Some(("main", main.merge_base))
+        _ => None
       }
   }
 }
@@ -198,6 +224,12 @@ fn Chat::fetch_diff(
               }
             },
           )
+          // 现取的 diff 变了：批注重新对齐到现在的行
+          match this.diff.live {
+            Some({ files, error: None, truncated: false, .. }) =>
+              this.reanchor_notes(key, files)
+            _ => ()
+          }
           this.diff.loading = None
           this.git_next(cx)
           if this.diff.stale {
@@ -225,6 +257,7 @@ fn Chat::set_diff_visible(
     // 隐藏期间工作区可能变了：现取的结果作废
     self.diff.live = None
     self.ensure_diff(cx)
+    self.refresh_git_status(cx)
   }
 }
 
@@ -235,7 +268,10 @@ fn Chat::select_diff_source(
   cx : @ui.Context[Chat],
 ) -> Unit {
   self.diff.source = source
-  self.diff.scroll.scroll_to(0.0)
+  self.diff.list.reset(0)
+  self.diff.draft = None
+  self.diff.hover = None
+  self.diff.version += 1
   self.ensure_diff(cx)
   cx.notify()
 }
@@ -252,7 +288,10 @@ fn Chat::select_diff_turn(
     Some(t) if t + 1 >= self.turn_git.length() => None
     other => other
   }
-  self.diff.scroll.scroll_to(0.0)
+  self.diff.list.reset(0)
+  self.diff.draft = None
+  self.diff.hover = None
+  self.diff.version += 1
   self.ensure_diff(cx)
   cx.notify()
 }
@@ -298,7 +337,7 @@ fn Chat::scroll_diff_to(self : Chat, path : String) -> Unit {
   let rows = self.diff_rows_for(files)
   for i, row in rows {
     if row is FileHeader(f) && files[f].path == path {
-      self.diff.scroll.scroll_to(Float::from_int(i) * diff_row_height)
+      self.diff.list.scroll_to_item(i)
       return
     }
   }
@@ -319,7 +358,12 @@ fn Chat::diff_rows_for(self : Chat, files : Array[DiffFile]) -> Array[DiffRow] {
   }
   if !physical_equal(view.rows_files, files) ||
     view.rows_version != view.version {
-    view.rows = diff_rows(files[:], view.collapsed)
+    view.rows = diff_rows(
+      files[:],
+      view.collapsed,
+      notes=self.note_map(),
+      draft=self.draft_key(),
+    )
     view.rows_files = files
     view.rows_version = view.version
   }
@@ -393,12 +437,45 @@ fn path_label(path : String) -> @ui.Div {
 }
 
 ///|
+/// 当前看的这份改动叫什么，批注发给 agent 时说明用。
+fn Chat::diff_scope_label(self : Chat) -> String {
+  match self.diff.source {
+    Turn =>
+      match self.diff_turn() {
+        Some(t) => "第 \{t + 1} 轮"
+        None => "本轮"
+      }
+    Uncommitted => "未提交"
+    Branch => "分支"
+    MainBranch => "相对主分支"
+  }
+}
+
+///|
 /// 改动页：Workspace 的右面板里调用，事件交给线程 `entity` 处理。
 fn diff_panel(entity : @ui.Entity[Chat], chat : Chat) -> @ui.Div {
   let update = (f : (Chat, @ui.Context[Chat]) -> Unit) => {
     (_ : @ui.ClickEvent, _ : @ui.Window, app : @ui.App) => entity.update(app, f)
   }
-  let page = @ui.div().flex_1().min_h(0.0).flex_col()
+  let page = @ui.div()
+    .flex_1()
+    .min_h(0.0)
+    .flex_col()
+    .on_action(note_save, (_, app) => {
+      entity.update(app, (c, cx) => c.save_note(cx))
+    })
+    .on_action(note_cancel, (_, app) => {
+      entity.update(app, (c, cx) => c.cancel_note(cx))
+    })
+    .on_action(commit_submit, (_, app) => {
+      entity.update(app, (c, cx) => c.commit_changes(cx))
+    })
+    .on_action(commit_close, (_, app) => {
+      entity.update(app, (c, cx) => {
+        c.diff.git.form_open = false
+        cx.notify()
+      })
+    })
   guard chat.repo is Repo(info) else {
     let text = if chat.repo is Checking {
       "正在检查工作目录…"
@@ -406,6 +483,9 @@ fn diff_panel(entity : @ui.Entity[Chat], chat : Chat) -> @ui.Div {
       "工作目录不是 git 仓库，看不了改动"
     }
     return page.child(panel_message(text))
+  }
+  if chat.git_card(entity) is Some(card) {
+    page.child(card) |> ignore
   }
   // 来源切换和刷新
   let sources = @ui.div()
@@ -442,20 +522,31 @@ fn diff_panel(entity : @ui.Entity[Chat], chat : Chat) -> @ui.Div {
     )
     |> ignore
   }
-  sources.child(@ui.div().flex_1()) |> ignore
-  if chat.live_diff_target() is Some(_) {
+  // 认得出主分支时才有“相对主分支”；正看着它时主分支没了也留着，面板里说明
+  if chat.diff.git.status is Some({ main: Some(_), .. }) ||
+    chat.diff.source is MainBranch {
     sources.child(
-      small_button(
-        "diff-refresh",
-        if chat.diff.loading is Some(_) {
-          LoaderCircle
-        } else {
-          RefreshCw
-        },
-      ).on_click(update((c, cx) => c.refresh_diff(cx))),
+      segment(
+        "diff-main",
+        "相对主分支",
+        chat.diff.source is MainBranch,
+        update((c, cx) => c.select_diff_source(MainBranch, cx)),
+      ),
     )
     |> ignore
   }
+  sources.child(@ui.div().flex_1()) |> ignore
+  sources.child(
+    small_button(
+      "diff-refresh",
+      if chat.diff.loading is Some(_) || chat.diff.git.loading {
+        LoaderCircle
+      } else {
+        RefreshCw
+      },
+    ).on_click(update((c, cx) => c.refresh_panel(cx))),
+  )
+  |> ignore
   page.child(sources).child(chat.diff_scope_row(update)) |> ignore
   let (files, truncated, error) = chat.diff_files()
   guard error is None else {
@@ -472,6 +563,12 @@ fn diff_panel(entity : @ui.Entity[Chat], chat : Chat) -> @ui.Div {
             } else {
               "正在读取改动…"
             }
+        }
+      MainBranch =>
+        match chat.diff.git.status {
+          Some({ main: None, .. }) =>
+            "没有认出主分支（origin/HEAD、main、master 都没有，或者当前就在主分支上）"
+          _ => "正在读取改动…"
         }
       _ => "正在读取改动…"
     }
@@ -494,7 +591,12 @@ fn diff_panel(entity : @ui.Entity[Chat], chat : Chat) -> @ui.Div {
   }
   page
   .child(file_list(chat, files, update))
-  .child(chat.diff_body(files, update))
+  .child(chat.diff_body(entity, files, update))
+  |> ignore
+  if chat.notes_footer(entity) is Some(footer) {
+    page.child(footer) |> ignore
+  }
+  page
 }
 
 ///|
@@ -567,6 +669,19 @@ fn Chat::diff_scope_row(
           .flex_none()
           .text_color(text_subtle)
           .child("起点 \{worktree.base.clamped_view(end=7)}"),
+        )
+        |> ignore
+      }
+    MainBranch =>
+      if self.diff.git.status is Some({ main: Some(main), .. }) {
+        row
+        .child(@icons.icon(GitBranch).size(13.0))
+        .child(@ui.div().min_w(0.0).truncate().child("相对 \{main.name}"))
+        .child(
+          @ui.div()
+          .flex_none()
+          .text_color(text_subtle)
+          .child("合并基点 \{main.merge_base.clamped_view(end=7)}"),
         )
         |> ignore
       }
@@ -679,9 +794,11 @@ fn file_row(
 }
 
 ///|
-/// 所有文件连在一起的 diff，等高行的虚拟列表。
+/// 所有文件连在一起的 diff，变高度的虚拟列表：代码行等高，批注条和批注输入框
+/// 按内容的高度。
 fn Chat::diff_body(
   self : Chat,
+  entity : @ui.Entity[Chat],
   files : Array[DiffFile],
   update : ((Chat, @ui.Context[Chat]) -> Unit) -> (
     @ui.ClickEvent,
@@ -690,27 +807,42 @@ fn Chat::diff_body(
   ) -> Unit,
 ) -> @ui.AnyElement {
   let rows = self.diff_rows_for(files)
+  self.diff.list.set_count(rows.length())
   let gutter = Float::from_int(self.diff.digits) * 7.3 + 12.0
   let collapsed = self.diff.collapsed
-  @ui.div().flex_1().min_h(0.0).font_family("monospace").text_size(12.0)
-  |> @ui.uniform_list(self.diff.scroll, rows.length(), diff_row_height, (
-    start,
-    end,
-  ) => {
-    Array::makei(end - start, k => {
-      match rows[start + k] {
-        FileHeader(f) =>
-          file_header_row(
-            f,
-            files[f],
-            collapsed.contains(files[f].path),
-            update,
-          )
-        Line(f, l) => line_row(files[f].lines[l], gutter)
-        NoContent(f) => no_content_row(files[f], gutter)
+  let hover = self.diff.hover
+  let list = @ui.list(self.diff.list, @ui.div().flex_1().min_h(0.0).style(), i => {
+    match rows[i] {
+      FileHeader(f) =>
+        file_header_row(f, files[f], collapsed.contains(files[f].path), update)
+      Line(f, l) => line_row(entity, i, files[f], l, gutter, hover == Some(i))
+      NoContent(f) => no_content_row(files[f], gutter)
+      Note(n) =>
+        if self.diff.draft is Some(Editing(editing)) && editing == n {
+          self.note_editor(entity, gutter)
+        } else {
+          note_bar(entity, n, self.diff.notes[n], gutter)
+        }
+      NewNote => self.note_editor(entity, gutter)
+    }
+  })
+  // 鼠标移到代码行以外的地方（标题、批注、空白）：行号旁的“+”收起来
+  @ui.div()
+  .flex_1()
+  .min_h(0.0)
+  .flex_col()
+  .font_family("monospace")
+  .text_size(12.0)
+  .on_mouse_move((_, _, app) => {
+    entity.update(app, (c, cx) => {
+      if c.diff.hover is Some(_) {
+        c.diff.hover = None
+        cx.notify()
       }
     })
   })
+  .child(list)
+  .into_any()
 }
 
 ///|
@@ -736,7 +868,7 @@ fn file_header_row(
   .flex_row()
   .items_center()
   .gap(6.0)
-  .h_full()
+  .h(diff_row_height)
   .px(8.0)
   .bg(surface)
   .border_t(1.0)
@@ -763,7 +895,32 @@ fn file_header_row(
 }
 
 ///|
-fn line_row(line : DiffLine, gutter : Float) -> @ui.Div {
+/// 一行代码的文字：`emphasis` 是词级 diff 标出的变化片段（UTF-16 下标，左闭右
+/// 开），用 `mark` 做底色。语法高亮在这里叠加：对返回的文字再调用 `highlight`。
+fn line_content(
+  text : String,
+  emphasis : Array[(Int32, Int32)],
+  mark : @scene.Rgba,
+) -> @ui.StyledText {
+  let styled = @ui.styled_text(text)
+  let style = @ui.HighlightStyle::new(background=mark)
+  for range in emphasis {
+    styled.highlight(range.0, range.1, style) |> ignore
+  }
+  styled
+}
+
+///|
+/// `file` 的第 `l` 行；`hovered` 时行号旁显示“+”，点了在这一行下面写批注。
+fn line_row(
+  entity : @ui.Entity[Chat],
+  index : Int32,
+  file : DiffFile,
+  l : Int32,
+  gutter : Float,
+  hovered : Bool,
+) -> @ui.Div {
+  let line = file.lines[l]
   let number = (n : Int32) => {
     @ui.div()
     .flex_none()
@@ -774,42 +931,84 @@ fn line_row(line : DiffLine, gutter : Float) -> @ui.Div {
     .text_color(text_subtle)
     .child(if n > 0 { n.to_string() } else { "" })
   }
-  let row = @ui.div().flex_row().items_center().h_full()
+  let row = @ui.div().flex_row().items_center().h(diff_row_height)
   match line.kind {
     Hunk =>
       row
       .bg(accent.opacity(0.08))
       .text_color(text_subtle)
-      .child(@ui.div().flex_none().w(gutter * 2.0 + 16.0))
+      .child(@ui.div().flex_none().w(note_indent(gutter)))
       .child(@ui.div().flex_1().min_w(0.0).truncate().child(line.text))
     NoNewline =>
       row
       .text_color(text_subtle)
-      .child(@ui.div().flex_none().w(gutter * 2.0 + 16.0))
+      .child(@ui.div().flex_none().w(note_indent(gutter)))
       .child(
         @ui.div().flex_1().font_family("").child("文件末尾没有换行"),
       )
     Context | Added | Removed => {
-      let (sign, background, sign_color) = match line.kind {
-        Added => ("+", Some(success.opacity(0.12)), success)
-        Removed => ("-", Some(danger.opacity(0.12)), danger)
-        _ => (" ", None, text_subtle)
+      let (sign, background, sign_color, mark) = match line.kind {
+        Added =>
+          ("+", Some(success.opacity(0.12)), success, success.opacity(0.35))
+        Removed =>
+          ("-", Some(danger.opacity(0.12)), danger, danger.opacity(0.35))
+        _ => (" ", None, text_subtle, @scene.transparent)
       }
       if background is Some(background) {
         row.bg(background) |> ignore
       }
+      let path = file.path
+      let add = @ui.div()
+        .flex_none()
+        .w(16.0)
+        .h_full()
+        .flex_row()
+        .items_center()
+        .justify_center()
+      if hovered {
+        add
+        .id("diff-add-\{index}")
+        .cursor_pointer()
+        .child(
+          @ui.div()
+          .size(14.0)
+          .rounded(3.0)
+          .flex_row()
+          .items_center()
+          .justify_center()
+          .bg(accent)
+          .child(@icons.icon(Plus).size(11.0).text_color(on_accent)),
+        )
+        .on_click((_, window, app) => {
+          entity.update(app, (c, cx) => c.start_note(path, line, window, cx))
+        })
+        |> ignore
+      }
       row
+      .on_mouse_move((_, window, app) => {
+        entity.update(app, (c, cx) => {
+          if c.diff.hover != Some(index) {
+            c.diff.hover = Some(index)
+            cx.notify()
+          }
+        })
+        window.stop_propagation()
+      })
+      .child(add)
       .child(number(line.old_no))
       .child(number(line.new_no))
       .child(@ui.div().flex_none().w(16.0).text_color(sign_color).child(sign))
       .child(
+        // 富文本不会截短，会折行：行高定成一行的高度、裁掉折下去的部分
         @ui.div()
         .flex_1()
         .min_w(0.0)
+        .h(diff_row_height)
+        .line_height(diff_row_height)
         .pr(8.0)
-        .truncate()
+        .overflow_hidden()
         .text_color(text_primary)
-        .child(line.text),
+        .child(line_content(line.text, line_emphasis(file.lines, l), mark)),
       )
     }
   }
@@ -832,10 +1031,10 @@ fn no_content_row(file : DiffFile, gutter : Float) -> @ui.Div {
   @ui.div()
   .flex_row()
   .items_center()
-  .h_full()
+  .h(diff_row_height)
   .font_family("")
   .text_color(text_subtle)
-  .child(@ui.div().flex_none().w(gutter * 2.0 + 16.0))
+  .child(@ui.div().flex_none().w(note_indent(gutter)))
   .child(text)
 }
 

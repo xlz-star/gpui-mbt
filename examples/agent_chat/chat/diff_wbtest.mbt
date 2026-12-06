@@ -47,6 +47,8 @@ fn row_name(row : DiffRow) -> String {
     FileHeader(f) => "file \{f}"
     Line(f, l) => "line \{f}:\{l}"
     NoContent(f) => "empty \{f}"
+    Note(n) => "note \{n}"
+    NewNote => "new note"
   }
 }
 
@@ -134,4 +136,143 @@ test "展开成行：折叠的文件只剩标题，没有内容的文件有一�
   assert_eq(diff_rows(files[:2], Map([("a.txt", true)])).map(row_name), [
     "file 0", "file 1", "empty 1",
   ])
+}
+
+///|
+/// 测试用：一行的种类、行号和内容。
+fn diff_line(
+  kind : LineKind,
+  old_no : Int32,
+  new_no : Int32,
+  text : String,
+) -> DiffLine {
+  { kind, old_no, new_no, text, }
+}
+
+///|
+test "词级 diff：只标出变化的片段，相邻的合并，下标按 UTF-16" {
+  // 变量名和数字各自变了
+  assert_eq(
+    word_diff("let x = 1", "let y = 2"),
+    Some(([(4, 5), (8, 9)], [(4, 5), (8, 9)])),
+  )
+  // 中间插入了几个词：旧行没有标记，新行标出插入的整段（含中间的空白）
+  assert_eq(word_diff("call(a, d)", "call(a, b, c, d)"), Some(([], [(8, 14)])))
+  // 点号隔开的名字按词比较
+  assert_eq(word_diff("self.name", "self.title"), Some(([(5, 9)], [(5, 10)])))
+  // emoji 占两个 UTF-16 单元，后面的下标跟着往后挪
+  assert_eq(
+    word_diff("😀 foo bar", "😀 foo baz"),
+    Some(([(7, 10)], [(7, 10)])),
+  )
+}
+
+///|
+test "词级 diff：中文每个字一段，只标出不同的字" {
+  assert_eq(
+    word_diff("你好，世界！", "你好，宇宙！"),
+    Some(([(3, 5)], [(3, 5)])),
+  )
+  // 中英混排：英文单词整体比较
+  assert_eq(
+    word_diff("读取 config 文件", "读取 settings 文件"),
+    Some(([(3, 9)], [(3, 11)])),
+  )
+}
+
+///|
+test "词级 diff：空白的变化也标出来，只差空白但没有别的内容时不标" {
+  // 两个空格变成一个
+  assert_eq(word_diff("a  b", "a b"), Some(([(1, 3)], [(1, 2)])))
+  // 缩进变了
+  assert_eq(word_diff("    return x", "  return x"), Some(([(0, 4)], [(0, 2)])))
+  // 内容相同
+  assert_eq(word_diff("same", "same"), None)
+  // 只有空白，没有可比较的文字
+  assert_eq(word_diff("  ", "    "), None)
+}
+
+///|
+test "词级 diff：两行几乎完全不同时不做词级标注" {
+  assert_eq(word_diff("今天天气很好", "明日は雨"), None)
+  assert_eq(word_diff("return value;", "import foo from \"bar\""), None)
+  // 只在缩进上相同不算相似
+  assert_eq(word_diff("        foo.bar()", "        let z = 5"), None)
+  // 太长的行不比较
+  let long = "a ".repeat(2000)
+  assert_eq(word_diff(long, long + "b"), None)
+}
+
+///|
+test "删除行和新增行配对：第 k 条配第 k 条，数量对不上的多余行没有配对" {
+  let lines = [
+    diff_line(Hunk, 0, 0, "@@ -1,5 +1,4 @@"),
+    diff_line(Context, 1, 1, "head"),
+    diff_line(Removed, 2, 0, "old a"),
+    diff_line(Removed, 3, 0, "old b"),
+    diff_line(Removed, 4, 0, "old c"),
+    diff_line(Added, 0, 2, "new a"),
+    diff_line(Added, 0, 3, "new b"),
+    diff_line(Context, 5, 4, "tail"),
+    diff_line(Added, 0, 5, "alone"),
+  ]
+  assert_eq(lines.mapi((i, _) => paired_line(lines, i)), [
+    None,
+    None,
+    Some(5),
+    Some(6),
+    None,
+    Some(2),
+    Some(3),
+    None,
+    None,
+  ])
+}
+
+///|
+test "删除行和新增行配对：中间隔着“文件末尾没有换行”也配得上" {
+  let lines = [
+    diff_line(Removed, 1, 0, "keep"),
+    diff_line(NoNewline, 0, 0, " No newline at end of file"),
+    diff_line(Added, 0, 1, "keep!"),
+  ]
+  assert_eq(paired_line(lines, 0), Some(2))
+  assert_eq(paired_line(lines, 2), Some(0))
+}
+
+///|
+test "行的强调片段：成对的行取各自变化的部分，没有配对或差得太多的行没有" {
+  let lines = [
+    diff_line(Removed, 1, 0, "let x = 1"),
+    diff_line(Removed, 2, 0, "完全不同的一行"),
+    diff_line(Added, 0, 1, "let y = 1"),
+    diff_line(Added, 0, 2, "zzz"),
+    diff_line(Added, 0, 3, "多出来的"),
+    diff_line(Context, 3, 4, "tail"),
+  ]
+  assert_eq(lines.mapi((i, _) => line_emphasis(lines, i)), [
+    [(4, 5)],
+    [],
+    [(4, 5)],
+    [],
+    [],
+    [],
+  ])
+}
+
+///|
+test "展开成行：批注排在所在行下面，输入框排在那一行的批注后面；上下文行以外的行不挂批注" {
+  let files = parse_diff(fixture[:11])
+  let key = (l : Int32) => line_key(files[0].path, files[0].lines[l])
+  // 第 0 行是 @@，第 1 行是上下文行 "one"，第 2 行是删除行 "two"
+  let rows = diff_rows(
+    files[:],
+    Map([]),
+    notes=Map([(key(1), [0, 1]), (key(0), [2])]),
+    draft=Some(key(2)),
+  ).map(row_name)
+  assert_eq(rows[:6].to_owned(), [
+    "file 0", "line 0:0", "line 0:1", "note 0", "note 1", "line 0:2",
+  ])
+  assert_eq(rows[6:8].to_owned(), ["new note", "line 0:3"])
 }

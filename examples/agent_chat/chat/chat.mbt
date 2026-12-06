@@ -10,12 +10,14 @@ pub let send_action : @ui.Action = @ui.action("chat::send")
 
 ///|
 /// 聊天窗口的按键：输入框里按回车发送（Shift+回车换行由输入框处理）；菜单打开
-/// 时上下键、回车、Tab、Esc 给菜单。
+/// 时上下键、回车、Tab、Esc 给菜单；改动页里批注框和提交信息框的按键见
+/// `git_bindings`。
 pub fn bind_keys(app : @ui.App) -> Unit {
   app.bind_keys(
     [
       @ui.KeyBinding::new("enter", send_action, context="Chat"),
       ..menu_bindings(),
+      ..git_bindings(),
     ],
   )
 }
