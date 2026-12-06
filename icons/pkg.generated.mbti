@@ -16,7 +16,9 @@ pub fn icon(IconName) -> @ui.Svg
 pub(all) enum IconName {
   Archive
   ArrowDownToLine
+  ArrowDownWideNarrow
   ArrowUp
+  ArrowUpNarrowWide
   Bell
   Bot
   Brain
@@ -52,6 +54,7 @@ pub(all) enum IconName {
   GitPullRequest
   Hash
   Image
+  Inbox
   Info
   ListTodo
   ListTree

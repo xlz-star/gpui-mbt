@@ -1,6 +1,11 @@
 ///|
+/// 文字的水平对齐方式，定义在 `text` 包里，这里重新导出，只依赖 `ui` 的代码也能用。
+pub using @text {type TextAlign}
+
+///|
 /// 文字元素：单一样式，样式和颜色继承自祖先元素；宽度受限时自动换行，继承到
-/// `truncate` 时只排一行、超宽截短。
+/// `whitespace_nowrap` 时排成一行，继承到 `text_ellipsis` 时超宽截短，每一行
+/// 按继承到的 `text_align` 在元素宽度里对齐。
 struct Text {
   content : String
   mut resolved : ResolvedText
@@ -32,59 +37,93 @@ pub impl Element for Text with fn request_layout(self, window) {
   self.resolved = resolved
   let text_system = window.text_system()
   let content = self.content
-  let key = text_measure_key(content, resolved.style)
+  let key = text_mode_key(resolved) + text_measure_key(content, resolved.style)
   window.request_measured_layout(
     Style::new(),
     (known_width, known_height, available_width, _) => {
-      let width = match known_width {
-        Some(w) => Some(w)
-        None =>
-          match available_width {
-            Definite(w) => Some(w)
-            // 换行时在每个断点都换行，得到最长的不可断片段宽度；截短时只剩
-            // 省略号
-            MinContent => Some(0.0)
-            MaxContent => None
-          }
-      }
-      let layout = if resolved.truncate {
-        text_system.layout_truncated(content, resolved.style, max_width?=width)
-      } else {
-        text_system.layout(content, resolved.style, wrap_width?=width)
-      }
+      let layout = layout_text(
+        text_system,
+        content,
+        resolved,
+        text_available_width(known_width, available_width),
+      )
       // 向上取整：布局会把尺寸取整，宽度被截短会在绘制时多折出一行
       (
         known_width.unwrap_or(layout.width().ceil()),
         known_height.unwrap_or(layout.height().ceil()),
       )
     },
-    key=if resolved.truncate { "truncate\u{1}" + key } else { key },
+    key~,
   )
 }
 
 ///|
-/// 文字的测量结果只取决于内容和文字样式（颜色不影响尺寸）。
+/// 文字的测量结果只取决于内容和文字样式（颜色、对齐不影响尺寸）。
 fn text_measure_key(content : String, style : @text.TextStyle) -> String {
   "\{style.font_size}\u{1}\{style.line_height}\u{1}\{style.weight}\u{1}\{style.italic}\u{1}\{style.family}\u{1}\{content}"
+}
+
+///|
+/// 排版方式也是测量键的一部分：截短、不换行和折行得到的尺寸不同。
+fn text_mode_key(resolved : ResolvedText) -> String {
+  if resolved.ellipsis {
+    "ellipsis\u{1}"
+  } else if resolved.nowrap {
+    "nowrap\u{1}"
+  } else {
+    ""
+  }
+}
+
+///|
+/// 测量时文字可用的宽度：已知的宽度优先，其次是确定的可用宽度。最小内容宽度时
+/// 折行在每个断点都换行，得到最长的不可断片段宽度；截短只剩省略号；不换行的文字
+/// 不看这个宽度。最大内容宽度不设限。
+fn text_available_width(
+  known_width : Float?,
+  available_width : AvailableSpace,
+) -> Float? {
+  match known_width {
+    Some(w) => Some(w)
+    None =>
+      match available_width {
+        Definite(w) => Some(w)
+        MinContent => Some(0.0)
+        MaxContent => None
+      }
+  }
+}
+
+///|
+/// 按继承到的样式排版 `content`：要截短时只排一行并在宽度 `width` 处加省略号；
+/// 不换行时排成一行，宽度是内容的宽度，超出的部分留给外层裁剪；否则在 `width`
+/// 处折行（`None` 表示不限宽）。
+fn layout_text(
+  text_system : @text.TextSystem,
+  content : String,
+  resolved : ResolvedText,
+  width : Float?,
+  runs? : Array[@text.TextRun],
+) -> @text.TextLayout {
+  if resolved.ellipsis {
+    text_system.layout_truncated(
+      content,
+      resolved.style,
+      max_width?=width,
+      runs?,
+    )
+  } else if resolved.nowrap {
+    text_system.layout(content, resolved.style, runs?)
+  } else {
+    text_system.layout(content, resolved.style, wrap_width?=width, runs?)
+  }
 }
 
 ///|
 pub impl Element for Text with fn prepaint(self, bounds, window) {
   let text_system = window.text_system()
   self.layout = Some(
-    if self.resolved.truncate {
-      text_system.layout_truncated(
-        self.content,
-        self.resolved.style,
-        max_width=bounds.width,
-      )
-    } else {
-      text_system.layout(
-        self.content,
-        self.resolved.style,
-        wrap_width=bounds.width,
-      )
-    },
+    layout_text(text_system, self.content, self.resolved, Some(bounds.width)),
   )
 }
 
@@ -96,6 +135,8 @@ pub impl Element for Text with fn paint(self, bounds, window) {
       bounds.x,
       bounds.y,
       window.inherited_text_color(self.resolved.color),
+      align=self.resolved.align,
+      box_width=bounds.width,
     )
   }
 }
@@ -304,6 +345,7 @@ pub impl Element for StyledText with fn request_layout(self, window) {
   let style = self.resolved.style
   let runs = self.runs
   let key = StringBuilder()
+  key.write_string(text_mode_key(self.resolved))
   key.write_string(text_measure_key(content, style))
   for run in runs {
     let s = run.style
@@ -311,38 +353,23 @@ pub impl Element for StyledText with fn request_layout(self, window) {
       "\u{2}\{run.len}\u{1}\{s.weight}\u{1}\{s.italic}\u{1}\{s.family}",
     )
   }
+  let resolved = self.resolved
   window.request_measured_layout(
     Style::new(),
     (known_width, known_height, available_width, _) => {
-      let wrap_width = match known_width {
-        Some(w) => Some(w)
-        None =>
-          match available_width {
-            Definite(w) => Some(w)
-            MinContent => Some(0.0)
-            MaxContent => None
-          }
-      }
-      let layout = if self.resolved.truncate {
-        text_system.layout_truncated(
-          content,
-          style,
-          max_width?=wrap_width,
-          runs~,
-        )
-      } else {
-        text_system.layout(content, style, wrap_width?, runs~)
-      }
+      let layout = layout_text(
+        text_system,
+        content,
+        resolved,
+        text_available_width(known_width, available_width),
+        runs~,
+      )
       (
         known_width.unwrap_or(layout.width().ceil()),
         known_height.unwrap_or(layout.height().ceil()),
       )
     },
-    key=if self.resolved.truncate {
-      "truncate\u{1}" + key.to_string()
-    } else {
-      key.to_string()
-    },
+    key=key.to_string(),
   )
 }
 
@@ -351,21 +378,13 @@ pub impl Element for StyledText with fn prepaint(self, bounds, window) {
   window.with_element_id(self.id, () => {
     self.global_id = window.global_element_id()
     let text_system = window.text_system()
-    let layout = if self.resolved.truncate {
-      text_system.layout_truncated(
-        self.content,
-        self.resolved.style,
-        max_width=bounds.width,
-        runs=self.runs,
-      )
-    } else {
-      text_system.layout(
-        self.content,
-        self.resolved.style,
-        wrap_width=bounds.width,
-        runs=self.runs,
-      )
-    }
+    let layout = layout_text(
+      text_system,
+      self.content,
+      self.resolved,
+      Some(bounds.width),
+      runs=self.runs,
+    )
     self.layout = Some(layout)
     self.hitboxes.clear()
     guard self.on_click is Some(_) else { return }
@@ -373,7 +392,7 @@ pub impl Element for StyledText with fn prepaint(self, bounds, window) {
       for rect in layout.range_bounds(range.0, range.1) {
         let hitbox = window.insert_hitbox(
           @scene.Bounds::new(
-            bounds.x + rect.x,
+            bounds.x + rect.x + self.line_shift(layout, rect, bounds.width),
             bounds.y + rect.y,
             rect.width,
             rect.height,
@@ -384,6 +403,18 @@ pub impl Element for StyledText with fn prepaint(self, bounds, window) {
       }
     }
   })
+}
+
+///|
+/// 文字区间的矩形 `rect`（相对文本块）所在那一行因对齐要向右挪多远。
+fn StyledText::line_shift(
+  self : StyledText,
+  layout : @text.TextLayout,
+  rect : @scene.Bounds,
+  box_width : Float,
+) -> Float {
+  let line = layout.line_at(rect.y + layout.line_height() / 2.0)
+  layout.align_offset(line, box_width, self.resolved.align)
 }
 
 ///|
@@ -398,7 +429,7 @@ pub impl Element for StyledText with fn paint(self, bounds, window) {
     for rect in layout.range_bounds(start, end) {
       window.paint_quad(
         @scene.Bounds::new(
-          bounds.x + rect.x - 2.0,
+          bounds.x + rect.x + self.line_shift(layout, rect, bounds.width) - 2.0,
           bounds.y + rect.y + inset,
           rect.width + 4.0,
           rect.height - inset * 2.0,
@@ -414,6 +445,8 @@ pub impl Element for StyledText with fn paint(self, bounds, window) {
     bounds.y,
     window.inherited_text_color(self.resolved.color),
     run_colors=self.paint_colors(window),
+    align=self.resolved.align,
+    box_width=bounds.width,
   )
   guard self.on_click is Some(handler) && !self.hitboxes.is_empty() else {
     return

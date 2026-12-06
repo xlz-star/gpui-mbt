@@ -99,6 +99,11 @@ pub let input_doc_start : Action = action("input::doc_start")
 pub let input_doc_end : Action = action("input::doc_end")
 
 ///|
+/// Escape：输入法正在组字时收起预编辑区，然后继续交给外层（对话框、菜单、
+/// 弹出框要靠它关闭）。
+pub let input_escape : Action = action("input::escape")
+
+///|
 /// 输入框的默认按键（macOS 习惯），`App::new` 自动登记；之后登记的同名绑定优先。
 fn text_input_bindings() -> Array[KeyBinding] {
   let context = "TextInput"
@@ -138,6 +143,7 @@ fn text_input_bindings() -> Array[KeyBinding] {
     ("alt-enter", input_newline),
     ("cmd-up", input_doc_start),
     ("cmd-down", input_doc_end),
+    ("escape", input_escape),
   ].map(entry => KeyBinding::new(entry.0, entry.1, context~))
 }
 
@@ -183,7 +189,7 @@ pub fn TextInputStyle::default() -> TextInputStyle {
 /// 加内边距。
 struct TextInput {
   mut content : String
-  placeholder : String
+  mut placeholder : String
   mut style : TextInputStyle
   /// 选区，起点不大于终点；为空时就是光标位置
   mut selected : (Int32, Int32)
@@ -194,6 +200,8 @@ struct TextInput {
   focus : FocusHandle
   /// 多行：Shift+Enter 换行，按宽度折行，高度随行数增加
   multiline : Bool
+  /// 代码输入框：源码在任何布局方向下都是从左往右，左右方向键不随布局方向镜像
+  code_editor : Bool
   /// 多行时最多显示几行，再多就在框内滚动
   max_lines : Int32
   /// 拥有者加的按键上下文，见 `TextInput::set_key_context`
@@ -264,11 +272,13 @@ pub fn TextInput::new(
   style~ : TextInputStyle = TextInputStyle::default(),
   multiline~ : Bool = false,
   max_lines~ : Int32 = 8,
+  code_editor~ : Bool = false,
 ) -> TextInput {
   {
     content: "",
     placeholder,
     style,
+    code_editor,
     selected: (0, 0),
     reversed: false,
     marked: None,
@@ -312,6 +322,26 @@ pub fn TextInput::set_style(
 ) -> Unit {
   self.style = style
   cx.notify()
+}
+
+///|
+/// 内容为空时显示的占位文字。
+pub fn TextInput::placeholder(self : TextInput) -> String {
+  self.placeholder
+}
+
+///|
+/// 换掉占位文字并重绘（多行输入框的高度按占位文字重新折行）；和现在的一样时
+/// 什么也不做。
+pub fn TextInput::set_placeholder(
+  self : TextInput,
+  placeholder : String,
+  cx : Context[TextInput],
+) -> Unit {
+  if self.placeholder != placeholder {
+    self.placeholder = placeholder
+    cx.notify()
+  }
 }
 
 ///|
@@ -586,8 +616,54 @@ pub fn TextInput::replace_and_mark_text_in_range(
 }
 
 ///|
-fn TextInput::left(self : TextInput, cx : Context[TextInput]) -> Unit {
+fn TextInput::left(
+  self : TextInput,
+  window : Window,
+  cx : Context[TextInput],
+) -> Unit {
+  if self.arrows_mirrored(cx) {
+    self.move_forward(window, cx)
+  } else {
+    self.move_backward(window, cx)
+  }
+}
+
+///|
+fn TextInput::right(
+  self : TextInput,
+  window : Window,
+  cx : Context[TextInput],
+) -> Unit {
+  if self.arrows_mirrored(cx) {
+    self.move_backward(window, cx)
+  } else {
+    self.move_forward(window, cx)
+  }
+}
+
+///|
+/// 左右方向键要不要镜像（与 gpui-kit 的 `arrows_mirrored` 相同）：从右往左的段落
+/// 从右边读起，右键朝开头走。代码输入框里的源码在任何布局方向下都是从左往右。
+fn TextInput::arrows_mirrored(
+  self : TextInput,
+  cx : Context[TextInput],
+) -> Bool {
+  LayoutDirection::global(cx.app()).is_rtl() && !self.code_editor
+}
+
+///|
+/// 光标往文字的开头走一个字形簇；有选区时收到选区起点。光标已经在最开头、没有
+/// 选区时无处可走：按键交给外层（比如可以层层返回的命令面板），与 gpui-kit 相同。
+fn TextInput::move_backward(
+  self : TextInput,
+  window : Window,
+  cx : Context[TextInput],
+) -> Unit {
   let (start, end) = self.selected
+  if start == end && start == 0 {
+    window.propagate()
+    return
+  }
   if start == end {
     self.move_to(previous_boundary(self.content, start), cx)
   } else {
@@ -596,10 +672,57 @@ fn TextInput::left(self : TextInput, cx : Context[TextInput]) -> Unit {
 }
 
 ///|
-fn TextInput::right(self : TextInput, cx : Context[TextInput]) -> Unit {
+/// 光标往文字的末尾走一个字形簇；有选区时收到选区终点。光标已经在最末尾、没有
+/// 选区时同样把按键交给外层。
+fn TextInput::move_forward(
+  self : TextInput,
+  window : Window,
+  cx : Context[TextInput],
+) -> Unit {
   let (start, end) = self.selected
+  if start == end && end == self.content.length() {
+    window.propagate()
+    return
+  }
   if start == end {
     self.move_to(next_boundary(self.content, end), cx)
+  } else {
+    self.move_to(end, cx)
+  }
+}
+
+///|
+/// 扩选往开头走一个字形簇。
+fn TextInput::select_backward(
+  self : TextInput,
+  cx : Context[TextInput],
+) -> Unit {
+  self.select_to(previous_boundary(self.content, self.cursor_offset()), cx)
+}
+
+///|
+/// 扩选往末尾走一个字形簇。
+fn TextInput::select_forward(self : TextInput, cx : Context[TextInput]) -> Unit {
+  self.select_to(next_boundary(self.content, self.cursor_offset()), cx)
+}
+
+///|
+/// 光标往开头走到上一个词的起点；有选区时收到选区起点。
+fn TextInput::word_backward(self : TextInput, cx : Context[TextInput]) -> Unit {
+  let (start, end) = self.selected
+  if start == end {
+    self.move_to(word_start_before(self.content, start), cx)
+  } else {
+    self.move_to(start, cx)
+  }
+}
+
+///|
+/// 光标往末尾走到下一个词的终点；有选区时收到选区终点。
+fn TextInput::word_forward(self : TextInput, cx : Context[TextInput]) -> Unit {
+  let (start, end) = self.selected
+  if start == end {
+    self.move_to(word_end_after(self.content, end), cx)
   } else {
     self.move_to(end, cx)
   }
@@ -670,7 +793,17 @@ fn TextInput::line_end(self : TextInput) -> Int32 {
 }
 
 ///|
-fn TextInput::backspace(self : TextInput, cx : Context[TextInput]) -> Unit {
+fn TextInput::backspace(
+  self : TextInput,
+  window : Window,
+  cx : Context[TextInput],
+) -> Unit {
+  // 光标在最开头、没有选区：没有东西可删，退格交给外层（比如命令面板退一层）
+  let (start, end) = self.selected
+  if start == end && start == 0 {
+    window.propagate()
+    return
+  }
   self.delete_to(previous_boundary(self.content, self.cursor_offset()), cx)
 }
 
@@ -693,10 +826,32 @@ fn TextInput::selected_text(self : TextInput) -> String {
 }
 
 ///|
-fn TextInput::copy(self : TextInput, cx : Context[TextInput]) -> Unit {
+fn TextInput::copy(
+  self : TextInput,
+  window : Window,
+  cx : Context[TextInput],
+) -> Unit {
   if self.selected.0 != self.selected.1 {
     cx.app().write_clipboard(self.selected_text())
+  } else {
+    // 这里没有选中的文字：交给外层（比如复制窗口里选中的文字）
+    window.propagate()
   }
+}
+
+///|
+/// Escape：输入法正在组字时先收起预编辑区（文字留下），不管收没收，按键都继续交给
+/// 外层，对话框、菜单、弹出框靠它关闭。
+fn TextInput::escape(
+  self : TextInput,
+  window : Window,
+  cx : Context[TextInput],
+) -> Unit {
+  if self.marked is Some(_) {
+    self.marked = None
+    cx.notify()
+  }
+  window.propagate()
 }
 
 ///|
@@ -816,20 +971,37 @@ pub impl Render for TextInput with fn render(self, _window, cx) {
       "TextInput \{self.extra_context}"
     },
   )
-  .on_action(input_backspace, cx.handler((this, _, cx) => this.backspace(cx)))
+  .on_action(
+    input_backspace,
+    cx.handler((this, window, cx) => this.backspace(window, cx)),
+  )
   .on_action(input_delete, cx.handler((this, _, cx) => this.delete(cx)))
-  .on_action(input_left, cx.handler((this, _, cx) => this.left(cx)))
-  .on_action(input_right, cx.handler((this, _, cx) => this.right(cx)))
+  .on_action(
+    input_left,
+    cx.handler((this, window, cx) => this.left(window, cx)),
+  )
+  .on_action(
+    input_right,
+    cx.handler((this, window, cx) => this.right(window, cx)),
+  )
   .on_action(
     input_select_left,
     cx.handler((this, _, cx) => {
-      this.select_to(previous_boundary(this.content, this.cursor_offset()), cx)
+      if this.arrows_mirrored(cx) {
+        this.select_forward(cx)
+      } else {
+        this.select_backward(cx)
+      }
     }),
   )
   .on_action(
     input_select_right,
     cx.handler((this, _, cx) => {
-      this.select_to(next_boundary(this.content, this.cursor_offset()), cx)
+      if this.arrows_mirrored(cx) {
+        this.select_backward(cx)
+      } else {
+        this.select_forward(cx)
+      }
     }),
   )
   .on_action(
@@ -852,35 +1024,43 @@ pub impl Render for TextInput with fn render(self, _window, cx) {
   .on_action(
     input_word_left,
     cx.handler((this, _, cx) => {
-      let (start, end) = this.selected
-      if start == end {
-        this.move_to(word_start_before(this.content, start), cx)
+      if this.arrows_mirrored(cx) {
+        this.word_forward(cx)
       } else {
-        this.move_to(start, cx)
+        this.word_backward(cx)
       }
     }),
   )
   .on_action(
     input_word_right,
     cx.handler((this, _, cx) => {
-      let (start, end) = this.selected
-      if start == end {
-        this.move_to(word_end_after(this.content, end), cx)
+      if this.arrows_mirrored(cx) {
+        this.word_backward(cx)
       } else {
-        this.move_to(end, cx)
+        this.word_forward(cx)
       }
     }),
   )
   .on_action(
     input_select_word_left,
     cx.handler((this, _, cx) => {
-      this.select_to(word_start_before(this.content, this.cursor_offset()), cx)
+      let target = if this.arrows_mirrored(cx) {
+        word_end_after(this.content, this.cursor_offset())
+      } else {
+        word_start_before(this.content, this.cursor_offset())
+      }
+      this.select_to(target, cx)
     }),
   )
   .on_action(
     input_select_word_right,
     cx.handler((this, _, cx) => {
-      this.select_to(word_end_after(this.content, this.cursor_offset()), cx)
+      let target = if this.arrows_mirrored(cx) {
+        word_start_before(this.content, this.cursor_offset())
+      } else {
+        word_end_after(this.content, this.cursor_offset())
+      }
+      this.select_to(target, cx)
     }),
   )
   .on_action(
@@ -899,9 +1079,35 @@ pub impl Render for TextInput with fn render(self, _window, cx) {
     input_delete_to_start,
     cx.handler((this, _, cx) => this.delete_to(this.line_start(), cx)),
   )
-  .on_action(input_undo, cx.handler((this, _, cx) => this.undo(cx)))
-  .on_action(input_redo, cx.handler((this, _, cx) => this.redo(cx)))
-  .on_action(input_copy, cx.handler((this, _, cx) => this.copy(cx)))
+  .on_action(
+    input_undo,
+    cx.handler((this, window, cx) => {
+      // 没有可撤销的：交给外层（包着输入框的视图可能有自己的撤销）
+      if this.undo_stack.is_empty() {
+        window.propagate()
+      } else {
+        this.undo(cx)
+      }
+    }),
+  )
+  .on_action(
+    input_redo,
+    cx.handler((this, window, cx) => {
+      if this.redo_stack.is_empty() {
+        window.propagate()
+      } else {
+        this.redo(cx)
+      }
+    }),
+  )
+  .on_action(
+    input_copy,
+    cx.handler((this, window, cx) => this.copy(window, cx)),
+  )
+  .on_action(
+    input_escape,
+    cx.handler((this, window, cx) => this.escape(window, cx)),
+  )
   .on_action(input_cut, cx.handler((this, _, cx) => this.cut(cx)))
   .on_action(input_paste, cx.handler((this, _, cx) => this.paste(cx)))
   .on_action(input_doc_start, cx.handler((this, _, cx) => this.move_to(0, cx)))

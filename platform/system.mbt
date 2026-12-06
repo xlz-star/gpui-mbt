@@ -14,6 +14,9 @@ extern "C" fn macos_clipboard_png() -> Bytes = "gpui_mbt_macos_clipboard_png"
 extern "C" fn macos_clipboard_files() -> Bytes = "gpui_mbt_macos_clipboard_files"
 
 ///|
+extern "C" fn macos_preferred_language() -> Bytes = "gpui_mbt_macos_preferred_language"
+
+///|
 #borrow(title, body)
 extern "C" fn macos_notify(title : Bytes, body : Bytes) = "gpui_mbt_macos_notify"
 
@@ -54,6 +57,14 @@ pub fn clipboard_files() -> Array[String] {
   }
   paths.retain(path => !path.is_empty())
   paths
+}
+
+///|
+/// 系统最优先的语言（`ar-EG`、`zh-Hans-CN` 这样的标签），读不到时为空字符串。
+pub fn preferred_language() -> String {
+  @utf8.decode(macos_preferred_language()) catch {
+    _ => ""
+  }
 }
 
 ///|

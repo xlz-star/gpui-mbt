@@ -25,6 +25,7 @@ import {
   "moonbitlang/x@0.5.9",
   "moonbit-community/clipboard@0.1.14",
   "moonbit-community/unicode-segmentation@0.8.1",
+  "moonbit-community/unicode-data@0.8.1",
   "moonbit-community/yaml@0.0.10",
   "moonbitstack/moonmd@0.2.1",
   "moonbit-community/piediff@0.1.2",

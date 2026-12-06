@@ -9,18 +9,43 @@ pub struct Progress {
   priv mut loading : Bool
   priv mut size : Size
   priv mut color : @scene.Rgba?
+  priv mut rounded : Float?
+  priv mut refine : ((@ui.Div) -> @ui.Div)?
 }
 
 ///|
 /// 新建进度条，进度 0。`id` 用来跨帧记住过渡的状态。
 pub fn Progress::new(id : String) -> Progress {
-  { id, value: 0.0, loading: false, size: Medium, color: None, }
+  {
+    id,
+    value: 0.0,
+    loading: false,
+    size: Medium,
+    color: None,
+    rounded: None,
+    refine: None,
+  }
 }
 
 ///|
 /// 进度，0 到 100。
 pub fn Progress::value(self : Progress, value : Float) -> Progress {
   self.value = value.clamp(min=0.0, max=100.0)
+  self
+}
+
+///|
+/// 圆角：默认是粗细的一半（胶囊形），主题没有圆角时是 0。给了就盖过它，轨道和色条
+/// 用同样的圆角。
+pub fn Progress::rounded(self : Progress, radius : Float) -> Progress {
+  self.rounded = Some(radius)
+  self
+}
+
+///|
+/// 在进度条自己的样式之后再追加样式。
+pub fn Progress::refine(self : Progress, f : (@ui.Div) -> @ui.Div) -> Progress {
+  self.refine = Some(f)
   self
 }
 
@@ -74,7 +99,10 @@ pub impl @ui.RenderOnce for Progress with fn render(self, window, app) {
     Large => (10.0, 5.0)
     Px(h) => (h, h / 2.0)
   }
-  let radius : Float = if theme.radius == 0.0 { 0.0 } else { pill }
+  let radius : Float = match self.rounded {
+    Some(r) => r
+    None => if theme.radius == 0.0 { 0.0 } else { pill }
+  }
   let value = window.transition(
     self.id + "#indicator",
     self.value,
@@ -82,10 +110,12 @@ pub impl @ui.RenderOnce for Progress with fn render(self, window, app) {
       theme.motion.easing_move,
     ),
   )
+  let rtl = @ui.LayoutDirection::global(app).is_rtl()
+  // 进度从起点边填起：从右往左时是右边
   let indicator = @ui.div()
     .absolute()
     .top(0.0)
-    .left(0.0)
+    .inset_s(0.0, app)
     .h_full()
     .bg(color)
     .rounded(radius)
@@ -97,30 +127,33 @@ pub impl @ui.RenderOnce for Progress with fn render(self, window, app) {
       (d, t) => {
         let start = @ui.ease_in_out(((t - 0.5) / 0.5).clamp(min=0.0, max=1.0))
         let end = @ui.ease_in_out(1.0 - t)
-        if t > 0.5 {
-          d.left_relative(start) |> ignore
+        // 扫动的色条：前沿（终点边）缩进 `end`，后沿（起点边）过半后缩进 `start`
+        if rtl {
+          if t > 0.5 {
+            d.right_relative(start) |> ignore
+          }
+          d.left_relative(end)
+        } else {
+          if t > 0.5 {
+            d.left_relative(start) |> ignore
+          }
+          d.right_relative(end)
         }
-        d.right_relative(end)
       },
     )
   } else if self.loading {
-    indicator.w_full().into_any()
+    // 减少动态效果：不扫动，停在中间一段
+    indicator.left_relative(0.325).right_relative(0.325).into_any()
   } else {
     indicator.w_relative(value / 100.0).into_any()
   }
-  @ui.div()
-  .id(self.id)
-  .w_full()
-  .h(height)
-  .rounded(radius)
+  let root = @ui.div().id(self.id).w_full().h(height).rounded(radius)
+  if self.refine is Some(f) {
+    f(root) |> ignore
+  }
+  root
   .child(
-    @ui.div()
-    .absolute()
-    .top(0.0)
-    .left(0.0)
-    .size_full()
-    .bg(color.opacity(0.2))
-    .rounded(radius),
+    @ui.div().absolute().size_full().bg(color.opacity(0.2)).rounded(radius),
   )
   .child(indicator)
   .into_any()

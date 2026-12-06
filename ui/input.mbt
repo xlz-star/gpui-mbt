@@ -202,21 +202,74 @@ pub fn action(name : String) -> Action {
 }
 
 ///|
-/// 按键绑定：`context` 不为空时，只有焦点路径上有同名 `key_context` 的元素才生效。
+let no_action_name : String = "gpui::NoAction"
+
+///|
+/// 空动作（GPUI 的 `NoAction`）：绑定到它的按键什么也不触发，同时盖住这个键上优先级
+/// 排在它后面的绑定——深度比它浅的（更外层的上下文的）、同一深度先登记的；
+/// 排在它前面的（上下文更深的、同一深度后登记的）照常触发。深度的规则见
+/// `KeyBinding`：没有上下文的绑定算在最深处，所以只有深度也是最深（栈顶上下文）
+/// 的 NoAction 才盖得住它。弹出框内容用它挡住外层对话框的回车、空格绑定。
+pub fn no_action() -> Action {
+  { name: no_action_name, }
+}
+
+///|
+/// 是不是 `no_action()`。
+pub fn Action::is_no_action(self : Action) -> Bool {
+  self.name == no_action_name
+}
+
+///|
+/// 按键绑定：`context` 是上下文谓词（写法见 `KeyBindingContextPredicate::parse`：
+/// `Editor`、`Editor && mode == full`、`Select && !Input`、`Pane > Editor`……），
+/// 只有焦点路径上各层元素的 `key_context`（从外到内）满足它，绑定才生效；没有
+/// `context` 的绑定在任何地方生效。
+///
+/// 同一个键有几个绑定时按深度排（与 GPUI 的 `Keymap::bindings_for_input` 相同）：
+/// 有上下文的取谓词生效的最深层数（`KeyBindingContextPredicate::depth_of`，从外数
+/// 第几层带上下文的元素）；**没有上下文的绑定算在最深处**（层数等于路径上带上下文
+/// 的元素个数），所以压过所有有上下文的，同一深度后登记的优先。全局绑定因此会抢走
+/// 输入框、列表、菜单的同一个键：这些键的绑定要放进组件自己的上下文里，全局只绑
+/// 不冲突的键。
 #derive(Eq, Debug)
 pub(all) struct KeyBinding {
   keystroke : Keystroke
   action : Action
+  /// 谓词的原文
   context : String?
+  /// `context` 解析出来的谓词
+  context_predicate : KeyBindingContextPredicate?
 }
 
 ///|
+/// 同 `KeyBinding::new`，`context` 不是合法的谓词时返回错误而不是中止。
+pub fn KeyBinding::load(
+  keys : String,
+  action : Action,
+  context? : String,
+) -> KeyBinding raise KeyContextError {
+  let context_predicate = match context {
+    Some(source) => Some(KeyBindingContextPredicate::parse(source))
+    None => None
+  }
+  { keystroke: Keystroke::parse(keys), action, context, context_predicate, }
+}
+
+///|
+/// `context` 不是合法的谓词时中止（和 GPUI 的 `KeyBinding::new` 一样）；想自己
+/// 处理错误用 `KeyBinding::load`。
 pub fn KeyBinding::new(
   keys : String,
   action : Action,
   context? : String,
 ) -> KeyBinding {
-  { keystroke: Keystroke::parse(keys), action, context, }
+  KeyBinding::load(keys, action, context?) catch {
+    InvalidSyntax(message) =>
+      abort(
+        "invalid key binding context \"\{context.unwrap_or("")}\": \{message}",
+      )
+  }
 }
 
 ///|
@@ -233,18 +286,6 @@ pub(all) enum CursorStyle {
 }
 
 ///|
-/// 拖动事件，见 `Div::on_drag`。
-#derive(Eq, Debug)
-pub(all) enum DragEvent {
-  /// 左键在元素上按下，参数是按下的位置
-  Start(Point)
-  /// 按住左键移动（移出元素也算）
-  Move(start~ : Point, position~ : Point)
-  /// 松开左键
-  End
-}
-
-///|
 /// 从系统拖进窗口的文件，由平台层通过 `Window::dispatch_file_drop` 送入。
 /// 命名和 GPUI 的 `FileDropEvent` 一致。
 #derive(Eq, Debug)
@@ -257,13 +298,4 @@ pub(all) enum FileDropEvent {
   Submit(paths~ : Array[String], position~ : Point)
   /// 拖着文件离开窗口，或拖放被取消
   Exited
-}
-
-///|
-/// 文件放到元素上，见 `Div::on_drop`。
-#derive(Eq, Debug)
-pub(all) struct DropEvent {
-  /// 放下的文件（目录）的绝对路径
-  paths : Array[String]
-  position : Point
 }

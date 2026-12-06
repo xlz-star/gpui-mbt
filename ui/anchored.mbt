@@ -47,7 +47,7 @@ pub struct Positioner {
   priv mut margin : @scene.Edges
   priv mut boundary : @scene.Bounds?
   priv mut fit : FitMode
-  priv mut direction : LayoutDirection
+  priv mut direction : LayoutDirection?
   priv mut occlude : Bool
   priv mut match_anchor_width : Bool
   priv mut on_position : ((ResolvedPosition) -> Unit)?
@@ -65,7 +65,7 @@ fn Positioner::make(strategy : Strategy) -> Positioner {
     margin: @scene.Edges::all(4.0),
     boundary: None,
     fit: Snap,
-    direction: Ltr,
+    direction: None,
     occlude: false,
     match_anchor_width: false,
     on_position: None,
@@ -203,12 +203,13 @@ pub fn Positioner::fit(self : Positioner, fit : FitMode) -> Positioner {
 
 ///|
 /// 布局方向：从右到左时，侧边定位的水平 `PopupAlign::Start` / `End` 对调。
+/// 默认跟随应用的布局方向（`LayoutDirection::global`），这里指定的优先。
 /// 锚角不会自动对调，要用 `logical_anchor` 先换好。
 pub fn Positioner::direction(
   self : Positioner,
   direction : LayoutDirection,
 ) -> Positioner {
-  self.direction = direction
+  self.direction = Some(direction)
   self
 }
 
@@ -345,6 +346,10 @@ pub impl Element for Positioner with fn prepaint(self, _bounds, window) {
     Given(given) => given
     Measured(f) => f()
   }
+  let direction = match self.direction {
+    Some(direction) => direction
+    None => LayoutDirection::global(window.app)
+  }
   let limits = Limits::new(window.local_viewport(), self.margin, self.boundary)
   let resolved = match self.strategy {
     Corner(corner, at) =>
@@ -367,7 +372,7 @@ pub impl Element for Positioner with fn prepaint(self, _bounds, window) {
         size.height,
         self.offset,
         limits,
-        self.direction,
+        direction,
       )
   }
   let scale = window.scale

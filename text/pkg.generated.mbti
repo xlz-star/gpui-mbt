@@ -7,16 +7,28 @@ import {
 }
 
 // Values
+pub fn line_align_offset(Float, Float, TextAlign) -> Float
+
 pub let monospace : String
 
 // Errors
 
 // Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum TextAlign {
+  Left
+  Center
+  Right
+}
+
 type TextLayout
+pub fn TextLayout::align_offset(Self, Int32, Float, TextAlign) -> Float
 pub fn TextLayout::height(Self) -> Float
 pub fn TextLayout::index_for_position(Self, Float, Float) -> Int32
+pub fn TextLayout::line_at(Self, Float) -> Int32
 pub fn TextLayout::line_count(Self) -> Int32
 pub fn TextLayout::line_height(Self) -> Float
+pub fn TextLayout::line_width(Self, Int32) -> Float
 pub fn TextLayout::position_for_index(Self, Int32) -> (Float, Float)
 pub fn TextLayout::range_bounds(Self, Int32, Int32) -> Array[@scene.Bounds]
 pub fn TextLayout::width(Self) -> Float
@@ -47,7 +59,7 @@ pub fn TextSystem::layout_truncated(Self, String, TextStyle, max_width? : Float,
 pub fn TextSystem::load_font(Self, Bytes) -> Unit
 pub fn TextSystem::load_system_fonts(Self) -> Int32
 pub fn TextSystem::new() -> Self
-pub fn TextSystem::paint(Self, TextLayout, @scene.Scene, @scene.Atlas, Float, Float, Float, @scene.Rgba, content_mask? : @scene.ContentMask, run_colors? : Array[@scene.Rgba]) -> Unit
+pub fn TextSystem::paint(Self, TextLayout, @scene.Scene, @scene.Atlas, Float, Float, Float, @scene.Rgba, content_mask? : @scene.ContentMask, run_colors? : Array[@scene.Rgba], align? : TextAlign, box_width? : Float) -> Unit
 pub fn TextSystem::retain_usage(Self, TextUsage) -> Unit
 pub fn TextSystem::usage_mark(Self) -> Int32
 pub fn TextSystem::usage_since(Self, Int32) -> TextUsage

@@ -474,14 +474,60 @@ pub fn Div::overflow_hidden(self : Div) -> Div {
 
 ///|
 /// 文字只排一行，超出宽度时截短并在末尾加省略号（由子孙的文字元素和富文本
-/// 继承，与 GPUI 的 `truncate` 相同），同时裁剪超出边框的内容。在横排的 flex
-/// 容器里要能缩窄时配合 `min_w(0.0)`。
+/// 继承，与 GPUI 的 `truncate` 相同：不换行加省略号），同时裁剪超出边框的
+/// 内容。在横排的 flex 容器里要能缩窄时配合 `min_w(0.0)`。
 pub fn Div::truncate(self : Div) -> Div {
   self.update(s => {
-    s.text.truncate = Some(true)
+    s.text.nowrap = Some(true)
+    s.text.ellipsis = Some(true)
     s.overflow_x = Hidden
     s.overflow_y = Hidden
   })
+}
+
+///|
+/// 文字不换行（由子孙的文字元素和富文本继承）：排成一行，宽度是内容的
+/// 宽度，超出元素的部分要靠 `overflow_hidden` 裁剪，或配合 `text_ellipsis`
+/// 截短。与 GPUI 的 `whitespace_nowrap` 相同。
+pub fn Div::whitespace_nowrap(self : Div) -> Div {
+  self.update(s => s.text.nowrap = Some(true))
+}
+
+///|
+/// 文字按元素宽度自动换行（默认）；用来取消祖先的 `whitespace_nowrap`。
+pub fn Div::whitespace_normal(self : Div) -> Div {
+  self.update(s => s.text.nowrap = Some(false))
+}
+
+///|
+/// 文字超出宽度时截短并在末尾加省略号（由子孙继承，与 GPUI 的
+/// `text_ellipsis` 相同）；不加这一项时，不换行的文字超出部分只被裁剪。
+pub fn Div::text_ellipsis(self : Div) -> Div {
+  self.update(s => s.text.ellipsis = Some(true))
+}
+
+///|
+/// 文字超出宽度时只裁剪、不加省略号（默认）；用来取消祖先的 `text_ellipsis`。
+pub fn Div::text_clip(self : Div) -> Div {
+  self.update(s => s.text.ellipsis = Some(false))
+}
+
+///|
+/// 文字每一行靠左（默认，由子孙继承）。
+pub fn Div::text_left(self : Div) -> Div {
+  self.update(s => s.text.align = Some(Left))
+}
+
+///|
+/// 文字每一行在文字元素的宽度里居中（由子孙继承）。
+pub fn Div::text_center(self : Div) -> Div {
+  self.update(s => s.text.align = Some(Center))
+}
+
+///|
+/// 文字每一行靠右（由子孙继承）。
+pub fn Div::text_right(self : Div) -> Div {
+  self.update(s => s.text.align = Some(Right))
 }
 
 ///|
@@ -492,6 +538,35 @@ pub fn Div::overflow_y_scroll(self : Div, handle : ScrollHandle) -> Div {
     s.overflow_x = Hidden
     s.overflow_y = Scroll
   })
+}
+
+///|
+/// 横向可滚动：内容不撑大元素，超出部分裁剪，横向滚动位置由 `handle` 控制。
+/// 竖着的滚轮不拨动它（交给外层），只有横向的滚轮分量（`delta_x`）才滚。
+pub fn Div::overflow_x_scroll(self : Div, handle : ScrollHandle) -> Div {
+  self.scroll = Some(handle)
+  self.update(s => {
+    s.overflow_x = Scroll
+    s.overflow_y = Hidden
+  })
+}
+
+///|
+/// 横纵两个方向都可滚动，滚动位置由 `handle` 控制。
+pub fn Div::overflow_scroll(self : Div, handle : ScrollHandle) -> Div {
+  self.scroll = Some(handle)
+  self.update(s => {
+    s.overflow_x = Scroll
+    s.overflow_y = Scroll
+  })
+}
+
+///|
+/// 可滚动的元素不画滚动条滑块（内容超出时也不画）：菜单栏、标签条这类自己
+/// 处理滚动提示的容器用。滚动本身不受影响。
+pub fn Div::hide_scrollbars(self : Div) -> Div {
+  self.scrollbars_hidden = true
+  self
 }
 
 // ---- 文字（由子孙元素继承） ----

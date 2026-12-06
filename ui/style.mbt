@@ -38,10 +38,20 @@ pub(all) enum Position {
 }
 
 ///|
+/// 主轴方向。`RowReverse`、`ColumnReverse` 把子元素从主轴的另一端往回排
+/// （CSS 的 `row-reverse`、`column-reverse`）。
 #derive(Eq, Debug)
 pub(all) enum FlexDirection {
   Row
+  RowReverse
   Column
+  ColumnReverse
+}
+
+///|
+/// 主轴是不是水平方向。
+fn FlexDirection::is_horizontal(self : FlexDirection) -> Bool {
+  self is (Row | RowReverse)
 }
 
 ///|
@@ -55,11 +65,15 @@ pub(all) enum Align {
 }
 
 ///|
-/// 主轴分布（`justify-content`）。
+/// 主轴分布（`justify-content`）。`Start`、`End` 是物理的起点、终点（横排的
+/// 左边、右边，反向排列时也不变）；`FlexStart`、`FlexEnd` 是主轴的起点、终点
+/// （CSS 的 `flex-start`、`flex-end`，反向排列时跟着反）。
 #derive(Eq, Debug)
 pub(all) enum Justify {
   Start
   End
+  FlexStart
+  FlexEnd
   Center
   SpaceBetween
   SpaceAround
@@ -98,8 +112,12 @@ pub(all) struct TextRefinement {
   mut italic : Bool?
   mut underline : Bool?
   mut strikethrough : Bool?
-  /// 只排一行，超出宽度时截短并加省略号
-  mut truncate : Bool?
+  /// 不换行：文字排成一行，宽度是内容的宽度（`Div::whitespace_nowrap`）
+  mut nowrap : Bool?
+  /// 超出宽度时截短并加省略号；`false` 表示只裁剪（`Div::text_ellipsis`）
+  mut ellipsis : Bool?
+  /// 每一行在文字元素宽度里的水平对齐（`Div::text_center` 等）
+  mut align : @text.TextAlign?
 }
 
 ///|
@@ -113,7 +131,9 @@ pub fn TextRefinement::new() -> TextRefinement {
     italic: None,
     underline: None,
     strikethrough: None,
-    truncate: None,
+    nowrap: None,
+    ellipsis: None,
+    align: None,
   }
 }
 
@@ -342,8 +362,10 @@ fn LayoutStyle::to_chicle(self : LayoutStyle) -> @layout_style.Style {
     align_self: self.align_self.map(align_items),
     justify_content: self.justify_content.map(justify => {
       match justify {
-        Start => AlignFlexStart
-        End => AlignFlexEnd
+        Start => AlignStart
+        End => AlignEnd
+        FlexStart => AlignFlexStart
+        FlexEnd => AlignFlexEnd
         Center => AlignCenter
         SpaceBetween => AlignSpaceBetween
         SpaceAround => AlignSpaceAround
@@ -370,7 +392,9 @@ fn LayoutStyle::to_chicle(self : LayoutStyle) -> @layout_style.Style {
     },
     flex_direction: match self.main_axis() {
       Row => FlexRow
+      RowReverse => FlexRowReverse
       Column => FlexColumn
+      ColumnReverse => FlexColumnReverse
     },
     flex_wrap: if self.flex_wrap {
       FlexWrap
@@ -398,5 +422,6 @@ fn LayoutStyle::cross_gap_ignored(
   self : LayoutStyle,
   direction : FlexDirection,
 ) -> Bool {
-  !self.flex_wrap && self.main_axis() == direction
+  !self.flex_wrap &&
+  self.main_axis().is_horizontal() == direction.is_horizontal()
 }

@@ -69,6 +69,11 @@ pub fn run(
   app.set_clock(macos_now_ms)
   // 系统的“减少动态效果”：启动时读一次，窗口回到前台时再读（用户可能刚改过）
   app.set_system_reduce_motion(macos_reduce_motion() != 0)
+  // 布局方向按系统最优先的语言定（阿拉伯语、希伯来语等从右往左）；应用自己
+  // 设置过的不覆盖
+  app.set_system_layout_direction(
+    @ui.LayoutDirection::from_locale(preferred_language()),
+  )
   // 后台任务完成时唤醒事件循环，在 `about_to_wait` 里交付结果
   macos_install_background_waker()
   let event_loop = @macos.EventLoop::EventLoop()

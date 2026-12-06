@@ -1,3 +1,6 @@
+// 系统拖进窗口的文件：与 GPUI 一样是一次 `ExternalPaths` 类型的拖动，位置和放下
+// 走鼠标移动、松开的分发，所以和元素的拖动共用 `on_drop`、`drag_over`。
+
 ///|
 fn drop_enter(window : @ui.Window, x : Float, y : Float) -> Unit {
   window.dispatch_file_drop(Entered(paths=["/tmp/a.png"], position=pt(x, y)))
@@ -21,11 +24,17 @@ fn drop_submit(window : @ui.Window, x : Float, y : Float) -> Unit {
 fn drop_tree(log : Array[String]) -> @ui.Div {
   @ui.div()
   .size(200.0)
-  .on_drop((e, _, _) => log.push("outer \{e.paths.length()}"))
+  .on_drop(@ui.external_paths, (e, _, _) => {
+    log.push("outer \{e.paths.length()}")
+  })
   .child(
     @ui.div()
     .size(50.0)
-    .on_drop((e, _, _) => log.push("inner \{e.paths.join(",")} \{e.position.x}")),
+    .on_drop(@ui.external_paths, (e, window, _) => {
+      log.push(
+        "inner \{e.paths.join(",")} \{window.mouse_position().unwrap().x}",
+      )
+    }),
   )
   .child(
     @ui.div()
@@ -38,7 +47,7 @@ fn drop_tree(log : Array[String]) -> @ui.Div {
 }
 
 ///|
-test "文件放下：交给鼠标下最内层登记了回调的元素，外层收不到；没登记的元素不接收" {
+test "文件放下：交给鼠标下最上层登记了回调的元素，外层收不到；没登记的元素不接收" {
   let window = @ui.Window::new(@ui.App::new())
   let log = []
   frame(window, drop_tree(log))
@@ -71,7 +80,11 @@ test "文件放下：同一个元素登记的几个回调都会调用；Occlude 
     window,
     @ui.div()
     .size(200.0)
-    .child(@ui.div().size(100.0).on_drop((_, _, _) => log.push("below")))
+    .child(
+      @ui.div()
+      .size(100.0)
+      .on_drop(@ui.external_paths, (_, _, _) => log.push("below")),
+    )
     .child(
       @ui.div()
       .absolute()
@@ -79,8 +92,8 @@ test "文件放下：同一个元素登记的几个回调都会调用；Occlude 
       .left(0.0)
       .size(50.0)
       .occlude()
-      .on_drop((_, _, _) => log.push("a"))
-      .on_drop((_, _, _) => log.push("b")),
+      .on_drop(@ui.external_paths, (_, _, _) => log.push("a"))
+      .on_drop(@ui.external_paths, (_, _, _) => log.push("b")),
     ),
   )
   drop_enter(window, 10.0, 10.0)
@@ -94,7 +107,8 @@ test "文件放下：同一个元素登记的几个回调都会调用；Occlude 
 
 ///|
 test "拖动经过：drag_over 样式随文件移动，离开、放下后恢复；拖文件时悬停样式不生效" {
-  let window = @ui.Window::new(@ui.App::new())
+  let app = @ui.App::new()
+  let window = @ui.Window::new(app)
   let base = @scene.rgb(0x111111U)
   let hover = @scene.rgb(0x222222U)
   let over = @scene.rgb(0x333333U)
@@ -105,16 +119,16 @@ test "拖动经过：drag_over 样式随文件移动，离开、放下后恢复�
       .size(100.0)
       .bg(base)
       .hover(s => s.bg(hover))
-      .drag_over(s => s.bg(over)),
+      .drag_over(@ui.external_paths, (s, _, _, _) => s.bg(over)),
     )
     .child(@ui.div().size(100.0).bg(base).hover(s => s.bg(hover)))
   }
   let background = (index : Int32) => window.scene().quads()[index].background
   frame(window, tree())
-  assert_false(window.is_file_dragging())
+  assert_false(app.has_active_drag())
   drop_enter(window, 10.0, 10.0)
-  assert_true(window.is_file_dragging())
-  assert_eq(window.dragged_files(), Some(["/tmp/a.png"]))
+  assert_true(app.has_active_drag())
+  assert_eq(@ui.external_paths.value().map(p => p.paths), Some(["/tmp/a.png"]))
   assert_true(window.is_dirty())
   frame(window, tree())
   assert_eq(background(0), Solid(over))
@@ -129,26 +143,27 @@ test "拖动经过：drag_over 样式随文件移动，离开、放下后恢复�
   frame(window, tree())
   assert_eq(background(0), Solid(over))
   window.dispatch_file_drop(Exited)
-  assert_false(window.is_file_dragging())
-  assert_eq(window.dragged_files(), None)
+  assert_false(app.has_active_drag())
+  assert_eq(@ui.external_paths.value().map(p => p.paths), None)
   assert_eq(window.mouse_position(), None)
   frame(window, tree())
   assert_eq(background(0), Solid(base))
   // 放下之后样式同样恢复，鼠标留在放下的位置，普通悬停重新生效
   drop_enter(window, 10.0, 10.0)
   drop_submit(window, 10.0, 10.0)
-  assert_false(window.is_file_dragging())
+  assert_false(app.has_active_drag())
   frame(window, tree())
   assert_eq(background(0), Solid(hover))
 }
 
 ///|
-test "拖动经过：没有 Entered 的移动事件不会把窗口当成正在拖文件" {
-  let window = @ui.Window::new(@ui.App::new())
+test "拖动经过：没有 Entered 的移动事件不会把窗口当成正在拖文件，只是一次普通的鼠标移动" {
+  let app = @ui.App::new()
+  let window = @ui.Window::new(app)
   frame(window, @ui.div().size(100.0))
   drop_move(window, 10.0, 10.0)
-  assert_false(window.is_file_dragging())
-  assert_eq(window.mouse_position(), None)
+  assert_false(app.has_active_drag())
+  assert_eq(window.mouse_position().map(p => (p.x, p.y)), Some((10.0, 10.0)))
 }
 
 ///|
@@ -157,7 +172,9 @@ test "文件放下：缓存视图沿用上一帧时，里面的放下回调仍�
   let window = @ui.Window::new(app)
   let log = []
   let (cached, renders) = panel(app, (_, _) => {
-    @ui.div().size_full().on_drop((e, _, _) => log.push(e.paths[0]))
+    @ui.div()
+    .size_full()
+    .on_drop(@ui.external_paths, (e, _, _) => log.push(e.paths[0]))
   })
   let (root, _) = host(app, window, () => {
     @ui.div().child(@ui.cached_view(cached, box100()))

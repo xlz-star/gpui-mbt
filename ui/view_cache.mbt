@@ -59,11 +59,11 @@ priv struct ViewCacheEntry {
   paint : PhaseRecord
   scene : @scene.SceneRecording
   listeners : Array[MouseListener]
-  drops : Array[DropListener]
   /// 键盘分发节点；父节点为 -1 表示开始绘制时的当前节点，否则是在这些节点
   /// 里的下标
   dispatch : Array[DispatchNode]
-  tab_stops : Array[Int32]
+  /// 这个视图的 Tab 顺序登记，沿用时在所在的组里重放
+  tab_stops : Array[TabStopOperation]
   input_handler : (Int32, InputHandler)?
   /// 里面的缓存视图：本视图沿用时，它们的录制也要留到下一帧
   nested : Array[Int32]
@@ -257,13 +257,10 @@ fn Window::replay_paint(self : Window, entry : ViewCacheEntry) -> Unit {
   for listener in entry.listeners {
     self.mouse_listeners.push(listener)
   }
-  for listener in entry.drops {
-    self.drop_listeners.push(listener)
-  }
   let anchor = self.dispatch_current
-  let base = self.dispatch_nodes.length()
+  let base = self.next_dispatch_nodes.length()
   for node in entry.dispatch {
-    self.dispatch_nodes.push({
+    self.next_dispatch_nodes.push({
       ..node,
       parent: if node.parent < 0 {
         anchor
@@ -272,9 +269,7 @@ fn Window::replay_paint(self : Window, entry : ViewCacheEntry) -> Unit {
       },
     })
   }
-  for id in entry.tab_stops {
-    self.tab_stops.push(id)
-  }
+  self.tab_stops.replay(entry.tab_stops)
   if entry.input_handler is Some(_) {
     self.next_input_handler = entry.input_handler
   }
@@ -364,15 +359,14 @@ impl Element for CachedView with fn paint(self, _bounds, window) {
   let mark = window.phase_mark()
   let scene_mark = window.scene.mark()
   let listeners = window.mouse_listeners.length()
-  let drops = window.drop_listeners.length()
-  let dispatch = window.dispatch_nodes.length()
-  let tab_stops = window.tab_stops.length()
+  let dispatch = window.next_dispatch_nodes.length()
+  let tab_stops = window.tab_stops.paint_index()
   let input_handler = window.next_input_handler
   let stored = window.caches.stored.length()
   child.paint(window)
   let nodes = []
-  for i in dispatch..<window.dispatch_nodes.length() {
-    let node = window.dispatch_nodes[i]
+  for i in dispatch..<window.next_dispatch_nodes.length() {
+    let node = window.next_dispatch_nodes[i]
     nodes.push({
       ..node,
       parent: if node.parent < dispatch {
@@ -389,9 +383,8 @@ impl Element for CachedView with fn paint(self, _bounds, window) {
     paint: window.record_phase(mark),
     scene: window.scene.record_since(scene_mark),
     listeners: window.mouse_listeners[listeners:].to_owned(),
-    drops: window.drop_listeners[drops:].to_owned(),
     dispatch: nodes,
-    tab_stops: window.tab_stops[tab_stops:].to_owned(),
+    tab_stops: window.tab_stops.history[tab_stops:].to_owned(),
     input_handler: if physical_equal(window.next_input_handler, input_handler) {
       None
     } else {

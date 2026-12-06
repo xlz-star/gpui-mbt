@@ -8,11 +8,19 @@ pub struct Spinner {
   priv mut color : @scene.Rgba?
   /// 转一圈的毫秒数
   priv mut speed : Double
+  /// 缓动，默认缓入缓出
+  priv mut easing : (Float) -> Float
 }
 
 ///|
 pub fn Spinner::new() -> Spinner {
-  { size: Medium, icon: Loader, color: None, speed: 800.0, }
+  {
+    size: Medium,
+    icon: Loader,
+    color: None,
+    speed: 800.0,
+    easing: @ui.ease_in_out,
+  }
 }
 
 ///|
@@ -58,6 +66,13 @@ pub fn Spinner::speed(self : Spinner, millis : Double) -> Spinner {
 }
 
 ///|
+/// 缓动函数，默认缓入缓出。
+pub fn Spinner::ease(self : Spinner, easing : (Float) -> Float) -> Spinner {
+  self.easing = easing
+  self
+}
+
+///|
 pub impl @ui.IntoElement for Spinner with fn into_any(self) {
   @ui.component(self)
 }
@@ -73,7 +88,7 @@ pub impl @ui.RenderOnce for Spinner with fn render(self, _window, _app) {
   @ui.div().flex_none().size(size).child(icon)
   |> @ui.with_animation(
     "spinner",
-    @ui.Animation::new(self.speed).repeat().with_easing(@ui.ease_in_out),
+    @ui.Animation::new(self.speed).repeat().with_easing(self.easing),
     (d, t) => d.rotate(t * full_turn),
   )
 }

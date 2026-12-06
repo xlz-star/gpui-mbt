@@ -23,8 +23,12 @@ pub type MeasureFn = (Float?, Float?, AvailableSpace, AvailableSpace) -> (
 pub(all) struct ResolvedText {
   style : @text.TextStyle
   color : @scene.Rgba
-  /// 文字只排一行，超出宽度时截短并加省略号（`Div::truncate`）
-  truncate : Bool
+  /// 不换行：文字排成一行（`Div::whitespace_nowrap`）
+  nowrap : Bool
+  /// 超出宽度时截短并加省略号，否则只裁剪（`Div::text_ellipsis`）
+  ellipsis : Bool
+  /// 每一行在文字元素宽度里的水平对齐
+  align : @text.TextAlign
 }
 
 ///|
@@ -74,11 +78,15 @@ struct Window {
   /// 下一个命中区域的编号：跨帧递增，缓存视图重放的监听者拿着的编号仍然有效
   mut next_hitbox_id : Int32
   mouse_listeners : Array[MouseListener]
-  /// 文件放下的监听者：绘制阶段登记，每帧重建
-  drop_listeners : Array[DropListener]
-  dispatch_nodes : Array[DispatchNode]
+  /// 上一次画出来的键盘分发树：两帧之间的按键、动作分发，以及渲染、预绘制、
+  /// 绘制期间的反查（焦点路径、快捷键提示）都看它；每帧画完时和
+  /// `next_dispatch_nodes` 交换
+  mut dispatch_nodes : Array[DispatchNode]
+  /// 本帧正在建的键盘分发树，画完才成为 `dispatch_nodes`；`dispatch_current` 是它里面的下标
+  mut next_dispatch_nodes : Array[DispatchNode]
   mut dispatch_current : Int32
-  tab_stops : Array[Int32]
+  /// Tab 顺序，每帧重新登记，见 `tab_stop.mbt`
+  tab_stops : TabStopMap
   element_ids : Array[String]
   /// 本帧推迟到整棵树之后预绘制和绘制的元素，见 `deferred.mbt`
   deferred_draws : Array[DeferredDraw]
@@ -109,13 +117,21 @@ struct Window {
   mut modifiers : Modifiers
   /// 按下了左键、还没松开的元素（全局元素编号）和它所在的视图
   pressed : @hashmap.HashMap[String, Int32]
-  /// 正在拖动的元素，见 `Div::on_drag`
-  mut dragging : Dragging?
+  /// 按下样式生效的元素：和 `pressed` 一起清，但默认动作被阻止时不记（元素的点击
+  /// 不受影响，只是不画按下样式）
+  activated : @hashmap.HashMap[String, Int32]
+  /// 左键按下、还没开始拖动的 `on_drag` 元素（全局元素编号）和按下的位置，见
+  /// `drag_drop.mbt`；松开左键时清空
+  pending_drag : @hashmap.HashMap[String, Point]
   mut focused : Int32?
   /// 上一帧登记的焦点陷阱，按容器的焦点句柄编号，见 `focus_trap.mbt`
   mut focus_traps : @hashmap.HashMap[Int32, TrapRecord]
+  /// 焦点变化事件的订阅和上一帧的焦点路径，见 `focus_events.mbt`
+  focus_events : FocusEvents
   mut propagate : Bool
-  mut focus_taken : Bool
+  /// 正在分发的事件的默认动作被阻止了，见 `Window::prevent_default`；每个事件开始
+  /// 分发时清掉
+  mut default_prevented : Bool
   /// 上一次按下鼠标的时间、位置和按键，用来数连击
   mut last_down : (Double, Point, MouseButton)?
   /// 当前这次按下是连续第几次点击（双击为 2）
@@ -126,8 +142,6 @@ struct Window {
   mut active : Bool
   /// 前台状态变化的观察者（订阅编号, 回调）
   active_observers : Array[(Int32, (Bool, Window, App) -> Unit)]
-  /// 正在拖进窗口的文件（路径），没有拖动时为 `None`，见 `Window::dispatch_file_drop`
-  mut file_drag : Array[String]?
   /// 最近一次输入来自键盘（而不是鼠标按下），见 `Window::last_input_was_keyboard`
   mut keyboard_input : Bool
   /// 系统外观（浅色或深色），平台层按系统设置更新，见 `Window::appearance`
@@ -153,7 +167,9 @@ struct Window {
 pub let default_text : ResolvedText = {
   style: @text.TextStyle::new(),
   color: @scene.rgb(0x000000U),
-  truncate: false,
+  nowrap: false,
+  ellipsis: false,
+  align: Left,
 }
 
 ///|
@@ -178,10 +194,10 @@ pub fn Window::new(app : App) -> Window {
     groups: @hashmap.HashMap([]),
     next_hitbox_id: 0,
     mouse_listeners: [],
-    drop_listeners: [],
-    dispatch_nodes: [],
+    dispatch_nodes: [root_dispatch_node()],
+    next_dispatch_nodes: [],
     dispatch_current: 0,
-    tab_stops: [],
+    tab_stops: TabStopMap::new(),
     element_ids: [],
     deferred_draws: [],
     deferred_order: [],
@@ -197,17 +213,18 @@ pub fn Window::new(app : App) -> Window {
     hovered: [],
     modifiers: Modifiers::none(),
     pressed: @hashmap.HashMap([]),
-    dragging: None,
+    activated: @hashmap.HashMap([]),
+    pending_drag: @hashmap.HashMap([]),
     focused: None,
     focus_traps: @hashmap.HashMap([]),
+    focus_events: FocusEvents::new(),
     propagate: true,
-    focus_taken: false,
+    default_prevented: false,
     last_down: None,
     click_count: 0,
     ime_reset: false,
     active: true,
     active_observers: [],
-    file_drag: None,
     keyboard_input: false,
     appearance: Light,
     appearance_observers: [],
@@ -442,6 +459,12 @@ pub fn Window::draw(
 }
 
 ///|
+/// 画过的帧数，每次绘制加一。按帧判断某样东西上一帧有没有画出来时用。
+pub fn Window::frame_count(self : Window) -> Int32 {
+  self.frame_count
+}
+
+///|
 fn Window::draw_frame(
   self : Window,
   root : AnyElement,
@@ -476,21 +499,28 @@ fn Window::draw_frame(
   self.begin_interaction_frame()
   self.deferred_draws.clear()
   let child = root.request_layout(self)
+  // 正在拖动的东西的预览：布局和根元素一起算，预绘制、绘制在推迟的元素之后
+  let preview = self.request_drag_preview()
   // 根元素放在与窗口等大的块级容器里
   let viewport = self.request_layout(
     { ..Style::new(), width: Px(width), height: Px(height), },
-    [child],
+    match preview {
+      Some((_, wrapper)) => [child, wrapper]
+      None => [child]
+    },
   )
   self.commit_layout()
   self.compute_layout(viewport, width, Some(height))
   root.prepaint_at(0.0, 0.0, self)
   self.prepaint_deferred()
+  self.prepaint_drag_preview(preview)
   // 命中区域已登记完，绘制阶段据此判断悬停
   let hovered = self.hit_test(self.mouse_position)
   self.redraw_stale_hover(hovered)
   self.hovered = hovered
   root.paint(self)
   self.paint_deferred()
+  self.paint_drag_preview(preview)
   self.end_interaction_frame()
   self.app.text_system.finish_frame()
 }
@@ -565,7 +595,9 @@ pub fn Window::with_text_style(
       ),
     },
     color: refinement.color.unwrap_or(base.color),
-    truncate: refinement.truncate.unwrap_or(base.truncate),
+    nowrap: refinement.nowrap.unwrap_or(base.nowrap),
+    ellipsis: refinement.ellipsis.unwrap_or(base.ellipsis),
+    align: refinement.align.unwrap_or(base.align),
   })
   f()
   self.text_styles.pop() |> ignore
@@ -618,12 +650,16 @@ fn Window::device_corners(self : Window, c : @scene.Corners) -> @scene.Corners {
 ///|
 /// 按 `style` 画路径 `path`，路径原点位于 (`x`, `y`)（逻辑像素），受当前裁剪
 /// 区域限制。路径按设备像素光栅化并缓存，内容相同的路径只光栅化一次。
-pub fn Window::paint_path(
+///
+/// `background` 是填充，纯色或渐变都行（与 GPUI 的 `paint_path` 相同）；渐变相对
+/// 路径的包围盒（光栅化出来的范围，含描边的宽度）计算，和矩形上的渐变一样
+/// 受不透明度、变换、遮罩影响。
+pub fn[B : @scene.IntoBackground] Window::paint_path(
   self : Window,
   path : @vector.Path,
   x : Float,
   y : Float,
-  color : @scene.Rgba,
+  background : B,
   style~ : @vector.PathStyle = @vector.PathStyle::fill(),
 ) -> Unit {
   self.vectors.paint_path(
@@ -634,7 +670,7 @@ pub fn Window::paint_path(
     x * self.scale,
     y * self.scale,
     self.scale,
-    color,
+    background.into_background(),
     content_mask=self.device_mask(),
   )
 }
@@ -750,7 +786,9 @@ pub fn Window::paint_shadow(
 
 ///|
 /// 画排好版的文字，(`x`, `y`) 是文本块左上角（逻辑像素），受当前裁剪区域限制。
-/// 富文本的各部分按 `run_colors` 着色，见 `@text.TextSystem::paint`。
+/// 富文本的各部分按 `run_colors` 着色；`align` 让每一行在宽 `box_width` 的
+/// 容器里靠左、居中或靠右（宽度比行窄时从左边溢出，与 GPUI 相同），见
+/// `@text.TextSystem::paint`。
 pub fn Window::paint_text(
   self : Window,
   layout : @text.TextLayout,
@@ -758,6 +796,8 @@ pub fn Window::paint_text(
   y : Float,
   color : @scene.Rgba,
   run_colors~ : Array[@scene.Rgba] = [],
+  align~ : @text.TextAlign = Left,
+  box_width~ : Float = 0.0,
 ) -> Unit {
   self.app.text_system.paint(
     layout,
@@ -769,5 +809,7 @@ pub fn Window::paint_text(
     color,
     content_mask=self.device_mask(),
     run_colors~,
+    align~,
+    box_width~,
   )
 }

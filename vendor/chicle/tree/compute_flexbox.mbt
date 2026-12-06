@@ -192,6 +192,20 @@ fn[C] compute_flexbox_layout(
   } else {
     parent_available_for_children.width
   }
+  // gpui-mbt 补丁：百分比的 flex-basis 只按容器确定的内部主轴尺寸解析（taffy 的
+  // `determine_flex_base_size`、CSS Flexbox §9.2）。容器自己的主轴尺寸来自内容
+  // （样式和已知尺寸都没给）时，可用空间只是上限，百分比解析不了，基准尺寸改由
+  // 内容决定。原先拿可用空间当百分比的基准：`flex_1`（`flex: 1 1 0%`）的子项在
+  // 宽度由内容决定的行里基准尺寸是 0，容器随之缩成一条线。
+  let percent_main_available = if (if is_col {
+      height_def_for_percent
+    } else {
+      width_def_for_percent
+    }) {
+    main_available_pre
+  } else {
+    @geometry.AvailMaxContent
+  }
   let cross_available_pre = if is_col {
     parent_available_for_children.width
   } else {
@@ -397,11 +411,11 @@ fn[C] compute_flexbox_layout(
     } else {
       child_layout.size.width
     }
-    let main_axis_available = main_available_pre
+    let main_axis_available = percent_main_available
     let cross_axis_available = cross_available_pre
     let basis = @util.resolve_optional_dimension(
       child.style.flex_basis,
-      main_axis_available,
+      percent_main_available,
     )
     let main_from_size = if is_col {
       @util.resolve_optional_dimension(
@@ -866,7 +880,7 @@ fn[C] compute_flexbox_layout(
       let line_main_sizes = resolve_wrap_line_main_sizes(
         view, flow_children, indices, is_col, container_main, gap_main, base_sizes,
         flex_grow, flex_shrink, margin_main_start, margin_main_end, min_main_sizes,
-        max_main_sizes, main_available_pre, parent_available_for_children,
+        max_main_sizes, main_available_pre, percent_main_available, parent_available_for_children,
       )
       let mut line_used = 0.0
       for idx in indices {
@@ -1342,7 +1356,7 @@ fn[C] compute_flexbox_layout(
         }
         let has_definite_basis = @util.resolve_optional_dimension(
             child_for_min.style.flex_basis,
-            main_available_pre,
+            percent_main_available,
           )
           is Some(_)
         let should_resolve_auto_min = free_space < 0.0 ||
@@ -1359,7 +1373,7 @@ fn[C] compute_flexbox_layout(
             flow_children[i],
             is_col,
             parent_available_for_children,
-            main_available_pre,
+            percent_main_available,
           )
           min_main_sizes[i] = auto_min
         }
@@ -1407,16 +1421,23 @@ fn[C] compute_flexbox_layout(
     //   里的文字项量得比实际窄、多折出几行，伸到最终宽度后一行就放得下，
     //   高度却还是原来的
     //
-    // 只在容器主轴尺寸确定时做：祖先求最小内容尺寸时，容器主轴只有几个像素，
-    // flex_1 的文字被伸到这么窄再重测，会一字一行、高度暴涨，并经由尺寸请求
-    // 一路传到最终布局。
+    // 容器主轴尺寸来自内容时（样式没给，例如只有 `max_w` 的气泡），可用空间
+    // 只是上限，主轴尺寸夹到最大宽度之后子项被压窄，同样要重测，文字才会按
+    // 压窄后的宽度重新折行。只有祖先在求最小内容尺寸（可用空间是最小内容）
+    // 时不重测：这时容器主轴只有几个像素，flex_1 的文字被伸到这么窄再重测，
+    // 会一字一行、高度暴涨，并经由尺寸请求一路传到最终布局。
+    let main_available_for_node = if is_col {
+      available_space.height
+    } else {
+      available_space.width
+    }
     let mut max_cross_after_flex = 0.0
     let mut cross_changed = false
     let mut cross_grew = false
     for i in 0..<flow_count {
       let child_id = flow_children[i]
       let base_main = base_main_sizes[i]
-      if main_is_definite &&
+      if (main_is_definite || !(main_available_for_node is AvailMinContent)) &&
         cross_is_auto[i] &&
         !@util.double_approx_equal(final_main_sizes[i], base_main) {
         let known = if is_col {
@@ -2008,7 +2029,7 @@ fn[C] compute_flexbox_layout(
       @util.abs_double(child_main_size - base_main_sizes[0]) > 0.0001
     let child_basis_is_definite = @util.resolve_optional_dimension(
         child.style.flex_basis,
-        main_available_pre,
+        percent_main_available,
       )
       is Some(_)
     let force_basisless_leaf_main = !is_col &&

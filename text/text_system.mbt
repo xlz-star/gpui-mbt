@@ -82,6 +82,8 @@ priv struct LaidLine {
   x : Float
   /// 所在段落从右到左（段落方向由第一个强方向字符决定）。
   rtl : Bool
+  /// 本行的可见宽度（行尾空格不算），对齐用。
+  width : Float
   /// 本行所在段落在整段文本中的起点（UTF-16 偏移）。
   offset : Int32
   /// 本行第一个字符的偏移（UTF-16，相对整段文本）。
@@ -121,9 +123,72 @@ pub fn TextLayout::line_count(self : TextLayout) -> Int32 {
 }
 
 ///|
+/// 文字的水平对齐方式：每一行在容器宽度里靠左、居中或靠右。
+#derive(Eq, Debug)
+pub(all) enum TextAlign {
+  Left
+  Center
+  Right
+}
+
+///|
+/// 宽 `line_width` 的一行在宽 `box_width` 的容器里按 `align` 摆放时，要向右挪多远
+/// （逻辑像素）。与 GPUI 相同，行比容器宽时不钳到 0：居中的行两边各溢出一半，
+/// 靠右的行露出末尾，由外层的裁剪区域截掉。
+pub fn line_align_offset(
+  line_width : Float,
+  box_width : Float,
+  align : TextAlign,
+) -> Float {
+  let free = box_width - line_width
+  match align {
+    Left => 0.0
+    Center => free / 2.0
+    Right => free
+  }
+}
+
+///|
+/// 第 `line` 行在宽 `box_width` 的容器里按 `align` 摆放时要向右挪多远（逻辑
+/// 像素）；越界的行不挪。
+pub fn TextLayout::align_offset(
+  self : TextLayout,
+  line : Int32,
+  box_width : Float,
+  align : TextAlign,
+) -> Float {
+  if line >= 0 && line < self.lines.length() {
+    line_align_offset(self.lines[line].width, box_width, align)
+  } else {
+    0.0
+  }
+}
+
+///|
+/// 纵坐标 `y`（相对文本块顶部，逻辑像素）落在第几行；超出范围的取第一行或
+/// 最后一行。
+pub fn TextLayout::line_at(self : TextLayout, y : Float) -> Int32 {
+  let last = self.lines.length() - 1
+  if last < 0 {
+    return 0
+  }
+  (y / self.line_height).floor().to_int().clamp(min=0, max=last)
+}
+
+///|
 /// 行高。
 pub fn TextLayout::line_height(self : TextLayout) -> Float {
   self.line_height
+}
+
+///|
+/// 第 `line` 行的可见宽度（行尾空格不算）；越界为 0。
+pub fn TextLayout::line_width(self : TextLayout, line : Int32) -> Float {
+  if line >= 0 && line < self.lines.length() {
+    self.lines[line].width
+  } else {
+    0.0
+  }
 }
 
 ///|
@@ -597,6 +662,7 @@ fn TextSystem::lay_out(
     .to_array()
   // 先求每行的范围和可见宽度（行尾空格不算），最宽的一行决定右边缘
   let extents : Array[(Float, Float)] = []
+  let widths : Array[Float] = []
   let mut width : Float = 0.0
   for run in runs {
     let mut left = @float.infinity
@@ -620,6 +686,7 @@ fn TextSystem::lay_out(
     }
     width = width.max(line_width)
     extents.push((left, right))
+    widths.push(line_width)
   }
   // 文本元素按自己的宽度折行，从右到左的行要贴元素的右边缘，而不是最宽
   // 一行的右边缘；只求最小内容宽度（折行宽度 0）时退回最宽一行
@@ -661,6 +728,7 @@ fn TextSystem::lay_out(
       top,
       baseline: top + run.line_y - run.line_top,
       x,
+      width: widths[i],
       rtl: run.rtl,
       offset,
       start,
@@ -756,7 +824,8 @@ fn TextSystem::glyph_tile(
 /// 下划线和删除线画成矩形，竖直方向对齐到设备像素，粗细至少 1 个设备像素。
 ///
 /// 富文本里第 i 部分（从 1 开始，见 `layout` 的 `runs`）的字形用
-/// `run_colors[i - 1]`，其余用 `color`。
+/// `run_colors[i - 1]`，其余用 `color`。`align` 让每一行在宽 `box_width`（逻辑
+/// 像素）的容器里靠左、居中或靠右，`box_width` 为 0 且靠左时不挪。
 pub fn TextSystem::paint(
   self : TextSystem,
   layout : TextLayout,
@@ -768,6 +837,8 @@ pub fn TextSystem::paint(
   color : @scene.Rgba,
   content_mask~ : @scene.ContentMask = @scene.unmasked,
   run_colors~ : Array[@scene.Rgba] = [],
+  align~ : TextAlign = Left,
+  box_width~ : Float = 0.0,
 ) -> Unit {
   let glyph_color = (glyph : @cosmic.LayoutGlyph) => {
     let run = glyph.metadata
@@ -778,6 +849,9 @@ pub fn TextSystem::paint(
     }
   }
   for line in layout.lines {
+    // 对齐：每一行按自己的宽度在 `box_width` 里靠左、居中或靠右
+    let shift = line_align_offset(line.width, box_width, align) * scale
+    let x = x + shift
     let origin = (x - line.x * scale, y + line.baseline * scale)
     for glyph in line.glyphs {
       let physical = glyph.physical(origin, scale)

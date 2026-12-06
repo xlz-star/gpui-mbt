@@ -181,8 +181,14 @@ test "复选框、开关：点击或空格调用 on_click，参数是下一个�
     )
   }
   frame(window, root())
-  // 点击同时让复选框拿到焦点
+  // 点击调用 on_click,但不让复选框拿到焦点(参考实现:鼠标按下不移焦点),所以空格没人接
   click(window, 5.0, 5.0)
+  frame(window, root())
+  key(window, "space")
+  assert_eq(got, [("mixed", true)])
+  assert_true(window.focused_id() is None)
+  // Tab 先落在复选框上,再到开关
+  key(window, "tab")
   frame(window, root())
   key(window, "space")
   key(window, "tab")
@@ -221,9 +227,9 @@ test "单选组：方向键跳过禁用项换选中、到头绕回，焦点跟�
   frame(window, root())
   key(window, "up")
   frame(window, root())
-  // 焦点在 c 上：空格选中的是它
+  // 焦点在已选中的 c 上：空格不再报告（选中了的单选框点不掉，也不再报告）
   key(window, "space")
-  assert_eq(changes, [2, 0, 2, 2])
+  assert_eq(changes, [2, 0, 2])
 }
 
 ///|
@@ -256,6 +262,10 @@ test "滑块：方向键按步长增减并夹在范围内；在轨道上按下�
   frame(window, root())
   // 轨道占满 200 宽：按在 60 处是 30，拖到 160 处是 80
   press_at(window, 60.0, 12.0)
+  // 离开按下的点超过 2 像素才开始拖动，开始的这一下不取值
+  window.dispatch_mouse_event(
+    Move({ position: pt(63.0, 12.0), modifiers: @ui.Modifiers::none(), }),
+  )
   window.dispatch_mouse_event(
     Move({ position: pt(160.0, 12.0), modifiers: @ui.Modifiers::none(), }),
   )
@@ -290,7 +300,8 @@ test "按钮组：单选时点哪个选哪个；多选时在已选的基础上�
 
 ///|
 test "弹出框：点触发元素打开、再点关闭；打开后点外面关闭" {
-  let window = kit_window()
+  // 关掉动态效果：弹出框的入场动画直接到终点，画出来的底色才是原样的
+  let (_, window, _) = overlay_env()
   let marker = @scene.rgb(0x123456U)
   let root = () => {
     @ui.div()

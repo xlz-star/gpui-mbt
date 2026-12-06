@@ -80,7 +80,7 @@ test "渐变背景：焦点、组悬停、文件拖过的样式都接受渐变" 
       .track_focus(handle)
       .focus(s => s.bg(focused))
       .group_hover("g", s => s.bg(group))
-      .drag_over(s => s.bg(over)),
+      .drag_over(@ui.external_paths, (s, _, _, _) => s.bg(over)),
     )
   }
   let background = () => window.scene().quads()[0].background
@@ -97,4 +97,89 @@ test "渐变背景：焦点、组悬停、文件拖过的样式都接受渐变" 
   drop_enter(window, 5.0, 5.0)
   frame(window, tree())
   assert_eq(background(), over)
+}
+
+///|
+fn path_probe(background : @scene.Background) -> @ui.Canvas {
+  @ui.canvas((bounds, window) => {
+    let path = @vector.Path::new()
+      .move_to(0.0, 0.0)
+      .line_to(20.0, 0.0)
+      .line_to(20.0, 10.0)
+      .line_to(0.0, 10.0)
+      .close()
+    window.paint_path(path, bounds.x, bounds.y, background)
+  }).size(20.0)
+}
+
+///|
+test "渐变路径：paint_path 收渐变，记成路径精灵并保留渐变；纯色仍是单色精灵" {
+  let window = @ui.Window::new(@ui.App::new())
+  let gradient = gradient_of(0xFF0000U, 0x0000FFU).color_space(Oklab)
+  frame(window, @ui.div().p(10.0).child(path_probe(gradient)))
+  assert_eq(window.scene().path_sprites().length(), 1)
+  assert_eq(window.scene().sprites().length(), 0)
+  let sprite = window.scene().path_sprites()[0]
+  assert_eq(sprite.background, gradient)
+  assert_eq(sprite.bounds, @scene.Bounds::new(10.0, 10.0, 20.0, 10.0))
+  assert_eq(sprite.gradient_bounds, sprite.bounds)
+  frame(
+    window,
+    @ui.div().p(10.0).child(path_probe(Solid(@scene.rgb(0x123456U)))),
+  )
+  assert_eq(window.scene().path_sprites().length(), 0)
+  assert_eq(window.scene().sprites().length(), 1)
+  assert_eq(window.scene().sprites()[0].color, @scene.rgb(0x123456U))
+  // 纯色的 Rgba 照旧能直接传
+  frame(
+    window,
+    @ui.div()
+    .p(10.0)
+    .child(
+      @ui.canvas((bounds, window) => {
+        let path = @vector.Path::new().circle(5.0, 5.0, 4.0)
+        window.paint_path(path, bounds.x, bounds.y, @scene.rgb(0xFF0000U))
+      }).size(20.0),
+    ),
+  )
+  assert_eq(window.scene().sprites()[0].color, @scene.rgb(0xFF0000U))
+}
+
+///|
+test "渐变路径：元素不透明度乘到渐变的色标上，缩放系数换成设备像素" {
+  let window = @ui.Window::new(@ui.App::new())
+  let gradient = gradient_of(0xFF0000U, 0x0000FFU)
+  window.draw(
+    @ui.div().p(10.0).opacity(0.5).child(path_probe(gradient)).into_any(),
+    200.0,
+    100.0,
+    2.0,
+  )
+  let sprite = window.scene().path_sprites()[0]
+  assert_eq(sprite.background, gradient.opacity(0.5))
+  // 逻辑像素 (10, 10) 起 20 x 10，放大 2 倍
+  assert_eq(sprite.bounds, @scene.Bounds::new(20.0, 20.0, 40.0, 20.0))
+  assert_eq(sprite.gradient_bounds, @scene.Bounds::new(20.0, 20.0, 40.0, 20.0))
+}
+
+///|
+test "渐变路径：缓存视图沿用上一帧录下的路径精灵，不再重新 render" {
+  let app = @ui.App::new()
+  let window = @ui.Window::new(app)
+  let gradient = gradient_of(0x22C55EU, 0x3B82F6U)
+  let (cached, renders) = panel(app, (_, _) => {
+    @ui.div().size_full().child(path_probe(gradient))
+  })
+  let (root, _) = host(app, window, () => {
+    @ui.div().child(@ui.cached_view(cached, box100()))
+  })
+  render(window)
+  assert_eq(window.scene().path_sprites().length(), 1)
+  let first = window.scene().path_sprites()[0]
+  root.notify(app)
+  render(window)
+  assert_eq(renders.val, 1)
+  assert_eq(window.scene().path_sprites().length(), 1)
+  assert_eq(window.scene().path_sprites()[0], first)
+  assert_eq(first.background, gradient)
 }

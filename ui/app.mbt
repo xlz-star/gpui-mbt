@@ -70,6 +70,12 @@ struct App {
   mut reduce_motion : Bool
   /// 应用自己设置过 `reduce_motion`，之后不再跟随系统设置
   mut reduce_motion_owned : Bool
+  /// 整个应用的布局方向，见 `LayoutDirection::global`
+  mut layout_direction : LayoutDirection
+  /// 应用自己设置过布局方向，之后不再跟随系统语言
+  mut layout_direction_owned : Bool
+  /// 正在进行的拖动（元素的拖动，或从系统拖进窗口的文件），见 `drag_drop.mbt`
+  mut active_drag : AnyDrag?
 }
 
 ///|
@@ -101,6 +107,9 @@ pub fn App::new() -> App {
     timers: [],
     reduce_motion: false,
     reduce_motion_owned: false,
+    layout_direction: Ltr,
+    layout_direction_owned: false,
+    active_drag: None,
   }
   app.bind_keys(text_input_bindings())
   app
@@ -515,19 +524,44 @@ pub fn[E] App::emit(self : App, emitter : EventEmitter[E], event : E) -> Unit {
 /// 焦点句柄：交给元素的 `track_focus` 后，该元素获得焦点时按键事件从它开始分发。
 struct FocusHandle {
   id : Int32
+  /// Tab 顺序里的位置，默认 0，见 `FocusHandle::tab_index`
+  mut tab_index : Int32
   mut tab_stop : Bool
 }
 
 ///|
 pub fn App::focus_handle(self : App) -> FocusHandle {
-  { id: self.next_id(), tab_stop: false, }
+  { id: self.next_id(), tab_index: 0, tab_stop: false, }
 }
 
 ///|
-/// 设为 Tab 键切换焦点的停靠点（按绘制顺序排列）。
+/// 设为 Tab 键切换焦点的停靠点，默认不是。不是停靠点的元素仍留在 Tab 顺序里，
+/// 只是 Tab 不会停在它上面（从它出发的 Tab 照常往后找）。
 pub fn FocusHandle::tab_stop(self : FocusHandle, value : Bool) -> FocusHandle {
   self.tab_stop = value
   self
+}
+
+///|
+/// 设置在 Tab 顺序里的位置（与 GPUI 的 `FocusHandle::tab_index` 相同）：小的靠前，
+/// 负数在 0 之前，相同的按绘制顺序，默认 0。顺序在每个 `Div::tab_group` 里单独
+/// 数，组本身按自己的 `tab_index` 排进外层。只改位置，是不是停靠点看
+/// `FocusHandle::tab_stop`。
+pub fn FocusHandle::tab_index(self : FocusHandle, index : Int32) -> FocusHandle {
+  self.tab_index = index
+  self
+}
+
+///|
+/// 在 Tab 顺序里的位置，见 `FocusHandle::tab_index`。
+pub fn FocusHandle::get_tab_index(self : FocusHandle) -> Int32 {
+  self.tab_index
+}
+
+///|
+/// 是不是 Tab 键的停靠点，见 `FocusHandle::tab_stop`。
+pub fn FocusHandle::is_tab_stop(self : FocusHandle) -> Bool {
+  self.tab_stop
 }
 
 ///|

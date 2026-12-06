@@ -112,16 +112,23 @@ fn create_pipeline(
 
 ///|
 /// 图集一页在 GPU 上的副本。`version` 落后于图集时整页重新上传。
+///
+/// 管线用自动布局，绑定组只能配创建它的那条管线的布局，所以单通道页另有一个
+/// 给路径精灵管线用的绑定组（`path_bind_group`），指向同一张纹理。
 priv struct AtlasTexture {
   texture : @wgpu.Texture
   view : @wgpu.TextureView
   bind_group : @wgpu.BindGroup
+  path_bind_group : @wgpu.BindGroup?
   mut version : Int32
 }
 
 ///|
 fn AtlasTexture::release(self : AtlasTexture) -> Unit {
   self.bind_group.release()
+  if self.path_bind_group is Some(group) {
+    group.release()
+  }
   self.view.release()
   self.texture.release()
 }
@@ -152,14 +159,17 @@ priv struct SceneRenderer {
   quad_pipeline : @wgpu.RenderPipeline
   shadow_pipeline : @wgpu.RenderPipeline
   sprite_pipeline : @wgpu.RenderPipeline
+  path_sprite_pipeline : @wgpu.RenderPipeline
   poly_sprite_pipeline : @wgpu.RenderPipeline
   image_pipeline : @wgpu.RenderPipeline
   quads : InstanceBuffer
   shadows : InstanceBuffer
   sprites : InstanceBuffer
+  path_sprites : InstanceBuffer
   poly_sprites : InstanceBuffer
   images : InstanceBuffer
   atlas_layout : @wgpu.BindGroupLayout
+  path_atlas_layout : @wgpu.BindGroupLayout
   atlas_textures : Array[AtlasTexture]
   color_atlas_layout : @wgpu.BindGroupLayout
   color_atlas_textures : Array[AtlasTexture]
@@ -189,6 +199,9 @@ fn SceneRenderer::new(
   let sprite_pipeline = create_pipeline(
     device, shader, format, "vs_sprite", "fs_sprite",
   )
+  let path_sprite_pipeline = create_pipeline(
+    device, shader, format, "vs_path_sprite", "fs_path_sprite",
+  )
   let poly_sprite_pipeline = create_pipeline(
     device, shader, format, "vs_poly_sprite", "fs_poly_sprite",
   )
@@ -208,6 +221,7 @@ fn SceneRenderer::new(
     quad_pipeline,
     shadow_pipeline,
     sprite_pipeline,
+    path_sprite_pipeline,
     poly_sprite_pipeline,
     image_pipeline,
     // 管线用自动布局，各自的第 0 组布局只包含该着色器用到的绑定
@@ -232,6 +246,13 @@ fn SceneRenderer::new(
       3U,
       SPRITE_STRIDE,
     ),
+    path_sprites: InstanceBuffer::new(
+      device,
+      globals,
+      path_sprite_pipeline.get_bind_group_layout(0U),
+      6U,
+      PATH_SPRITE_STRIDE,
+    ),
     poly_sprites: InstanceBuffer::new(
       device,
       globals,
@@ -247,6 +268,7 @@ fn SceneRenderer::new(
       IMAGE_STRIDE,
     ),
     atlas_layout: sprite_pipeline.get_bind_group_layout(1U),
+    path_atlas_layout: path_sprite_pipeline.get_bind_group_layout(1U),
     atlas_textures: [],
     color_atlas_layout: poly_sprite_pipeline.get_bind_group_layout(1U),
     color_atlas_textures: [],
@@ -285,6 +307,7 @@ fn SceneRenderer::sync_atlas(
   self.sync_pages(
     self.atlas_textures,
     self.atlas_layout,
+    Some(self.path_atlas_layout),
     atlas.page_size(),
     atlas.page_count(),
     page => atlas.page_version(page),
@@ -295,6 +318,7 @@ fn SceneRenderer::sync_atlas(
   self.sync_pages(
     self.color_atlas_textures,
     self.color_atlas_layout,
+    None,
     atlas.page_size(),
     atlas.color_page_count(),
     page => atlas.color_page_version(page),
@@ -309,6 +333,7 @@ fn SceneRenderer::sync_pages(
   self : SceneRenderer,
   textures : Array[AtlasTexture],
   layout : @wgpu.BindGroupLayout,
+  path_layout : @wgpu.BindGroupLayout?,
   page_size : Int32,
   page_count : Int32,
   version : (Int32) -> Int32,
@@ -332,8 +357,16 @@ fn SceneRenderer::sync_pages(
     let builder = @wgpu.BindGroupBuilder::new(max_entries=1UL)
     builder.add_texture_view(0U, view) |> ignore
     let bind_group = builder.finish(self.device, layout)
+    let path_bind_group = match path_layout {
+      Some(path_layout) => {
+        let builder = @wgpu.BindGroupBuilder::new(max_entries=1UL)
+        builder.add_texture_view(0U, view) |> ignore
+        Some(builder.finish(self.device, path_layout))
+      }
+      None => None
+    }
     // 版本 -1 保证新页在下面的循环里一定会上传
-    textures.push({ texture, view, bind_group, version: -1, })
+    textures.push({ texture, view, bind_group, path_bind_group, version: -1, })
   }
   for page, gpu in textures {
     let current = version(page)
@@ -447,6 +480,16 @@ fn SceneRenderer::encode(
     self.staging.to_bytes(),
     sprites.length(),
   )
+  let path_sprites = scene.path_sprites()
+  self.staging.reset()
+  encode_path_sprites(self.staging, path_sprites)
+  self.path_sprites.upload(
+    self.device,
+    self.queue,
+    self.globals,
+    self.staging.to_bytes(),
+    path_sprites.length(),
+  )
   let poly_sprites = scene.polychrome_sprites()
   self.staging.reset()
   encode_poly_sprites(self.staging, poly_sprites)
@@ -491,6 +534,17 @@ fn SceneRenderer::encode(
         pass.set_bind_group(0U, self.sprites.bind_group, [])
         pass.set_bind_group(1U, self.atlas_textures[page].bind_group, [])
       }
+      PathSprite(page) => {
+        // 路径精灵和单色精灵用同一套单通道图集页，绑定组换成它自己管线的
+        pass.set_pipeline(self.path_sprite_pipeline)
+        pass.set_bind_group(0U, self.path_sprites.bind_group, [])
+        // 单通道页创建时都配了路径精灵管线的绑定组
+        pass.set_bind_group(
+          1U,
+          self.atlas_textures[page].path_bind_group.unwrap(),
+          [],
+        )
+      }
       PolychromeSprite(page) => {
         pass.set_pipeline(self.poly_sprite_pipeline)
         pass.set_bind_group(0U, self.poly_sprites.bind_group, [])
@@ -529,15 +583,18 @@ fn SceneRenderer::release(self : SceneRenderer) -> Unit {
   self.image_sampler.release()
   self.image_layout.release()
   self.atlas_layout.release()
+  self.path_atlas_layout.release()
   self.color_atlas_layout.release()
   self.quads.release()
   self.shadows.release()
   self.sprites.release()
+  self.path_sprites.release()
   self.poly_sprites.release()
   self.images.release()
   self.quad_pipeline.release()
   self.shadow_pipeline.release()
   self.sprite_pipeline.release()
+  self.path_sprite_pipeline.release()
   self.poly_sprite_pipeline.release()
   self.image_pipeline.release()
   self.globals.release()

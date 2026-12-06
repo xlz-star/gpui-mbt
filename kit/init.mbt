@@ -7,24 +7,9 @@
 let press : @ui.Action = @ui.action("kit::Press")
 
 ///|
-/// 复选框、单选框、开关被键盘切换：获得焦点时按空格。
+/// 复选框、单选框、开关被键盘切换：获得焦点时按回车或空格（GPUI 里带点击处理的元素
+/// 获得焦点时，回车和空格都等同点击）。
 let toggle : @ui.Action = @ui.action("kit::Toggle")
-
-///|
-/// 滑块往大的方向走一步：右方向键、上方向键。
-let increase : @ui.Action = @ui.action("kit::Increase")
-
-///|
-/// 滑块往小的方向走一步：左方向键、下方向键。
-let decrease : @ui.Action = @ui.action("kit::Decrease")
-
-///|
-/// 选中下一项：单选组、标签栏里的右方向键、下方向键。
-let select_next : @ui.Action = @ui.action("kit::SelectNext")
-
-///|
-/// 选中上一项：单选组、标签栏里的左方向键、上方向键。
-let select_prev : @ui.Action = @ui.action("kit::SelectPrev")
 
 ///|
 /// 登记组件库的按键绑定。应用启动时、打开窗口前调用一次；不调用时组件照常
@@ -34,15 +19,12 @@ pub fn setup(app : @ui.App) -> Unit {
     @ui.KeyBinding::new("enter", press, context="KitButton"),
     @ui.KeyBinding::new("space", press, context="KitButton"),
     @ui.KeyBinding::new("space", toggle, context="KitToggle"),
-    @ui.KeyBinding::new("right", increase, context="KitSlider"),
-    @ui.KeyBinding::new("up", increase, context="KitSlider"),
-    @ui.KeyBinding::new("left", decrease, context="KitSlider"),
-    @ui.KeyBinding::new("down", decrease, context="KitSlider"),
-    @ui.KeyBinding::new("right", select_next, context="KitRadioGroup"),
-    @ui.KeyBinding::new("down", select_next, context="KitRadioGroup"),
-    @ui.KeyBinding::new("left", select_prev, context="KitRadioGroup"),
-    @ui.KeyBinding::new("up", select_prev, context="KitRadioGroup"),
-    @ui.KeyBinding::new("right", select_next, context="KitTabBar"),
-    @ui.KeyBinding::new("left", select_prev, context="KitTabBar"),
+    @ui.KeyBinding::new("enter", toggle, context="KitToggle"),
   ])
+  app.bind_keys(overlay_bindings())
+  app.bind_keys(dialog_bindings())
+  app.bind_keys(menu_bindings())
+  app.bind_keys(table_bindings())
+  app.bind_keys(list_bindings() + select_bindings() + combobox_bindings())
+  app.bind_keys(radio_group_bindings())
 }

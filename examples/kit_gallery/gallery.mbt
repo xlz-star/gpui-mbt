@@ -12,12 +12,24 @@ pub fn background() -> @scene.Rgba {
 }
 
 ///|
-/// 组件库展示页：按钮、表单控件、展示类组件、提示条、标签栏、折叠面板和弹出
-/// 框。各控件的状态都存在这里，点了就改、`notify` 重画。
+/// 展示页的各页标题，标题栏中间的标签栏按这个顺序切换。第 0 页是基础组件，
+/// 其余每页是一组组件的完整演示。
+let page_titles : Array[String] = [
+  "基础组件", "标签与滑块", "弹层与提示", "对话框", "菜单", "下拉选择",
+  "组合框", "表格",
+]
+
+///|
+/// 组件库展示页：第 0 页是按钮、表单控件、展示类组件、提示条、标签栏、折叠
+/// 面板和弹出框，各控件的状态都存在这里，点了就改、`notify` 重画；其余各页是
+/// 各组组件的演示视图。
 pub struct KitGallery {
   mut clicks : Int32
   mut align : Int32
   mut marks : Array[Int32]
+  /// 分段切换按钮组选中的是哪一项（-1 是都没选）
+  mut view : Int32
+  toggles : Array[Bool]
   checks : Array[Bool]
   mut indeterminate : Bool
   mut plan : Int32
@@ -27,9 +39,18 @@ pub struct KitGallery {
   mut progress : Float
   tabs : Array[Int32]
   mut open : Array[Int32]
+  mut open_multi : Array[Int32]
   mut alert_visible : Bool
   input : @ui.Entity[@ui.TextInput]
   scroll : @ui.ScrollHandle
+  mut page : Int32
+  tabs_page : @ui.Entity[TabsSliderDemo]
+  overlay_page : @ui.Entity[OverlayDemo]
+  dialog_page : @ui.Entity[DialogDemo]
+  menu_page : @ui.Entity[MenuDemo]
+  select_page : @ui.Entity[SelectDemo]
+  combobox_page : @ui.Entity[ComboboxDemo]
+  table_page : @ui.Entity[TableDemo]
 }
 
 ///|
@@ -38,6 +59,8 @@ pub fn KitGallery::new(cx : @ui.Context[KitGallery]) -> KitGallery {
     clicks: 0,
     align: 0,
     marks: [0],
+    view: 0,
+    toggles: [true, false, false],
     checks: [true, false],
     indeterminate: true,
     plan: 1,
@@ -47,6 +70,7 @@ pub fn KitGallery::new(cx : @ui.Context[KitGallery]) -> KitGallery {
     progress: 60.0,
     tabs: [0, 1, 0, 2, 0],
     open: [0],
+    open_multi: [0, 2],
     alert_visible: true,
     input: cx.new_entity(input => {
       @ui.TextInput::new(
@@ -56,7 +80,50 @@ pub fn KitGallery::new(cx : @ui.Context[KitGallery]) -> KitGallery {
       )
     }),
     scroll: @ui.ScrollHandle::new(),
+    page: 0,
+    tabs_page: cx.new_entity(TabsSliderDemo::new),
+    overlay_page: cx.new_entity(OverlayDemo::new),
+    dialog_page: cx.new_entity(DialogDemo::new),
+    menu_page: cx.new_entity(MenuDemo::new),
+    select_page: cx.new_entity(SelectDemo::new),
+    combobox_page: cx.new_entity(ComboboxDemo::new),
+    table_page: cx.new_entity(TableDemo::new),
   }
+}
+
+///|
+/// 把展示页包进根层（对话框画在根层上），设成窗口的根视图。
+pub fn kit_gallery_root(
+  app : @ui.App,
+  window : @ui.Window,
+) -> @ui.Entity[KitGallery] {
+  let gallery = app.new_entity(KitGallery::new)
+  window.set_root(app.new_entity(_ => @kit.Root::from_view(gallery)))
+  gallery
+}
+
+///|
+/// 切到第 `page` 页（从 0 起，超出范围时取最近的一页），并滚回顶部。
+pub fn KitGallery::set_page(
+  self : KitGallery,
+  page : Int32,
+  cx : @ui.Context[KitGallery],
+) -> Unit {
+  self.page = if page < 0 {
+    0
+  } else if page >= page_titles.length() {
+    page_titles.length() - 1
+  } else {
+    page
+  }
+  self.scroll.scroll_to(0.0)
+  cx.notify()
+}
+
+///|
+/// 当前页的内容比可见区域高出多少（能往下滚的距离）。截整页图时按它加高。
+pub fn KitGallery::content_overflow(self : KitGallery) -> Float {
+  self.scroll.max_offset()
 }
 
 ///|
@@ -70,6 +137,7 @@ pub fn KitGallery::set_dark(
   self.input.update(cx.app(), (input, icx) => {
     input.set_style(@kit.input_style(), icx)
   })
+  self.dialog_page.update(cx.app(), (demo, dcx) => demo.refresh_theme(dcx))
   cx.notify()
 }
 
@@ -99,9 +167,9 @@ fn section(title : String, description : String) -> @ui.Div {
 }
 
 ///|
-/// 一行控件，放不下时折行。
-fn row() -> @ui.Div {
-  @kit.h_flex().flex_wrap().gap(8.0)
+/// 一行控件，放不下时折行；从右往左时从右边排起。
+fn row(app : @ui.App) -> @ui.Div {
+  @kit.h_flex().flex_row_dir(app).flex_wrap().gap(8.0)
 }
 
 ///|
@@ -116,9 +184,10 @@ fn caption(text : String) -> @ui.Div {
 }
 
 ///|
-/// 带小标题的一行：控件放不下时在小标题右边折行。
-fn line(label : String, content : @ui.Div) -> @ui.Div {
+/// 带小标题的一行：控件放不下时在小标题后面折行。
+fn line(app : @ui.App, label : String, content : @ui.Div) -> @ui.Div {
   @kit.h_flex()
+  .flex_row_dir(app)
   .gap(8.0)
   .child(caption(label))
   .child(content.flex_1().min_w(0.0))
@@ -145,8 +214,8 @@ fn KitGallery::buttons(
     ("链接", Link),
     ("文字", Text),
   ]
-  let filled = row()
-  let outlined = row()
+  let filled = row(cx.app())
+  let outlined = row(cx.app())
   for i, entry in variants {
     let (label, variant) = entry
     filled.child(
@@ -167,7 +236,7 @@ fn KitGallery::buttons(
       |> ignore
     }
   }
-  let sizes = row()
+  let sizes = row(cx.app())
     .child(@kit.Button::new("xs").label("特小").xsmall().primary())
     .child(@kit.Button::new("sm").label("小").small().primary())
     .child(@kit.Button::new("md").label("中").primary())
@@ -175,7 +244,7 @@ fn KitGallery::buttons(
     .child(@kit.Button::new("icon-sm").icon(Plus).small())
     .child(@kit.Button::new("icon-md").icon(Search))
     .child(@kit.Button::new("icon-ghost").icon(Settings).ghost())
-  let states = row()
+  let states = row(cx.app())
     .child(
       @kit.Button::new("with-icon").icon(Upload).label("上传").on_click(click),
     )
@@ -224,15 +293,104 @@ fn KitGallery::buttons(
         cx.notify()
       }),
     )
+  // 切换按钮：分段的单选组（可以一项都不选），和独立的多选切换按钮
+  let view_group = @kit.ToggleGroup::new("view")
+    .segmented()
+    .single()
+    .outline()
+    .children(
+      ["列表", "网格", "看板"].mapi((i, label) => {
+        @kit.Toggle::new("view-\{i}").label(label).checked(self.view == i)
+      }),
+    )
+    .on_click(
+      cx.listener((this, next : Array[Bool], _, cx) => {
+        this.view = -1
+        for i, on in next {
+          if on {
+            this.view = i
+          }
+        }
+        cx.notify()
+      }),
+    )
+  let toggle_group = @kit.ToggleGroup::new("toggles")
+    .children(
+      ["粗体", "斜体", "下划线"].mapi((i, label) => {
+        @kit.Toggle::new("toggle-\{i}")
+        .label(label)
+        .checked(self.toggles[i])
+        .tooltip("切换\{label}")
+      }),
+    )
+    .on_click(
+      cx.listener((this, next : Array[Bool], _, cx) => {
+        for i, on in next {
+          this.toggles[i] = on
+        }
+        cx.notify()
+      }),
+    )
+  // 分体按钮：动作加菜单，幽灵样式的两半悬停时一起浮出底色
+  let split_menu = (
+    menu : @kit.PopupMenu,
+    _ : @ui.Window,
+    _ : @ui.Context[@kit.PopupMenu],
+  ) => {
+    menu
+    .item(@kit.PopupMenuItem::new("另存为…"))
+    .item(@kit.PopupMenuItem::new("导出"))
+  }
+  let splits = row(cx.app())
+    .child(
+      @kit.DropdownButton::new("split-primary")
+      .button(
+        @kit.Button::new("split-primary-act").label("保存").on_click(click),
+      )
+      .primary()
+      .dropdown_menu(split_menu),
+    )
+    .child(
+      @kit.DropdownButton::new("split-outline")
+      .button(
+        @kit.Button::new("split-outline-act").label("发布").on_click(click),
+      )
+      .outline()
+      .dropdown_menu(split_menu),
+    )
+    .child(
+      @kit.DropdownButton::new("split-ghost")
+      .button(
+        @kit.Button::new("split-ghost-act")
+        .label("更多操作")
+        .on_click(click),
+      )
+      .ghost()
+      .dropdown_menu(split_menu),
+    )
   section(
     "按钮",
     "十种样式、描边、四档尺寸；点了 \{self.clicks} 次",
   )
-  .child(line("样式", filled))
-  .child(line("描边", outlined))
-  .child(line("尺寸", sizes))
-  .child(line("状态", states))
-  .child(line("按钮组", row().child(align_group).child(mark_group)))
+  .child(line(cx.app(), "样式", filled))
+  .child(line(cx.app(), "描边", outlined))
+  .child(line(cx.app(), "尺寸", sizes))
+  .child(line(cx.app(), "状态", states))
+  .child(
+    line(
+      cx.app(),
+      "按钮组",
+      row(cx.app()).child(align_group).child(mark_group),
+    ),
+  )
+  .child(
+    line(
+      cx.app(),
+      "切换",
+      row(cx.app()).child(view_group).child(toggle_group),
+    ),
+  )
+  .child(line(cx.app(), "分体", splits))
 }
 
 ///|
@@ -323,6 +481,7 @@ fn KitGallery::form(self : KitGallery, cx : @ui.Context[KitGallery]) -> @ui.Div 
       @kit.Switch::new("locked").label("禁用").checked(true).disabled(true),
     )
   let volume = @kit.h_flex()
+    .flex_row_dir(cx.app())
     .gap(12.0)
     .child(caption("音量"))
     .child(
@@ -351,6 +510,7 @@ fn KitGallery::form(self : KitGallery, cx : @ui.Context[KitGallery]) -> @ui.Div 
   )
   .child(
     @kit.h_flex()
+    .flex_row_dir(cx.app())
     .items_start()
     .gap(24.0)
     .child(checks.flex_1())
@@ -360,6 +520,7 @@ fn KitGallery::form(self : KitGallery, cx : @ui.Context[KitGallery]) -> @ui.Div 
   .child(volume)
   .child(
     @kit.h_flex()
+    .flex_row_dir(cx.app())
     .gap(12.0)
     .child(caption("输入框"))
     .child(
@@ -385,7 +546,7 @@ fn KitGallery::display(
     .font_weight(600)
     .child(letter)
   }
-  let badges = row()
+  let badges = row(cx.app())
     .gap(20.0)
     .child(
       @kit.Badge::new()
@@ -400,7 +561,7 @@ fn KitGallery::display(
       .color(c.success)
       .child(avatar("张", "emerald-500")),
     )
-  let tags = row()
+  let tags = row(cx.app())
     .child(@kit.Tag::new().primary().child("主要"))
     .child(@kit.Tag::new().child("次要"))
     .child(@kit.Tag::new().danger().child("危险"))
@@ -408,13 +569,20 @@ fn KitGallery::display(
     .child(@kit.Tag::new().color("blue").child("蓝色"))
     .child(@kit.Tag::new().color("amber").child("琥珀"))
     .child(@kit.Tag::new().color("rose").small().child("小号"))
-  let keys = row()
+    .child(@kit.Tag::new().primary().rounded_full().child("胶囊"))
+    .child(
+      @kit.Tag::new()
+      .custom(c.accent, c.accent_foreground, c.ring)
+      .child("自定义"),
+    )
+  let keys = row(cx.app())
     .child(@kit.Kbd::parse("cmd-shift-p"))
     .child(@kit.Kbd::parse("cmd-k").outline())
     .child(@kit.Kbd::parse("enter"))
     .child(@kit.Kbd::parse("alt-left"))
     .child(@kit.Kbd::label("⌘1–9"))
   let progress = @kit.h_flex()
+    .flex_row_dir(cx.app())
     .gap(12.0)
     .child(caption("进度"))
     .child(
@@ -447,12 +615,14 @@ fn KitGallery::display(
       ),
     )
   let loading = @kit.h_flex()
+    .flex_row_dir(cx.app())
     .gap(12.0)
     .child(caption("加载"))
     .child(@kit.Spinner::new())
     .child(@kit.Spinner::new().large().color(c.primary))
     .child(
       @kit.h_flex()
+      .flex_row_dir(cx.app())
       .flex_1()
       .gap(10.0)
       .child(
@@ -475,9 +645,21 @@ fn KitGallery::display(
   section(
     "展示", "角标、标签、快捷键、分隔线、进度条、骨架屏",
   )
-  .child(line("角标", badges))
-  .child(line("标签", tags))
-  .child(line("快捷键", keys))
+  .child(line(cx.app(), "角标", badges))
+  .child(line(cx.app(), "标签", tags))
+  .child(line(cx.app(), "快捷键", keys))
+  .child(
+    line(
+      cx.app(),
+      "文字",
+      row(cx.app())
+      .child(@kit.Label::new("项目名称").secondary("副文字"))
+      .child(@kit.Separator::vertical().refine(d => d.h(16.0)))
+      .child(@kit.Label::new("Hello World").highlights("o w"))
+      .child(@kit.Separator::vertical().refine(d => d.h(16.0)))
+      .child(@kit.Label::new("hunter2").masked(true)),
+    ),
+  )
   .child(@kit.Separator::horizontal().label("分隔线"))
   .child(progress)
   .child(@kit.Separator::horizontal().dashed())
@@ -506,7 +688,7 @@ fn KitGallery::alerts(
       @kit.Alert::error("error", "连接失败：请检查网络后重试。")
       .title("出错了")
       .on_close(
-        cx.handler((this, _, cx) => {
+        cx.listener((this, _, _, cx) => {
           this.alert_visible = false
           cx.notify()
         }),
@@ -581,50 +763,108 @@ fn KitGallery::disclosure(
       )
       .child(
         @kit.h_flex()
+        .flex_row_dir(cx.app())
         .gap(8.0)
         .child(@kit.Button::new("pop-ok").label("好的").primary().small())
         .child(@kit.Button::new("pop-later").label("稍后").small()),
       )
       .into_any()
     })
+  // 单选：展开一项时别的项合上；标题带图标，鼠标放上去标题行变色
   let accordion = @kit.Accordion::new("faq")
-    .item(
-      "组件库从哪里来？", "移植自 gpui-kit（longbridge），外观和配色和它一致。",
-    )
-    .item(
-      "支持深色主题吗？", "支持。右上角的开关切换浅色、深色，也可以跟随系统外观。",
-    )
-    .item(
-      "能用键盘操作吗？", "Tab 切换焦点，回车、空格、方向键操作控件。",
-    )
-    .open(self.open)
-    .on_toggle((index, open, _, app) => {
+    .item(item => {
+      item
+      .icon(Info)
+      .title("组件库从哪里来？")
+      .open(self.open.contains(0))
+      .hover(style => style.text_color(@kit.Theme::global().colors.primary))
+      .child(
+        "移植自 gpui-kit（longbridge），外观和配色和它一致。",
+      )
+    })
+    .item(item => {
+      item
+      .icon(Eye)
+      .title("支持深色主题吗？")
+      .open(self.open.contains(1))
+      .hover(style => style.text_color(@kit.Theme::global().colors.primary))
+      .child(
+        "支持。右上角的开关切换浅色、深色，也可以跟随系统外观。",
+      )
+    })
+    .item(item => {
+      item
+      .icon(Command)
+      .title("能用键盘操作吗？")
+      .open(self.open.contains(2))
+      .hover(style => style.text_color(@kit.Theme::global().colors.primary))
+      .child("Tab 切换焦点，回车、空格、方向键操作控件。")
+    })
+    .on_toggle_click((indices, _, app) => {
       entity.update(app, (this, cx) => {
-        this.open = if open {
-          [..this.open, index]
-        } else {
-          this.open.filter(i => i != index)
-        }
+        this.open = indices
         cx.notify()
       })
     })
-  section("折叠面板和弹出框", "展开按主题的动画节奏过渡")
-  .child(row().child(popover))
+  // 多选、小号、没有边框；第三项禁用
+  let multi = @kit.Accordion::new("faq-multi")
+    .multiple(true)
+    .bordered(false)
+    .small()
+    .item(item => {
+      item
+      .title("可以同时展开")
+      .open(self.open_multi.contains(0))
+      .child("多选模式下点一项不会合上别的项。")
+    })
+    .item(item => {
+      item
+      .title("没有边框")
+      .open(self.open_multi.contains(1))
+      .child("各项之间只剩分隔线。")
+    })
+    .item(item => {
+      item
+      .title("禁用的项")
+      .disabled(true)
+      .open(self.open_multi.contains(2))
+      .child("禁用的项点不动，也没有箭头。")
+    })
+    .on_toggle_click((indices, _, app) => {
+      entity.update(app, (this, cx) => {
+        this.open_multi = indices
+        cx.notify()
+      })
+    })
+  section("折叠面板和弹出框", "展开按主题的弹簧过渡")
+  .child(row(cx.app()).child(popover))
   .child(accordion)
+  .child(multi)
 }
 
 ///|
 pub impl @ui.Render for KitGallery with fn render(self, _window, cx) {
   let theme = @kit.Theme::global()
   let c = theme.colors
+  let entity = cx.entity()
+  let pages = @kit.TabBar::new("gallery-pages")
+    .underline()
+    .children(page_titles.map(title => @kit.Tab::new(title)))
+    .selected_index(self.page)
+    .on_click((index, _, app) => {
+      entity.update(app, (this, cx) => this.set_page(index, cx))
+    })
   let header = @kit.h_flex()
+    .flex_row_dir(cx.app())
     .justify_between()
+    .gap(16.0)
     .px(20.0)
     .py(12.0)
     .border_b(1.0)
     .border_color(c.border)
     .child(
       @kit.v_flex()
+      .flex_none()
       .child(
         @ui.div()
         .text_size(@kit.rem(1.25))
@@ -634,9 +874,10 @@ pub impl @ui.Render for KitGallery with fn render(self, _window, cx) {
       .child(
         @ui.div()
         .text_color(c.muted_foreground)
-        .child("移植自 gpui-kit 的主题和基础组件"),
+        .child("移植自 gpui-kit 的主题和组件"),
       ),
     )
+    .child(pages)
     .child(
       @kit.Switch::new("dark")
       .label("深色主题")
@@ -646,20 +887,39 @@ pub impl @ui.Render for KitGallery with fn render(self, _window, cx) {
         cx.listener((this, dark : Bool, _, cx) => this.set_dark(dark, cx)),
       ),
     )
-  let left = @kit.v_flex()
-    .flex_1()
-    .min_w(0.0)
-    .gap(16.0)
-    .child(self.buttons(cx))
-    .child(self.form(cx))
-    .child(self.tab_bars(cx))
-  let right = @kit.v_flex()
-    .flex_1()
-    .min_w(0.0)
-    .gap(16.0)
-    .child(self.display(cx))
-    .child(self.alerts(cx))
-    .child(self.disclosure(cx))
+  let content : @ui.AnyElement = match self.page {
+    1 => @ui.view(self.tabs_page)
+    2 => @ui.view(self.overlay_page)
+    3 => @ui.div().p(16.0).child(@ui.view(self.dialog_page)).into_any()
+    4 => @ui.view(self.menu_page)
+    5 => @ui.view(self.select_page)
+    6 => @ui.view(self.combobox_page)
+    7 => @ui.div().p(16.0).child(@ui.view(self.table_page)).into_any()
+    _ => {
+      let left = @kit.v_flex()
+        .flex_1()
+        .min_w(0.0)
+        .gap(16.0)
+        .child(self.buttons(cx))
+        .child(self.form(cx))
+        .child(self.tab_bars(cx))
+      let right = @kit.v_flex()
+        .flex_1()
+        .min_w(0.0)
+        .gap(16.0)
+        .child(self.display(cx))
+        .child(self.alerts(cx))
+        .child(self.disclosure(cx))
+      @kit.h_flex()
+      .flex_row_dir(cx.app())
+      .items_start()
+      .gap(16.0)
+      .p(16.0)
+      .child(left)
+      .child(right)
+      .into_any()
+    }
+  }
   @kit.v_flex()
   .size_full()
   .bg(c.background)
@@ -672,9 +932,8 @@ pub impl @ui.Render for KitGallery with fn render(self, _window, cx) {
     .flex_1()
     .min_h(0.0)
     .overflow_y_scroll(self.scroll)
-    .child(
-      @kit.h_flex().items_start().gap(16.0).p(16.0).child(left).child(right),
-    ),
+    // 演示页的根元素多用 `size_full`：放进高度随内容的容器里，按内容算高
+    .child(@ui.div().w_full().child(content)),
   )
   .into_any()
 }

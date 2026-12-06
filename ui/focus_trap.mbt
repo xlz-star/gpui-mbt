@@ -135,13 +135,6 @@ pub fn Window::active_focus_trap(self : Window) -> FocusHandle? {
 }
 
 ///|
-/// 陷阱 `node` 里的停靠点，按 Tab 顺序（含推迟绘制的元素里的）。
-fn Window::trap_tab_stops(self : Window, node : Int32) -> Array[Int32] {
-  let members = self.focus_ids_within(node)
-  self.tab_stops.filter(id => members.contains(id))
-}
-
-///|
 /// 陷阱出现时把焦点移进去：初始焦点句柄在陷阱里就用它，否则第一个停靠点，
 /// 都没有就是容器自己。
 fn Window::focus_into_trap(
@@ -152,9 +145,10 @@ fn Window::focus_into_trap(
   let members = self.focus_ids_within(node)
   let target = match trap.initial {
     Some(initial) if members.contains(initial.id) => initial.id
+    // 陷阱里按 Tab 顺序的第一个停靠点（含推迟绘制的元素里的）
     _ =>
-      match self.tab_stops.search_by(id => members.contains(id)) {
-        Some(i) => self.tab_stops[i]
+      match self.tab_stops.next(None, accept=id => members.contains(id)) {
+        Some(id) => id
         None => trap.handle.id
       }
   }

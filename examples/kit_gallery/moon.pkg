@@ -1,4 +1,5 @@
 import {
+  "xlz-star/gpui-mbt/icons",
   "xlz-star/gpui-mbt/kit",
   "xlz-star/gpui-mbt/scene",
   "xlz-star/gpui-mbt/ui",

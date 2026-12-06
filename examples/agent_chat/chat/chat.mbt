@@ -1469,11 +1469,12 @@ pub impl @ui.Render for Chat with fn render(self, window, cx) {
       cx.handler((this, window, cx) => this.paste_media(window, cx)),
     )
     .on_drop(
-      cx.listener((this, event : @ui.DropEvent, _, cx) => {
-        this.attach(event.paths, cx)
+      @ui.external_paths,
+      cx.listener((this, dropped : @ui.ExternalPaths, _, cx) => {
+        this.attach(dropped.paths, cx)
       }),
     )
-    .drag_over(s => s.bg(surface_hover))
+    .drag_over(@ui.external_paths, (s, _, _, _) => s.bg(surface_hover))
     .on_action(send_action, cx.handler((this, _, cx) => this.send(cx)))
     .on_action(steer_action, cx.handler((this, _, cx) => this.steer_input(cx)))
     .on_action(menu_up, cx.handler((this, _, cx) => this.move_menu(-1, cx)))

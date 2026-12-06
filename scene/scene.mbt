@@ -111,6 +111,46 @@ pub fn MonochromeSprite::new(
 }
 
 ///|
+/// 路径精灵：和单色精灵一样按图集里的覆盖率绘制，但用背景（可以是渐变）着色。
+/// 纯色路径不用它，直接用 `MonochromeSprite`，和文字合批。
+///
+/// `bounds` 是图集图块（路径光栅化出来的整像素包围盒）在局部坐标里的位置，与
+/// `tile` 尺寸一致，按 1:1 纹素对齐采样；有变换时双线性采样。`gradient_bounds`
+/// 是渐变用的包围盒：路径几何（含描边）的精确浮点包围盒，对应 GPUI 里路径的
+/// 包围盒，不随光栅化取整，渐变的 0% 和 100% 就落在几何的边上。
+#derive(Eq, Debug)
+pub(all) struct PathSprite {
+  bounds : Bounds
+  gradient_bounds : Bounds
+  content_mask : ContentMask
+  background : Background
+  tile : AtlasTile
+  /// 同 `Quad::transform`
+  transform : Transform
+  /// 同 `Quad::clip`
+  clip : ContentMask
+}
+
+///|
+pub fn PathSprite::new(
+  bounds : Bounds,
+  gradient_bounds : Bounds,
+  background : Background,
+  tile : AtlasTile,
+  content_mask~ : ContentMask = unmasked,
+) -> PathSprite {
+  {
+    bounds,
+    gradient_bounds,
+    content_mask,
+    background,
+    tile,
+    transform: Transform::identity(),
+    clip: unmasked,
+  }
+}
+
+///|
 /// 彩色精灵：直接画出图集彩色页里的 RGBA 图像（emoji 等），不着色。
 /// `bounds` 与 `tile` 尺寸一致，按 1:1 纹素对齐采样；有变换时双线性采样。
 #derive(Eq, Debug)
@@ -150,6 +190,9 @@ pub(all) enum PrimitiveKind {
   Quad
   /// 参数是精灵所用的图集页；不同页的精灵不能合批。
   MonochromeSprite(Int32)
+  /// 参数是路径精灵所用的图集页（单色页）；不同页的精灵不能合批，也不和
+  /// 单色精灵合批。
+  PathSprite(Int32)
   /// 参数是所用的图集彩色页。
   PolychromeSprite(Int32)
   /// 参数是图片编号；每张图片一张纹理，不同图片不能合批。
@@ -175,6 +218,7 @@ struct Scene {
   quads : Array[Quad]
   shadows : Array[Shadow]
   sprites : Array[MonochromeSprite]
+  path_sprites : Array[PathSprite]
   polychrome_sprites : Array[PolychromeSprite]
   images : Array[ImageSprite]
   batches : Array[PrimitiveBatch]
@@ -192,6 +236,7 @@ pub fn Scene::new() -> Scene {
     shadows: [],
     sprites: [],
     polychrome_sprites: [],
+    path_sprites: [],
     images: [],
     batches: [],
     opacity: 1.0,
@@ -207,6 +252,7 @@ pub fn Scene::clear(self : Scene) -> Unit {
   self.quads.clear()
   self.shadows.clear()
   self.sprites.clear()
+  self.path_sprites.clear()
   self.polychrome_sprites.clear()
   self.images.clear()
   self.batches.clear()
@@ -358,6 +404,28 @@ pub fn Scene::insert_sprite(self : Scene, sprite : MonochromeSprite) -> Unit {
 }
 
 ///|
+/// 追加一个路径精灵，背景的不透明度乘上当前不透明度、记下当前变换；完全看不见
+/// 的直接丢弃。
+pub fn Scene::insert_path_sprite(self : Scene, sprite : PathSprite) -> Unit {
+  if self.culled(sprite.bounds, sprite.content_mask) {
+    return
+  }
+  self.push_batch(PathSprite(sprite.tile.page), self.path_sprites.length())
+  self.path_sprites.push(
+    if self.opacity < 1.0 || !self.stamped(sprite.transform, sprite.clip) {
+      {
+        ..sprite,
+        background: sprite.background.opacity(self.opacity),
+        transform: self.transform,
+        clip: self.clip,
+      }
+    } else {
+      sprite
+    },
+  )
+}
+
+///|
 /// 追加一个彩色精灵，不透明度乘上当前不透明度、记下当前变换；完全看不见的
 /// 直接丢弃。
 pub fn Scene::insert_polychrome_sprite(
@@ -398,6 +466,11 @@ pub fn Scene::shadows(self : Scene) -> ArrayView[Shadow] {
 ///|
 pub fn Scene::sprites(self : Scene) -> ArrayView[MonochromeSprite] {
   self.sprites[:]
+}
+
+///|
+pub fn Scene::path_sprites(self : Scene) -> ArrayView[PathSprite] {
+  self.path_sprites[:]
 }
 
 ///|

@@ -57,7 +57,7 @@ pub fn Window::is_group_hovered(self : Window, name : String) -> Bool {
 pub fn Window::is_group_active(self : Window, name : String) -> Bool {
   match self.group(name) {
     Some((hitbox, global_id)) =>
-      self.is_hovered(hitbox) && self.is_pressed(global_id)
+      self.is_hovered(hitbox) && self.is_activated(global_id)
     None => false
   }
 }

@@ -313,3 +313,77 @@ test "背景：color_space 对纯色无效，opacity 乘所有颜色，is_transp
     ),
   )
 }
+
+///|
+fn path_sprite(x : Float, page : Int32) -> @scene.PathSprite {
+  @scene.PathSprite::new(
+    @scene.Bounds::new(x, 0.0, 4.0, 4.0),
+    @scene.Bounds::new(x + 0.25, 0.5, 3.5, 3.0),
+    sample_gradient(),
+    { page, x: 0, y: 0, width: 4, height: 4, },
+  )
+}
+
+///|
+test "路径精灵：背景乘上场景不透明度，批次按图集页分，不和单色精灵合批" {
+  let scene = @scene.Scene::new()
+  scene.insert_path_sprite(path_sprite(0.0, 0))
+  scene.insert_path_sprite(path_sprite(10.0, 0))
+  scene.insert_path_sprite(path_sprite(20.0, 1))
+  scene.insert_sprite(
+    @scene.MonochromeSprite::new(
+      @scene.Bounds::new(0.0, 0.0, 4.0, 4.0),
+      @scene.rgb(0),
+      { page: 0, x: 0, y: 0, width: 4, height: 4, },
+    ),
+  )
+  let kinds = scene
+    .batches()
+    .iter()
+    .map(b => (b.kind, b.start, b.len))
+    .to_array()
+  assert_eq(kinds, [
+    (@scene.PrimitiveKind::PathSprite(0), 0, 2),
+    (@scene.PrimitiveKind::PathSprite(1), 2, 1),
+    (@scene.PrimitiveKind::MonochromeSprite(0), 0, 1),
+  ])
+  scene.clear()
+  assert_eq(scene.path_sprites().length(), 0)
+  scene.set_opacity(0.5)
+  scene.insert_path_sprite(path_sprite(0.0, 0))
+  assert_eq(scene.path_sprites()[0].background, sample_gradient().opacity(0.5))
+}
+
+///|
+test "路径精灵：被遮罩完全裁掉的丢弃，录制重放原样保留并保持和其它图元的顺序" {
+  let scene = @scene.Scene::new()
+  let mask = @scene.ContentMask::new(@scene.Bounds::new(100.0, 100.0, 5.0, 5.0))
+  scene.insert_path_sprite({ ..path_sprite(0.0, 0), content_mask: mask, })
+  assert_eq(scene.path_sprites().length(), 0)
+  let mark = scene.mark()
+  scene.set_opacity(0.5)
+  scene.insert_path_sprite(path_sprite(0.0, 0))
+  scene.insert_quad(red_quad(10.0))
+  scene.insert_path_sprite(path_sprite(20.0, 0))
+  let recording = scene.record_since(mark)
+  let replayed = @scene.Scene::new()
+  replayed.insert_path_sprite(path_sprite(30.0, 0))
+  replayed.replay(recording)
+  assert_eq(replayed.path_sprites().length(), 3)
+  assert_eq(replayed.path_sprites()[1], scene.path_sprites()[0])
+  assert_eq(replayed.path_sprites()[2], scene.path_sprites()[1])
+  assert_eq(
+    replayed.path_sprites()[1].background,
+    sample_gradient().opacity(0.5),
+  )
+  let kinds = replayed
+    .batches()
+    .iter()
+    .map(b => (b.kind, b.start, b.len))
+    .to_array()
+  assert_eq(kinds, [
+    (@scene.PrimitiveKind::PathSprite(0), 0, 2),
+    (@scene.PrimitiveKind::Quad, 0, 1),
+    (@scene.PrimitiveKind::PathSprite(0), 2, 1),
+  ])
+}

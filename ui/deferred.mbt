@@ -5,6 +5,11 @@
 // 推迟的元素按优先级排序（`Deferred::with_priority`）：优先级小的先预绘制、先
 // 绘制，所以在下面；同优先级按登记顺序。预绘制和绘制用同一个顺序，所以命中
 // 区域的上下层、鼠标事件的冒泡顺序、Tab 顺序都和画出来的上下层一致。
+//
+// 推迟的元素继承原位置的文字样式（GPUI 的 `text_style_stack` 随推迟元素一起记下）：
+// 预绘制时还原布局阶段继承到的样式栈顶，绘制时还原原位置已压进栈的文字颜色（祖先设的、
+// 悬停等状态样式改的），所以文字颜色、字体、字号、字重、行高、对齐都和画在原位置时
+// 一样，不用在推迟的内容上重设。
 
 ///|
 /// 推迟预绘制和绘制的元素，`Deferred` 预绘制时登记。
@@ -27,6 +32,12 @@ priv struct DeferredDraw {
   priority : Int32
   /// 已经预绘制过
   mut processed : Bool
+  /// 原位置继承到的文字样式（布局阶段的文字样式栈顶），推迟预绘制、绘制时压回
+  /// 栈里，`Window::text_style` 和在原位置时一样（GPUI 的 `text_style_stack`）
+  text : ResolvedText
+  /// 原位置绘制时已压进栈的文字颜色（状态样式、祖先设的），见
+  /// `Window::inherited_text_color`；`Deferred` 绘制时记下，推迟绘制时还原
+  mut paint_colors : Array[@scene.Rgba]
   /// 原位置的键盘分发节点，推迟绘制的内容挂在它下面
   mut dispatch_parent : Int32
 }
@@ -98,6 +109,8 @@ pub impl Element for Deferred with fn prepaint(self, bounds, window) {
     view: window.current_view,
     transform: window.transform,
     parent: window.parent_bounds.last(),
+    text: window.text_style(),
+    paint_colors: [],
     priority,
     processed: false,
     dispatch_parent: 0,
@@ -107,7 +120,10 @@ pub impl Element for Deferred with fn prepaint(self, bounds, window) {
 ///|
 pub impl Element for Deferred with fn paint(self, _bounds, window) {
   if self.index >= 0 {
-    window.deferred_draws[self.index].dispatch_parent = window.dispatch_current
+    let draw = window.deferred_draws[self.index]
+    draw.dispatch_parent = window.dispatch_current
+    // 绘制阶段已经压进栈的文字颜色（状态样式、祖先自己设的）：推迟绘制时还原
+    draw.paint_colors = window.paint_text_colors.copy()
   }
 }
 
@@ -158,9 +174,12 @@ fn Window::prepaint_deferred(self : Window) -> Unit {
       self.parent_bounds.push(parent)
     }
     draw.child.bounds = draw.bounds
+    // 原位置继承到的文字样式：预绘制时 `Window::text_style` 和在原位置时一样
+    self.text_styles.push(draw.text)
     self.with_absolute_transform(draw.transform, () => {
       draw.child.element.prepaint(draw.bounds, self)
     })
+    self.text_styles.pop() |> ignore
   }
   self.parent_bounds.clear()
   self.deferred_floor = None
@@ -177,7 +196,16 @@ fn Window::paint_deferred(self : Window) -> Unit {
     self.enter_element_path(draw.element_ids)
     self.current_view = draw.view
     self.dispatch_current = draw.dispatch_parent
+    // 还原原位置的文字样式和绘制阶段的文字颜色栈：推迟绘制的内容继承祖先的
+    // 文字颜色（包括悬停等状态样式改的），和画在原位置时一样
+    self.text_styles.push(draw.text)
+    self.paint_text_colors.clear()
+    for color in draw.paint_colors {
+      self.paint_text_colors.push(color)
+    }
     self.with_absolute_transform(draw.transform, () => draw.child.paint(self))
+    self.paint_text_colors.clear()
+    self.text_styles.pop() |> ignore
   }
   self.element_ids.clear()
   self.current_view = -1

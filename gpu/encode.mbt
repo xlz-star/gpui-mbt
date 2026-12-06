@@ -14,6 +14,10 @@ const SHADOW_STRIDE : Int32 = 160
 const SPRITE_STRIDE : Int32 = 144
 
 ///|
+/// 单个路径精灵实例在 storage buffer 中的字节数：12 个 vec4<f32>。
+const PATH_SPRITE_STRIDE : Int32 = 192
+
+///|
 /// 单个彩色精灵实例在 storage buffer 中的字节数：9 个 vec4<f32>。
 const POLY_SPRITE_STRIDE : Int32 = 144
 
@@ -146,6 +150,22 @@ fn encode_sprites(
     write_bounds(out, sprite.bounds)
     write_mask(out, sprite.content_mask)
     write_color(out, sprite.color)
+    write_tile(out, sprite.tile)
+    write_placement(out, sprite.transform, sprite.clip)
+  }
+}
+
+///|
+/// 按 `shaders.mbt` 中 `struct PathSprite` 的布局写入。
+fn encode_path_sprites(
+  out : @buffer.Buffer,
+  sprites : ArrayView[@scene.PathSprite],
+) -> Unit {
+  for sprite in sprites {
+    write_bounds(out, sprite.bounds)
+    write_mask(out, sprite.content_mask)
+    write_background(out, sprite.background)
+    write_bounds(out, sprite.gradient_bounds)
     write_tile(out, sprite.tile)
     write_placement(out, sprite.transform, sprite.clip)
   }

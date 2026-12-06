@@ -29,41 +29,42 @@ pub type MouseListener = (MouseEvent, DispatchPhase, Window, App) -> Unit
 priv struct DispatchNode {
   parent : Int32
   focus_id : Int32?
-  context : String?
+  context : KeyContext?
   key_down : Array[(KeyDownEvent, Window, App) -> Unit]
   actions : Array[(Action, (Window, App) -> Unit)]
   capture_actions : Array[(Action, (Window, App) -> Unit)]
+  /// 节点的焦点句柄，`focus_id` 就是它的编号
+  focus : FocusHandle?
+  /// 元素上登记的焦点监听者，见 `Div::on_focus`
+  focus_listeners : Array[FocusNodeListener]
   /// 焦点陷阱：容器的分发节点带着它，见 `Div::focus_trap`
   trap : FocusTrap?
 }
 
 ///|
-/// 正在拖动的元素，见 `Div::on_drag`。
-priv struct Dragging {
-  /// 全局元素编号
-  id : String
-  /// 按下的位置
-  start : Point
-  /// 拖动期间一直显示的光标（鼠标可能移出元素）
-  cursor : CursorStyle?
-}
-
-///|
-fn Window::begin_interaction_frame(self : Window) -> Unit {
-  self.hitboxes.clear()
-  self.drop_listeners.clear()
-  self.mouse_listeners.clear()
-  self.dispatch_nodes.clear()
-  // 根节点：没有元素获得焦点时，按键从这里开始分发
-  self.dispatch_nodes.push({
+/// 键盘分发树的根节点：没有元素获得焦点时，按键从这里开始分发。
+fn root_dispatch_node() -> DispatchNode {
+  {
     parent: -1,
     focus_id: None,
     context: None,
     key_down: [],
     actions: [],
     capture_actions: [],
+    focus: None,
+    focus_listeners: [],
     trap: None,
-  })
+  }
+}
+
+///|
+fn Window::begin_interaction_frame(self : Window) -> Unit {
+  self.hitboxes.clear()
+  self.mouse_listeners.clear()
+  // 本帧的分发树建在 `next_dispatch_nodes` 里，上一次画出来的 `dispatch_nodes`
+  // 一直可读，画完才交换
+  self.next_dispatch_nodes.clear()
+  self.next_dispatch_nodes.push(root_dispatch_node())
   self.dispatch_current = 0
   self.tab_stops.clear()
   self.element_ids.clear()
@@ -76,6 +77,10 @@ fn Window::begin_interaction_frame(self : Window) -> Unit {
 
 ///|
 fn Window::end_interaction_frame(self : Window) -> Unit {
+  // 本帧建好的分发树成为“上一次画出来的”；下面的焦点陷阱、焦点事件都按它算
+  let tree = self.dispatch_nodes
+  self.dispatch_nodes = self.next_dispatch_nodes
+  self.next_dispatch_nodes = tree
   let rendered = self.rendered_views
   self.rendered_views = self.next_rendered_views
   self.next_rendered_views = rendered
@@ -87,6 +92,8 @@ fn Window::end_interaction_frame(self : Window) -> Unit {
   self.next_element_states = states
   // 焦点陷阱本帧的出现和消失：此时分发树是本帧的
   self.update_focus_traps()
+  // 焦点事件：焦点陷阱先挪过焦点的话，这一帧就一起算
+  self.dispatch_focus_events()
 }
 
 // ---- 重绘调度 ----
@@ -209,6 +216,19 @@ fn Window::is_pressed(self : Window, global_id : String) -> Bool {
   self.pressed.contains(global_id)
 }
 
+///|
+/// 元素进入按下样式生效的状态，和 `press` 分开：按下的默认动作被阻止时元素照样
+/// 算按下（点击照常），只是不画按下样式。
+fn Window::activate(self : Window, global_id : String, view : Int32) -> Unit {
+  self.activated.set(global_id, view)
+  self.redraw_view(view)
+}
+
+///|
+fn Window::is_activated(self : Window, global_id : String) -> Bool {
+  self.activated.contains(global_id)
+}
+
 // ---- 命中测试 ----
 
 ///|
@@ -308,11 +328,11 @@ fn Window::update_hover(self : Window) -> Unit {
 }
 
 ///|
-/// 鼠标下应显示的光标：拖动期间是被拖动元素的光标，否则由最上层设置了
-/// 光标样式的命中区域决定。
+/// 鼠标下应显示的光标：拖动期间是被拖动元素的光标（没有设置就是箭头，元素自己的
+/// 光标不生效），否则由最上层设置了光标样式的命中区域决定。
 pub fn Window::cursor_style(self : Window) -> CursorStyle {
-  if self.dragging is Some({ cursor: Some(cursor), .. }) {
-    return cursor
+  if self.app.active_drag is Some(drag) {
+    return drag.cursor_style.unwrap_or(Arrow)
   }
   for i = self.hitboxes.length() - 1; i >= 0; i = i - 1 {
     let hitbox = self.hitboxes[i]
@@ -366,7 +386,7 @@ pub fn Window::dispatch_mouse_event(self : Window, event : MouseEvent) -> Unit {
     self.mouse_position = Some(event.position())
     self.update_hover()
     self.propagate = true
-    self.focus_taken = false
+    self.default_prevented = false
     if event is Down(e) {
       self.count_click(e)
       self.set_input_modality(false)
@@ -384,14 +404,21 @@ pub fn Window::dispatch_mouse_event(self : Window, event : MouseEvent) -> Unit {
     }
     // 松开时按下的元素都离开按下状态，所在的视图重画（按下时在 `press` 里重画）
     if event is Up(e) {
-      // 被拖动的元素这一帧没画出来时，松开后也要结束拖动
+      // 没起动的拖动作废：之后移动再远也不会开始
       if e.button is Left {
-        self.dragging = None
+        self.pending_drag.clear()
       }
-      for _, view in self.pressed {
-        self.redraw_view(view)
+      self.release_presses()
+    }
+    // 拖动期间：移动让窗口重绘，预览跟着鼠标；松开结束拖动（放下的元素在冒泡阶段
+    // 已经取走了载荷）
+    if self.app.has_active_drag() {
+      if event is Move(_) {
+        self.refresh()
+      } else if event is Up(_) {
+        self.app.end_active_drag() |> ignore
+        self.refresh()
       }
-      self.pressed.clear()
     }
   })
 }
@@ -406,78 +433,59 @@ pub fn Window::mouse_exited(self : Window) -> Unit {
 // ---- 文件拖放 ----
 
 ///|
-/// 文件放下的监听者，见 `Window::on_file_drop`。
-priv struct DropListener {
-  /// 登记它的元素的命中区域
-  hitbox : Int32
-  handler : (DropEvent, Window, App) -> Unit
+/// 松开鼠标：按下的元素都离开按下状态，所在的视图重画（按下时在 `press` 里重画）。
+fn Window::release_presses(self : Window) -> Unit {
+  for _, view in self.pressed {
+    self.redraw_view(view)
+  }
+  self.pressed.clear()
+  for _, view in self.activated {
+    self.redraw_view(view)
+  }
+  self.activated.clear()
 }
 
 ///|
-/// 登记文件放下的监听者：文件放在 `hitbox` 上，而且 `hitbox` 是鼠标下最内层登记了
-/// 监听者的命中区域时调用。应在绘制阶段调用。
-pub fn Window::on_file_drop(
-  self : Window,
-  hitbox : HitboxId,
-  handler : (DropEvent, Window, App) -> Unit,
-) -> Unit {
-  self.drop_listeners.push({ hitbox: hitbox.0, handler, })
-}
-
-///|
-/// 正在把文件拖在窗口上方（`Entered` 之后、`Submit` 或 `Exited` 之前）。
-/// 这期间 `Div::hover` 的样式不生效，改用 `Div::drag_over`。
-pub fn Window::is_file_dragging(self : Window) -> Bool {
-  self.file_drag is Some(_)
-}
-
-///|
-/// 正在拖进窗口的文件路径；没有在拖文件时为 `None`。用来在窗口上显示“松开以
-/// 添加 N 个文件”这样的提示。
-pub fn Window::dragged_files(self : Window) -> Array[String]? {
-  self.file_drag
-}
-
-///|
-/// 分发系统拖进来的文件。拖动期间鼠标事件不再送到窗口，所以位置取自拖放事件：
-/// 它同时更新 `mouse_position` 和悬停状态，`Div::drag_over` 因此跟着文件走。
-/// 放下时交给鼠标下最内层登记了 `Div::on_drop` 的元素，外层的收不到；鼠标下
-/// 没有这样的元素时丢弃。拖进、放下和离开会让窗口整体重绘（提示可能出现在
-/// 任何地方）。
+/// 分发系统拖进来的文件（与 GPUI 一样，是一次 `ExternalPaths` 类型的拖动）：拖进
+/// 窗口时登记成正在进行的拖动，之后的位置、放下都走鼠标移动、松开的分发，所以
+/// 元素用 `Div::on_drop(external_paths, ..)`、`Div::drag_over(external_paths, ..)`
+/// 接收，悬停样式在拖动期间不生效，放下时交给鼠标下最上层、登记了
+/// 的元素。拖进、放下和离开会让窗口整体重绘（提示可能出现在任何地方）。
+///
+/// - `Entered`：已经有拖动（元素的，或上一次还没结束的文件拖动）时不换掉它，
+///   和 GPUI 一样只登记没有拖动的时候；位置照常按一次鼠标移动分发
+/// - `Pending`：不管有没有在拖动，都按一次鼠标移动分发
+/// - `Submit`：按一次左键松开分发；文件拖动正在进行时，载荷换成平台这时送来
+///   的路径（与 GPUI 不同：那里放下事件不带路径）。没有元素接收时载荷也随之作废
+/// - `Exited`：拖动作废。鼠标留在窗口外，所以悬停也一并清掉
 pub fn Window::dispatch_file_drop(self : Window, event : FileDropEvent) -> Unit {
   self.app.update(() => {
     match event {
       Entered(paths~, position~) => {
-        self.file_drag = Some(paths)
-        self.mouse_position = Some(position)
-        self.update_hover()
-        self.refresh()
+        if !self.app.has_active_drag() {
+          self.app.begin_external_drag(paths)
+        }
+        self.dispatch_mouse_event(
+          Move({ position, modifiers: self.modifiers, }),
+        )
       }
       Pending(position~) =>
-        if self.file_drag is Some(_) {
-          self.mouse_position = Some(position)
-          self.update_hover()
-        }
+        self.dispatch_mouse_event(
+          Move({ position, modifiers: self.modifiers, }),
+        )
       Submit(paths~, position~) => {
-        self.file_drag = None
-        self.mouse_position = Some(position)
-        self.update_hover()
-        self.refresh()
-        // 分发过程中不会重绘，监听者列表不会变；拷贝一份以防监听者自己调用 draw
-        let listeners = self.drop_listeners.copy()
-        for id in self.hovered {
-          let handlers = listeners.filter(l => l.hitbox == id)
-          if !handlers.is_empty() {
-            for l in handlers {
-              (l.handler)({ paths, position, }, self, self.app)
-            }
-            break
-          }
+        if self.app.is_external_drag() {
+          external_paths.value = Some({ paths, })
         }
+        self.dispatch_mouse_event(
+          Up({ button: Left, position, modifiers: self.modifiers, }),
+        )
+        // 松开后拖动结束，没有元素接收时载荷随之作废（`dispatch_mouse_event` 已经
+        // 结束了它）；重绘让提示消失
+        self.refresh()
       }
       Exited => {
-        let was_dragging = self.file_drag is Some(_)
-        self.file_drag = None
+        let was_dragging = self.app.end_active_drag()
         self.mouse_position = None
         self.update_hover()
         if was_dragging {
@@ -540,36 +548,57 @@ pub fn Window::blur(self : Window) -> Unit {
 }
 
 ///|
-fn Window::register_tab_stop(self : Window, id : Int32) -> Unit {
-  self.tab_stops.push(id)
+/// 阻止正在分发的事件的默认动作（与 GPUI 的 `Window::prevent_default` 相同）。
+/// 目前的默认动作：可获得焦点的元素（`Div::track_focus`）在鼠标按下时获得焦点，
+/// 外层可获得焦点的元素在内层已经取得焦点后不再抢，元素的按下样式（`Div::active`、
+/// `group_active`）也只在没人阻止时生效。
+///
+/// 鼠标按下的冒泡阶段由内向外分发，同一个元素自己的 `on_mouse_down` 先于它自己
+/// 的获得焦点：元素想按下时不拿焦点（按钮、复选框那样）就在自己的 `on_mouse_down`
+/// 里调用它；里面的元素调用，外层的也不会拿焦点。每个事件开始分发时清掉。
+pub fn Window::prevent_default(self : Window) -> Unit {
+  self.default_prevented = true
 }
 
 ///|
-/// 按 Tab 顺序（绘制顺序）把焦点移到下一个（`reverse` 时为上一个）停靠点。
-/// 焦点在焦点陷阱（`Div::focus_trap`）里时只在这个陷阱里的停靠点之间循环，
-/// 嵌套时是最内层的陷阱；陷阱里没有停靠点时焦点留在容器上。
+/// 正在分发的事件的默认动作是否已经被阻止，见 `Window::prevent_default`。
+pub fn Window::default_prevented(self : Window) -> Bool {
+  self.default_prevented
+}
+
+///|
+/// 按 Tab 顺序把焦点移到下一个（`reverse` 时为上一个）停靠点：先按 `tab_index`
+/// （每个 `Div::tab_group` 里单独数），相同的按绘制顺序，见 `tab_stop.mbt`；
+/// 焦点不在 Tab 顺序里（没有焦点，或焦点元素这一帧没有画出来）时取第一个（最后一个），
+/// 到头了绕回另一头。焦点在不是停靠点的元素（比如容器）上时，从它所在的位置往后找。
+/// 焦点在焦点陷阱（`Div::focus_trap`）里时只在这个陷阱里的停靠点之间循环，顺序
+/// 同上，嵌套时是最内层的陷阱；陷阱里没有停靠点时焦点留在容器上。
 pub fn Window::focus_next(self : Window, reverse~ : Bool = false) -> Unit {
   let trap = self.active_trap_node()
-  let stops = match trap {
-    Some(node) => self.trap_tab_stops(node)
-    None => self.tab_stops
-  }
-  let n = stops.length()
-  guard n > 0 else {
-    if trap is Some(node) && self.dispatch_nodes[node].trap is Some(trap) {
-      self.focus(trap.handle.id)
+  let target = match trap {
+    Some(node) => {
+      let members = self.focus_ids_within(node)
+      let accept = id => members.contains(id)
+      if reverse {
+        self.tab_stops.prev(self.focused, accept~)
+      } else {
+        self.tab_stops.next(self.focused, accept~)
+      }
     }
-    return
+    None =>
+      if reverse {
+        self.tab_stops.prev(self.focused)
+      } else {
+        self.tab_stops.next(self.focused)
+      }
   }
-  let current = match self.focused {
-    Some(id) => stops.search(id)
-    None => None
+  match target {
+    Some(id) => self.focus(id)
+    None =>
+      if trap is Some(node) && self.dispatch_nodes[node].trap is Some(trap) {
+        self.focus(trap.handle.id)
+      }
   }
-  let next = match current {
-    Some(i) => if reverse { (i - 1 + n) % n } else { (i + 1) % n }
-    None => if reverse { n - 1 } else { 0 }
-  }
-  self.focus(stops[next])
 }
 
 // ---- 键盘分发树 ----
@@ -577,28 +606,31 @@ pub fn Window::focus_next(self : Window, reverse~ : Bool = false) -> Unit {
 ///|
 fn Window::push_dispatch_node(
   self : Window,
-  focus_id : Int32?,
-  context : String?,
+  focus : FocusHandle?,
+  context : KeyContext?,
   key_down : Array[(KeyDownEvent, Window, App) -> Unit],
   actions : Array[(Action, (Window, App) -> Unit)],
   capture_actions : Array[(Action, (Window, App) -> Unit)],
+  focus_listeners : Array[FocusNodeListener],
   trap? : FocusTrap,
 ) -> Unit {
-  self.dispatch_nodes.push({
+  self.next_dispatch_nodes.push({
     parent: self.dispatch_current,
-    focus_id,
+    focus_id: focus.map(handle => handle.id),
+    focus,
+    focus_listeners,
     context,
     key_down,
     actions,
     capture_actions,
     trap,
   })
-  self.dispatch_current = self.dispatch_nodes.length() - 1
+  self.dispatch_current = self.next_dispatch_nodes.length() - 1
 }
 
 ///|
 fn Window::pop_dispatch_node(self : Window) -> Unit {
-  self.dispatch_current = self.dispatch_nodes[self.dispatch_current].parent
+  self.dispatch_current = self.next_dispatch_nodes[self.dispatch_current].parent
 }
 
 ///|
@@ -628,65 +660,59 @@ fn Window::dispatch_path_from(self : Window, focus_id : Int32?) -> Array[Int32] 
 }
 
 ///|
-/// 绑定沿 `path`（从内到外）生效时的优先级：上下文所在的元素离路径起点越近
-/// 越高；没有上下文的为 0；上下文不在路径上的为 -1，不生效。
-fn Window::binding_score(
+/// 焦点路径（从内到外）上带按键上下文的节点，按从外到内排好的上下文（GPUI 的
+/// context stack）。
+fn Window::context_stack(
   self : Window,
-  binding : KeyBinding,
   path : Array[Int32],
-) -> Int32 {
-  match binding.context {
-    None => 0
-    Some(context) => {
-      for j, node in path {
-        if has_context(self.dispatch_nodes[node].context, context) {
-          return path.length() - j
-        }
-      }
-      -1
+) -> Array[KeyContext] {
+  let stack = []
+  for i = path.length() - 1; i >= 0; i = i - 1 {
+    if self.dispatch_nodes[path[i]].context is Some(context) {
+      stack.push(context)
     }
+  }
+  stack
+}
+
+///|
+/// 绑定在上下文栈 `stack`（从外到内）下的深度，与 GPUI 的 `Keymap::binding_enabled`
+/// 相同：没有上下文的绑定算在最深处，深度是 `stack.length()`，所以压过所有有上下文
+/// 的绑定；有上下文的取谓词生效的最深层数（`KeyBindingContextPredicate::depth_of`）；
+/// 栈里没有哪一层满足谓词时不生效，返回 -1。深度相同的，后登记的优先。
+fn binding_depth(binding : KeyBinding, stack : Array[KeyContext]) -> Int32 {
+  match binding.context_predicate {
+    None => stack.length()
+    Some(predicate) =>
+      match predicate.depth_of(stack) {
+        Some(depth) => depth
+        None => -1
+      }
   }
 }
 
 ///|
-/// 与按键匹配的绑定的动作，按优先级排好：上下文所在的元素越靠近焦点越优先，
-/// 同等时后登记的优先；没有上下文的绑定优先级最低，上下文不在焦点路径上的
-/// 绑定不算。
+/// 与按键匹配的绑定的动作，按优先级排好：深度（`binding_depth`）大的优先，同等时
+/// 后登记的优先，没有上下文的绑定算在最深处；上下文不在焦点路径上的绑定不算。
+/// 绑到 `no_action()` 的绑定不分发，还盖住优先级排在它后面的绑定，见
+/// `resolve_bindings`。
 fn Window::matching_actions(
   self : Window,
   keystroke : Keystroke,
   path : Array[Int32],
 ) -> Array[Action] {
-  let found : Array[(Int32, Int32, Action)] = []
-  for i, binding in self.app.bindings {
-    if !binding.keystroke.matches(keystroke) {
-      continue
-    }
-    let score = self.binding_score(binding, path)
-    if score >= 0 {
-      found.push((score, i, binding.action))
-    }
-  }
-  found.sort_by((a, b) => {
-    if a.0 != b.0 {
-      b.0.compare(a.0)
-    } else {
-      b.1.compare(a.1)
-    }
-  })
-  found.map(entry => entry.2)
-}
-
-///|
-/// 元素的按键上下文（可以有多个，用空格隔开）里有没有 `wanted`。
-fn has_context(context : String?, wanted : String) -> Bool {
-  guard context is Some(context) else { return false }
-  context == wanted || context.split(" ").any(word => word == wanted)
+  let stack = self.context_stack(path)
+  resolve_bindings(self.app.bindings, keystroke, binding => {
+    binding_depth(binding, stack)
+  }).map(binding => binding.action)
 }
 
 ///|
 /// 在焦点路径（从焦点到根）上分发动作：先从外向内调用 `capture_action`，有人
-/// 停止传递就算处理掉；再从内向外交给第一个用 `on_action` 注册了它的元素。
+/// 停止传递就算处理掉；再从内向外调用用 `on_action` 注册了它的元素，默认第一个
+/// 处理就停；处理函数里调用 `Window::propagate` 则继续交给更外层（同一个元素上
+/// 后面登记的也算）。返回是否有人处理：所有处理函数都选择继续传递时没有人
+/// 处理，返回 `false`。
 fn Window::dispatch_action_on_path(
   self : Window,
   action : Action,
@@ -706,12 +732,26 @@ fn Window::dispatch_action_on_path(
   for node in path {
     for entry in self.dispatch_nodes[node].actions {
       if entry.0 == action {
+        // 冒泡阶段默认停止传递，处理函数要继续往外传就调用 `Window::propagate`
+        self.propagate = false
         (entry.1)(self, self.app)
-        return true
+        if !self.propagate {
+          return true
+        }
       }
     }
   }
   false
+}
+
+///|
+/// 在动作的处理函数里调用：这个处理函数没有处理完，让动作继续交给焦点路径上
+/// 更外层的处理函数（与 GPUI 的 `cx.propagate()` 相同）。比如列表的 Escape 先
+/// 关掉自己的搜索，没有可关的就交给外层的下拉框。只对冒泡阶段的 `on_action`
+/// 有效；`capture_action` 照旧，要用 `stop_propagation` 才算处理掉。所有处理
+/// 函数都传递下去时，按键绑定会接着试下一个动作，最后交给 `on_key_down`。
+pub fn Window::propagate(self : Window) -> Unit {
+  self.propagate = true
 }
 
 ///|
@@ -726,6 +766,7 @@ pub fn Window::dispatch_action(self : Window, action : Action) -> Bool {
 /// `on_key_down` 监听者；仍未停止传递的 Tab 用来切换焦点。返回事件是否被处理。
 pub fn Window::dispatch_key_down(self : Window, event : KeyDownEvent) -> Bool {
   self.app.update(() => {
+    self.default_prevented = false
     self.set_input_modality(true)
     let path = self.focus_path()
     for action in self.matching_actions(event.keystroke, path) {

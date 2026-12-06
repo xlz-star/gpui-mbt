@@ -128,6 +128,21 @@ moonbit_bytes_t gpui_mbt_macos_clipboard_files(void) {
   }
 }
 
+// ---- 系统语言 ----
+
+// 系统最优先的语言（`ar-EG`、`zh-Hans-CN` 这样的 BCP 47 标签），UTF-8；读不到时
+// 返回长度为 0 的 Bytes。
+moonbit_bytes_t gpui_mbt_macos_preferred_language(void) {
+  @autoreleasepool {
+    NSString *language = [NSLocale preferredLanguages].firstObject;
+    const char *utf8 = language.UTF8String;
+    if (utf8 == NULL) {
+      return gpui_mbt_bytes_from(NULL, 0);
+    }
+    return gpui_mbt_bytes_from(utf8, strlen(utf8));
+  }
+}
+
 // ---- 系统通知、Dock 角标和跳动 ----
 
 // 用 osascript 发通知：标题和正文作为参数传给脚本（`--` 之后的参数不会被

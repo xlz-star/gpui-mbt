@@ -30,6 +30,14 @@ priv struct SvgKey {
 }
 
 ///|
+/// 路径几何包围盒缓存的键：只和路径内容、画法有关，与位置、缩放无关。
+#derive(Eq, Hash)
+priv struct GeometryKey {
+  data : String
+  style : PathStyle
+}
+
+///|
 /// 矢量图形的光栅化缓存。缓存的图块属于某一个图集，一个图集配一个缓存。
 ///
 /// 和字形一样，图块放进图集后不回收：适合图标、装饰线这类反复出现的图形，
@@ -37,11 +45,17 @@ priv struct SvgKey {
 struct VectorCache {
   paths : @hashmap.HashMap[PathKey, Raster?]
   svgs : @hashmap.HashMap[SvgKey, Raster?]
+  /// 渐变填充要用的几何包围盒，见 `Path::geometry_bounds`
+  geometry : @hashmap.HashMap[GeometryKey, @scene.Bounds?]
 }
 
 ///|
 pub fn VectorCache::new() -> VectorCache {
-  { paths: @hashmap.HashMap([]), svgs: @hashmap.HashMap([]), }
+  {
+    paths: @hashmap.HashMap([]),
+    svgs: @hashmap.HashMap([]),
+    geometry: @hashmap.HashMap([]),
+  }
 }
 
 ///|
@@ -62,7 +76,9 @@ fn split_position(v : Float) -> (Int32, Int32) {
 
 ///|
 /// 把 `path` 按 `style` 画进 `scene`：路径原点位于设备像素 (`x`, `y`)，
-/// `scale` 为缩放系数（设备像素 / 逻辑像素），`color` 为颜色。
+/// `scale` 为缩放系数（设备像素 / 逻辑像素），`background` 是填充：纯色画成单色
+/// 精灵（和文字合批），渐变画成路径精灵，渐变相对路径几何的精确包围盒（含描边，
+/// 按 `x`、`y`、`scale` 换算，不随光栅化取整）计算。
 pub fn VectorCache::paint_path(
   self : VectorCache,
   path : Path,
@@ -72,7 +88,7 @@ pub fn VectorCache::paint_path(
   x : Float,
   y : Float,
   scale : Float,
-  color : @scene.Rgba,
+  background : @scene.Background,
   content_mask~ : @scene.ContentMask = @scene.unmasked,
 ) -> Unit {
   guard !path.is_empty() else { return }
@@ -93,8 +109,49 @@ pub fn VectorCache::paint_path(
       raster
     }
   }
-  if raster is Some(r) {
-    insert_raster(scene, r, ix, iy, color, content_mask)
+  guard raster is Some(r) else { return }
+  match background {
+    Solid(color) => insert_raster(scene, r, ix, iy, color, content_mask)
+    LinearGradient(..) => {
+      let tile_bounds = raster_bounds(r, ix, iy)
+      // 几何包围盒按精确的浮点原点换算：光栅化把原点取整到 1/4 像素，渐变不跟着取整
+      let gradient_bounds = match self.geometry_bounds(path, style) {
+        Some(g) =>
+          @scene.Bounds::new(
+            x + g.x * scale,
+            y + g.y * scale,
+            g.width * scale,
+            g.height * scale,
+          )
+        None => tile_bounds
+      }
+      scene.insert_path_sprite(
+        @scene.PathSprite::new(
+          tile_bounds,
+          gradient_bounds,
+          background,
+          r.tile,
+          content_mask~,
+        ),
+      )
+    }
+  }
+}
+
+///|
+fn VectorCache::geometry_bounds(
+  self : VectorCache,
+  path : Path,
+  style : PathStyle,
+) -> @scene.Bounds? {
+  let key = { data: path.to_svg(), style, }
+  match self.geometry.get(key) {
+    Some(cached) => cached
+    None => {
+      let bounds = path.geometry_bounds(style)
+      self.geometry.set(key, bounds)
+      bounds
+    }
   }
 }
 
@@ -135,6 +192,16 @@ pub fn VectorCache::paint_svg(
 }
 
 ///|
+fn raster_bounds(raster : Raster, x : Int32, y : Int32) -> @scene.Bounds {
+  @scene.Bounds::new(
+    Float::from_int(x + raster.left),
+    Float::from_int(y + raster.top),
+    Float::from_int(raster.tile.width),
+    Float::from_int(raster.tile.height),
+  )
+}
+
+///|
 fn insert_raster(
   scene : @scene.Scene,
   raster : Raster,
@@ -145,12 +212,7 @@ fn insert_raster(
 ) -> Unit {
   scene.insert_sprite(
     @scene.MonochromeSprite::new(
-      @scene.Bounds::new(
-        Float::from_int(x + raster.left),
-        Float::from_int(y + raster.top),
-        Float::from_int(raster.tile.width),
-        Float::from_int(raster.tile.height),
-      ),
+      raster_bounds(raster, x, y),
       color,
       raster.tile,
       content_mask~,

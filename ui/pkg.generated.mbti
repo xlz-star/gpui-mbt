@@ -30,6 +30,8 @@ pub fn[E : IntoElement] deferred(E) -> Deferred
 
 pub fn div() -> Div
 
+pub let drag_threshold : Float
+
 pub fn ease_in_cubic(Float) -> Float
 
 pub fn ease_in_out(Float) -> Float
@@ -39,6 +41,8 @@ pub fn ease_in_out_cubic(Float) -> Float
 pub fn ease_out_cubic(Float) -> Float
 
 pub fn ease_out_quint(Float) -> Float
+
+pub let external_paths : DragType[ExternalPaths]
 
 pub fn img(ImageSource) -> Img
 
@@ -63,6 +67,8 @@ pub let input_doc_start : Action
 pub let input_down : Action
 
 pub let input_end : Action
+
+pub let input_escape : Action
 
 pub let input_home : Action
 
@@ -112,6 +118,8 @@ pub fn logical_anchor(Anchor, LayoutDirection) -> Anchor
 
 pub fn motion_reveal(String, Float, AnyElement) -> AnyElement
 
+pub fn no_action() -> Action
+
 pub fn pulsating_between(Float, Float) -> (Float) -> Float
 
 pub fn quadratic(Float) -> Float
@@ -143,6 +151,12 @@ pub(all) suberror EasingError {
   InvalidLinearStops
 }
 
+pub(all) suberror KeyContextError {
+  InvalidSyntax(String)
+}
+pub fn KeyContextError::to_string(Self) -> String
+pub impl Show for KeyContextError
+
 #derive(Eq, @debug.Debug)
 pub(all) suberror KeyframeError {
   TooFewFrames
@@ -163,6 +177,7 @@ pub(all) suberror SpringError {
 pub(all) struct Action {
   name : String
 }
+pub fn Action::is_no_action(Self) -> Bool
 
 #derive(Eq, @debug.Debug)
 pub(all) enum Align {
@@ -199,6 +214,7 @@ pub fn AnyElement::request_layout(Self, Window) -> LayoutId
 pub impl IntoElement for AnyElement
 
 type App
+pub fn App::active_drag_cursor_style(Self) -> CursorStyle?
 pub fn App::active_window(Self) -> Window?
 pub fn App::after(Self, Double, (Self) -> Unit) -> Timer
 pub fn App::bind_keys(Self, Array[KeyBinding]) -> Unit
@@ -206,6 +222,7 @@ pub fn App::binding_for_action_in_context(Self, Action, String?) -> KeyBinding?
 pub fn App::bindings_for_action(Self, Action) -> Array[KeyBinding]
 pub fn[E] App::emit(Self, EventEmitter[E], E) -> Unit
 pub fn App::focus_handle(Self) -> FocusHandle
+pub fn App::has_active_drag(Self) -> Bool
 pub fn App::listen(Self, @background.Stream, (Bytes, Self) -> Unit, on_finished? : (Int32, Self) -> Unit) -> Unit
 pub fn App::new() -> Self
 pub fn[T] App::new_entity(Self, (Context[T]) -> T) -> Entity[T]
@@ -220,15 +237,18 @@ pub fn App::reduce_motion(Self) -> Bool
 pub fn App::refresh_windows(Self) -> Unit
 pub fn[T] App::release(Self, Entity[T]) -> Unit
 pub fn App::request_attention(Self, critical? : Bool) -> Unit
+pub fn App::set_active_drag_cursor_style(Self, CursorStyle, Window) -> Bool
 pub fn App::set_clipboard(Self, () -> String?, (String) -> Unit) -> Unit
 pub fn App::set_clipboard_media(Self, image? : () -> Bytes?, files? : () -> Array[String]) -> Unit
 pub fn App::set_clock(Self, () -> Double) -> Unit
 pub fn App::set_desktop(Self, notify? : (String, String) -> Unit, badge? : (String) -> Unit, attention? : (Bool) -> Unit) -> Unit
 pub fn App::set_dock_badge(Self, String) -> Unit
 pub fn App::set_reduce_motion(Self, Bool) -> Unit
+pub fn App::set_system_layout_direction(Self, LayoutDirection) -> Unit
 pub fn App::set_system_reduce_motion(Self, Bool) -> Unit
 pub fn App::show_notification(Self, String, String) -> Unit
 pub fn App::spawn_background(Self, @background.Job, (@background.Job, Self) -> Unit) -> BackgroundTask
+pub fn App::stop_active_drag(Self, Window) -> Bool
 pub fn App::text_system(Self) -> @text.TextSystem
 pub fn[R] App::update(Self, () -> R) -> R
 pub fn App::wait_background(Self) -> Unit
@@ -297,9 +317,20 @@ pub fn[T, E] Context::listener(Self[T], (T, E, Window, Self[T]) -> Unit) -> (E, 
 pub fn[T, U] Context::new_entity(Self[T], (Self[U]) -> U) -> Entity[U]
 pub fn[T] Context::notify(Self[T]) -> Unit
 pub fn[T, U] Context::observe(Self[T], Entity[U], (T, Entity[U], Self[T]) -> Unit) -> Subscription
+pub fn[T] Context::on_blur(Self[T], FocusHandle, Window, (T, Window, Self[T]) -> Unit) -> Subscription
+pub fn[T] Context::on_focus(Self[T], FocusHandle, Window, (T, Window, Self[T]) -> Unit) -> Subscription
+pub fn[T] Context::on_focus_in(Self[T], FocusHandle, Window, (T, Window, Self[T]) -> Unit) -> Subscription
+pub fn[T] Context::on_focus_lost(Self[T], Window, (T, Window, Self[T]) -> Unit) -> Subscription
+pub fn[T] Context::on_focus_out(Self[T], FocusHandle, Window, (T, FocusEvent, Window, Self[T]) -> Unit) -> Subscription
 pub fn[T] Context::spawn_background(Self[T], @background.Job, (T, @background.Job, Self[T]) -> Unit) -> BackgroundTask
 pub fn[T, E] Context::subscribe(Self[T], EventEmitter[E], (T, E, Self[T]) -> Unit) -> Subscription
 pub fn[T] Context::weak_entity(Self[T]) -> WeakEntity[T]
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ContextEntry {
+  key : String
+  value : String?
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) enum CursorStyle {
@@ -344,24 +375,30 @@ pub fn[B : @scene.IntoBackground] Div::bg(Self, B) -> Self
 pub fn Div::border(Self, Float) -> Self
 pub fn Div::border_b(Self, Float) -> Self
 pub fn Div::border_color(Self, @scene.Rgba) -> Self
+pub fn Div::border_e(Self, Float, App) -> Self
 pub fn Div::border_l(Self, Float) -> Self
 pub fn Div::border_r(Self, Float) -> Self
+pub fn Div::border_s(Self, Float, App) -> Self
 pub fn Div::border_t(Self, Float) -> Self
 pub fn Div::bottom(Self, Float) -> Self
 pub fn Div::bottom_full(Self) -> Self
+pub fn[T] Div::can_drop(Self, DragType[T], (T, Window, App) -> Bool) -> Self
 pub fn Div::capture_action(Self, Action, (Window, App) -> Unit) -> Self
 pub fn[E : IntoElement] Div::child(Self, E) -> Self
 pub fn[E : IntoElement] Div::children(Self, Array[E]) -> Self
 pub fn Div::corner_radii(Self, @scene.Corners) -> Self
 pub fn Div::cursor(Self, CursorStyle) -> Self
 pub fn Div::cursor_pointer(Self) -> Self
-pub fn Div::drag_over(Self, (StyleRefinement) -> StyleRefinement) -> Self
+pub fn[T] Div::drag_over(Self, DragType[T], (StyleRefinement, T, Window, App) -> StyleRefinement) -> Self
 pub fn Div::flex(Self) -> Self
 pub fn Div::flex_1(Self) -> Self
 pub fn Div::flex_col(Self) -> Self
+pub fn Div::flex_col_reverse(Self) -> Self
 pub fn Div::flex_grow(Self) -> Self
 pub fn Div::flex_none(Self) -> Self
 pub fn Div::flex_row(Self) -> Self
+pub fn Div::flex_row_dir(Self, App) -> Self
+pub fn Div::flex_row_reverse(Self) -> Self
 pub fn Div::flex_wrap(Self) -> Self
 pub fn Div::focus(Self, (StyleRefinement) -> StyleRefinement) -> Self
 pub fn Div::focus_trap(Self, FocusHandle, initial_focus? : FocusHandle, auto_focus? : Bool, restore_focus? : Bool) -> Self
@@ -372,13 +409,19 @@ pub fn Div::gap_x(Self, Float) -> Self
 pub fn Div::gap_y(Self, Float) -> Self
 pub fn Div::group(Self, String) -> Self
 pub fn Div::group_active(Self, String, (StyleRefinement) -> StyleRefinement) -> Self
+pub fn[T] Div::group_drag_over(Self, DragType[T], String, (StyleRefinement) -> StyleRefinement) -> Self
 pub fn Div::group_hover(Self, String, (StyleRefinement) -> StyleRefinement) -> Self
 pub fn Div::h(Self, Float) -> Self
 pub fn Div::h_full(Self) -> Self
 pub fn Div::h_relative(Self, Float) -> Self
 pub fn Div::hidden(Self) -> Self
+pub fn Div::hide_scrollbars(Self) -> Self
 pub fn Div::hover(Self, (StyleRefinement) -> StyleRefinement) -> Self
 pub fn Div::id(Self, String) -> Self
+pub fn Div::inset_e(Self, Float, App) -> Self
+pub fn Div::inset_e_relative(Self, Float, App) -> Self
+pub fn Div::inset_s(Self, Float, App) -> Self
+pub fn Div::inset_s_relative(Self, Float, App) -> Self
 pub fn Div::into_any(Self) -> AnyElement
 pub fn Div::italic(Self) -> Self
 pub fn Div::items_center(Self) -> Self
@@ -389,8 +432,11 @@ pub fn Div::justify_around(Self) -> Self
 pub fn Div::justify_between(Self) -> Self
 pub fn Div::justify_center(Self) -> Self
 pub fn Div::justify_end(Self) -> Self
+pub fn Div::justify_flex_end(Self) -> Self
+pub fn Div::justify_flex_start(Self) -> Self
 pub fn Div::justify_start(Self) -> Self
 pub fn Div::key_context(Self, String) -> Self
+pub fn Div::key_context_of(Self, KeyContext) -> Self
 pub fn Div::left(Self, Float) -> Self
 pub fn Div::left_relative(Self, Float) -> Self
 pub fn Div::line_height(Self, Float) -> Self
@@ -399,18 +445,27 @@ pub fn Div::m(Self, Float) -> Self
 pub fn Div::max_h(Self, Float) -> Self
 pub fn Div::max_w(Self, Float) -> Self
 pub fn Div::mb(Self, Float) -> Self
+pub fn Div::me(Self, Float, App) -> Self
 pub fn Div::min_h(Self, Float) -> Self
 pub fn Div::min_w(Self, Float) -> Self
+pub fn Div::ml(Self, Float) -> Self
 pub fn Div::ml_auto(Self) -> Self
 pub fn Div::motion_transform(Self, MotionTransform) -> Self
+pub fn Div::mr(Self, Float) -> Self
+pub fn Div::ms(Self, Float, App) -> Self
 pub fn Div::mt(Self, Float) -> Self
 pub fn Div::mx(Self, Float) -> Self
 pub fn Div::my(Self, Float) -> Self
 pub fn Div::occlude(Self) -> Self
 pub fn Div::on_action(Self, Action, (Window, App) -> Unit) -> Self
+pub fn Div::on_blur(Self, (FocusEvent, Window, App) -> Unit) -> Self
 pub fn Div::on_click(Self, (ClickEvent, Window, App) -> Unit) -> Self
-pub fn Div::on_drag(Self, (DragEvent, Window, App) -> Unit) -> Self
-pub fn Div::on_drop(Self, (DropEvent, Window, App) -> Unit) -> Self
+pub fn[T, V : Render] Div::on_drag(Self, DragType[T], T, (T, Point, Window, App) -> Entity[V]) -> Self
+pub fn[T] Div::on_drag_move(Self, DragType[T], (DragMoveEvent[T], Window, App) -> Unit) -> Self
+pub fn[T] Div::on_drop(Self, DragType[T], (T, Window, App) -> Unit) -> Self
+pub fn Div::on_focus(Self, (FocusEvent, Window, App) -> Unit) -> Self
+pub fn Div::on_focus_in(Self, (FocusEvent, Window, App) -> Unit) -> Self
+pub fn Div::on_focus_out(Self, (FocusEvent, Window, App) -> Unit) -> Self
 pub fn Div::on_hover(Self, (Bool, Window, App) -> Unit) -> Self
 pub fn Div::on_key_down(Self, (KeyDownEvent, Window, App) -> Unit) -> Self
 pub fn Div::on_mouse_down(Self, MouseButton, (MouseDownEvent, Window, App) -> Unit) -> Self
@@ -420,11 +475,15 @@ pub fn Div::on_mouse_up(Self, MouseButton, (MouseUpEvent, Window, App) -> Unit) 
 pub fn Div::on_scroll_wheel(Self, (ScrollWheelEvent, Window, App) -> Unit) -> Self
 pub fn Div::opacity(Self, Float) -> Self
 pub fn Div::overflow_hidden(Self) -> Self
+pub fn Div::overflow_scroll(Self, ScrollHandle) -> Self
+pub fn Div::overflow_x_scroll(Self, ScrollHandle) -> Self
 pub fn Div::overflow_y_scroll(Self, ScrollHandle) -> Self
 pub fn Div::p(Self, Float) -> Self
 pub fn Div::pb(Self, Float) -> Self
+pub fn Div::pe(Self, Float, App) -> Self
 pub fn Div::pl(Self, Float) -> Self
 pub fn Div::pr(Self, Float) -> Self
+pub fn Div::ps(Self, Float, App) -> Self
 pub fn Div::pt(Self, Float) -> Self
 pub fn Div::px(Self, Float) -> Self
 pub fn Div::py(Self, Float) -> Self
@@ -432,6 +491,10 @@ pub fn Div::right(Self, Float) -> Self
 pub fn Div::right_relative(Self, Float) -> Self
 pub fn Div::rotate(Self, Float) -> Self
 pub fn Div::rounded(Self, Float) -> Self
+pub fn Div::rounded_e(Self, Float, App) -> Self
+pub fn Div::rounded_l(Self, Float) -> Self
+pub fn Div::rounded_r(Self, Float) -> Self
+pub fn Div::rounded_s(Self, Float, App) -> Self
 pub fn Div::scale(Self, Float) -> Self
 pub fn Div::scale_xy(Self, Float, Float) -> Self
 pub fn Div::self_center(Self) -> Self
@@ -442,8 +505,18 @@ pub fn Div::shadow_sm(Self) -> Self
 pub fn Div::size(Self, Float) -> Self
 pub fn Div::size_full(Self) -> Self
 pub fn Div::style(Self) -> Style
+pub fn Div::tab_group(Self) -> Self
+pub fn Div::tab_index(Self, Int32) -> Self
+pub fn Div::tab_stop(Self, Bool) -> Self
+pub fn Div::text_center(Self) -> Self
+pub fn Div::text_clip(Self) -> Self
 pub fn Div::text_color(Self, @scene.Rgba) -> Self
+pub fn Div::text_ellipsis(Self) -> Self
+pub fn Div::text_end(Self, App) -> Self
+pub fn Div::text_left(Self) -> Self
+pub fn Div::text_right(Self) -> Self
 pub fn Div::text_size(Self, Float) -> Self
+pub fn Div::text_start(Self, App) -> Self
 pub fn Div::top(Self, Float) -> Self
 pub fn Div::top_full(Self) -> Self
 pub fn Div::track_focus(Self, FocusHandle) -> Self
@@ -454,22 +527,23 @@ pub fn Div::underline(Self) -> Self
 pub fn Div::w(Self, Float) -> Self
 pub fn Div::w_full(Self) -> Self
 pub fn Div::w_relative(Self, Float) -> Self
+pub fn Div::whitespace_normal(Self) -> Self
+pub fn Div::whitespace_nowrap(Self) -> Self
 pub impl Element for Div
 pub impl IntoElement for Div
 pub impl ParentElement for Div
 
-#derive(Eq, @debug.Debug)
-pub(all) enum DragEvent {
-  Start(Point)
-  Move(start~ : Point, position~ : Point)
-  End
+pub(all) struct DragMoveEvent[T] {
+  event : MouseMoveEvent
+  bounds : @scene.Bounds
+  drag : T
 }
 
-#derive(Eq, @debug.Debug)
-pub(all) struct DropEvent {
-  paths : Array[String]
-  position : Point
+pub struct DragType[T] {
+  // private fields
 }
+pub fn[T] DragType::new() -> Self[T]
+pub fn[T] DragType::value(Self[T]) -> T?
 
 pub(all) enum Easing {
   Linear
@@ -488,6 +562,11 @@ pub fn Easing::sample(Self, Float) -> Float
 pub fn Easing::steps(Int32, StepPosition) -> Self raise EasingError
 pub impl Default for Easing
 
+pub(all) struct Empty {
+}
+pub fn Empty::view(App) -> Entity[Self]
+pub impl Render for Empty
+
 type Entity[T]
 pub fn[T] Entity::downgrade(Self[T]) -> WeakEntity[T]
 pub fn[T] Entity::id(Self[T]) -> Int32
@@ -499,6 +578,10 @@ pub impl[V : Render] IntoElement for Entity[V]
 type EventEmitter[E]
 pub fn[E] EventEmitter::new() -> Self[E]
 pub fn[E] EventEmitter::subscribe(Self[E], (E, App) -> Unit) -> Subscription
+
+pub(all) struct ExternalPaths {
+  paths : Array[String]
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) enum FileDropEvent {
@@ -517,15 +600,27 @@ pub(all) enum FitMode {
 #derive(Eq, @debug.Debug)
 pub(all) enum FlexDirection {
   Row
+  RowReverse
   Column
+  ColumnReverse
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct FocusEvent {
+  blurred : Int32?
+  focused : Int32?
 }
 
 type FocusHandle
+pub fn FocusHandle::contains(Self, Self, Window) -> Bool
 pub fn FocusHandle::contains_focused(Self, Window) -> Bool
 pub fn FocusHandle::focus(Self, Window) -> Unit
+pub fn FocusHandle::get_tab_index(Self) -> Int32
 pub fn FocusHandle::id(Self) -> Int32
 pub fn FocusHandle::is_focus_visible(Self, Window) -> Bool
 pub fn FocusHandle::is_focused(Self, Window) -> Bool
+pub fn FocusHandle::is_tab_stop(Self) -> Bool
+pub fn FocusHandle::tab_index(Self, Int32) -> Self
 pub fn FocusHandle::tab_stop(Self, Bool) -> Self
 
 #derive(Eq, @debug.Debug)
@@ -583,6 +678,8 @@ pub(all) enum IterationCount {
 pub(all) enum Justify {
   Start
   End
+  FlexStart
+  FlexEnd
   Center
   SpaceBetween
   SpaceAround
@@ -594,8 +691,47 @@ pub(all) struct KeyBinding {
   keystroke : Keystroke
   action : Action
   context : String?
+  context_predicate : KeyBindingContextPredicate?
 }
+pub fn KeyBinding::load(String, Action, context? : String) -> Self raise KeyContextError
 pub fn KeyBinding::new(String, Action, context? : String) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum KeyBindingContextPredicate {
+  Identifier(String)
+  Equal(String, String)
+  NotEqual(String, String)
+  Descendant(KeyBindingContextPredicate, KeyBindingContextPredicate)
+  Not(KeyBindingContextPredicate)
+  And(KeyBindingContextPredicate, KeyBindingContextPredicate)
+  Or(KeyBindingContextPredicate, KeyBindingContextPredicate)
+}
+pub fn KeyBindingContextPredicate::depth_of(Self, ArrayView[KeyContext]) -> Int32?
+pub fn KeyBindingContextPredicate::eval(Self, ArrayView[KeyContext]) -> Bool
+pub fn KeyBindingContextPredicate::eval_inner(Self, ArrayView[KeyContext], ArrayView[KeyContext]) -> Bool
+pub fn KeyBindingContextPredicate::is_superset(Self, Self) -> Bool
+pub fn KeyBindingContextPredicate::parse(String) -> Self raise KeyContextError
+pub fn KeyBindingContextPredicate::to_string(Self) -> String
+pub impl Show for KeyBindingContextPredicate
+
+#derive(Eq, @debug.Debug)
+pub struct KeyContext {
+  // private fields
+}
+pub fn KeyContext::add(Self, String) -> Unit
+pub fn KeyContext::clear(Self) -> Unit
+pub fn KeyContext::contains(Self, String) -> Bool
+pub fn KeyContext::get(Self, String) -> String?
+pub fn KeyContext::is_empty(Self) -> Bool
+pub fn KeyContext::merge(Self, Self) -> Unit
+pub fn KeyContext::new() -> Self
+pub fn KeyContext::new_with_defaults(OperatingSystem) -> Self
+pub fn KeyContext::parse(String) -> Self raise KeyContextError
+pub fn KeyContext::primary(Self) -> ContextEntry?
+pub fn KeyContext::secondary(Self) -> Array[ContextEntry]
+pub fn KeyContext::set(Self, String, String) -> Unit
+pub fn KeyContext::to_string(Self) -> String
+pub impl Show for KeyContext
 
 #derive(Eq, @debug.Debug)
 pub(all) struct KeyDownEvent {
@@ -637,7 +773,11 @@ pub(all) enum LayoutDirection {
   Ltr
   Rtl
 }
+pub fn LayoutDirection::from_locale(String) -> Self
+pub fn LayoutDirection::global(App) -> Self
 pub fn LayoutDirection::is_rtl(Self) -> Bool
+pub fn LayoutDirection::set_global(Self, App) -> Unit
+pub fn LayoutDirection::start_is_left(Self) -> Bool
 
 #derive(Eq, @debug.Debug)
 pub struct LayoutId(Int32)
@@ -763,6 +903,16 @@ pub(all) enum ObjectFit {
 }
 pub fn ObjectFit::fit(Self, @scene.Bounds, Int32, Int32) -> @scene.Bounds
 
+pub(all) enum OperatingSystem {
+  Mac
+  Linux
+  FreeBsd
+  Windows
+  Ios
+  Android
+  Unknown
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) enum Overflow {
   Visible
@@ -880,16 +1030,23 @@ pub fn ResolvedPosition::side(Self) -> Placement
 pub(all) struct ResolvedText {
   style : @text.TextStyle
   color : @scene.Rgba
-  truncate : Bool
+  nowrap : Bool
+  ellipsis : Bool
+  align : @text.TextAlign
 }
 
 type ScrollHandle
 pub fn ScrollHandle::is_dragging(Self) -> Bool
+pub fn ScrollHandle::is_dragging_x(Self) -> Bool
 pub fn ScrollHandle::max_offset(Self) -> Float
+pub fn ScrollHandle::max_offset_x(Self) -> Float
 pub fn ScrollHandle::new() -> Self
 pub fn ScrollHandle::offset(Self) -> Float
+pub fn ScrollHandle::offset_x(Self) -> Float
 pub fn ScrollHandle::scroll_by(Self, Float) -> Unit
+pub fn ScrollHandle::scroll_by_x(Self, Float) -> Unit
 pub fn ScrollHandle::scroll_to(Self, Float) -> Unit
+pub fn ScrollHandle::scroll_to_x(Self, Float) -> Unit
 
 #derive(Eq, @debug.Debug)
 pub(all) struct ScrollWheelEvent {
@@ -1065,12 +1222,14 @@ pub impl IntoElement for Text
 type TextInput
 pub fn TextInput::focus_handle(Self) -> FocusHandle
 pub fn TextInput::marked_range(Self) -> (Int32, Int32)?
-pub fn TextInput::new(Context[Self], placeholder? : String, style? : TextInputStyle, multiline? : Bool, max_lines? : Int32) -> Self
+pub fn TextInput::new(Context[Self], placeholder? : String, style? : TextInputStyle, multiline? : Bool, max_lines? : Int32, code_editor? : Bool) -> Self
+pub fn TextInput::placeholder(Self) -> String
 pub fn TextInput::redo(Self, Context[Self]) -> Unit
 pub fn TextInput::replace_and_mark_text_in_range(Self, (Int32, Int32)?, String, (Int32, Int32)?, Context[Self]) -> Unit
 pub fn TextInput::replace_text_in_range(Self, (Int32, Int32)?, String, Context[Self]) -> Unit
 pub fn TextInput::selected_range(Self) -> (Int32, Int32)
 pub fn TextInput::set_key_context(Self, String, Context[Self]) -> Unit
+pub fn TextInput::set_placeholder(Self, String, Context[Self]) -> Unit
 pub fn TextInput::set_style(Self, TextInputStyle, Context[Self]) -> Unit
 pub fn TextInput::set_text(Self, String, Context[Self]) -> Unit
 pub fn TextInput::style(Self) -> TextInputStyle
@@ -1104,7 +1263,9 @@ pub(all) struct TextRefinement {
   mut italic : Bool?
   mut underline : Bool?
   mut strikethrough : Bool?
-  mut truncate : Bool?
+  mut nowrap : Bool?
+  mut ellipsis : Bool?
+  mut align : @text.TextAlign?
 }
 pub fn TextRefinement::new() -> Self
 
@@ -1172,6 +1333,7 @@ pub fn Window::blur(Self) -> Unit
 pub fn Window::click_count(Self) -> Int32
 pub fn Window::content_mask(Self) -> @scene.ContentMask
 pub fn Window::cursor_style(Self) -> CursorStyle
+pub fn Window::default_prevented(Self) -> Bool
 pub fn Window::dispatch_action(Self, Action) -> Bool
 pub fn Window::dispatch_file_drop(Self, FileDropEvent) -> Unit
 pub fn Window::dispatch_ime_commit(Self, String) -> Unit
@@ -1179,11 +1341,13 @@ pub fn Window::dispatch_ime_delete_surrounding(Self, Int32, Int32) -> Unit
 pub fn Window::dispatch_ime_preedit(Self, String, (Int32, Int32)?) -> Unit
 pub fn Window::dispatch_key_down(Self, KeyDownEvent) -> Bool
 pub fn Window::dispatch_mouse_event(Self, MouseEvent) -> Unit
-pub fn Window::dragged_files(Self) -> Array[String]?
 pub fn Window::draw(Self, AnyElement, Float, Float, Float) -> Unit
 pub fn Window::focus(Self, Int32) -> Unit
+pub fn Window::focus_lost_restore_target(Self) -> FocusHandle?
 pub fn Window::focus_next(Self, reverse? : Bool) -> Unit
+pub fn Window::focused_handle(Self) -> FocusHandle?
 pub fn Window::focused_id(Self) -> Int32?
+pub fn Window::frame_count(Self) -> Int32
 pub fn Window::global_element_id(Self) -> String
 pub fn Window::handle_input(Self, FocusHandle, InputHandler) -> Unit
 pub fn Window::image_error(Self, ImageSource) -> String?
@@ -1193,7 +1357,7 @@ pub fn Window::inherited_text_color(Self, @scene.Rgba) -> @scene.Rgba
 pub fn Window::insert_hitbox(Self, @scene.Bounds, occlude? : Bool, cursor? : CursorStyle) -> HitboxId
 pub fn Window::is_active(Self) -> Bool
 pub fn Window::is_dirty(Self) -> Bool
-pub fn Window::is_file_dragging(Self) -> Bool
+pub fn Window::is_focus_rendered(Self, Int32) -> Bool
 pub fn Window::is_group_active(Self, String) -> Bool
 pub fn Window::is_group_hovered(Self, String) -> Bool
 pub fn Window::is_hovered(Self, HitboxId) -> Bool
@@ -1205,16 +1369,22 @@ pub fn Window::new(App) -> Self
 pub fn Window::next_frame_at(Self) -> Double?
 pub fn Window::observe_active(Self, (Bool, Self, App) -> Unit) -> Subscription
 pub fn Window::observe_appearance(Self, (WindowAppearance, Self, App) -> Unit) -> Subscription
-pub fn Window::on_file_drop(Self, HitboxId, (DropEvent, Self, App) -> Unit) -> Unit
+pub fn Window::on_blur(Self, FocusHandle, (FocusEvent, Self, App) -> Unit) -> Subscription
+pub fn Window::on_focus(Self, FocusHandle, (FocusEvent, Self, App) -> Unit) -> Subscription
+pub fn Window::on_focus_in(Self, FocusHandle, (FocusEvent, Self, App) -> Unit) -> Subscription
+pub fn Window::on_focus_lost(Self, (Self, App) -> Unit) -> Subscription
+pub fn Window::on_focus_out(Self, FocusHandle, (FocusEvent, Self, App) -> Unit) -> Subscription
 pub fn Window::on_invalidate(Self, () -> Unit) -> Unit
 pub fn Window::on_mouse_event(Self, (MouseEvent, DispatchPhase, Self, App) -> Unit) -> Unit
 pub fn Window::paint_image(Self, ImageSource, @scene.Bounds) -> Unit
-pub fn Window::paint_path(Self, @vector.Path, Float, Float, @scene.Rgba, style? : @vector.PathStyle) -> Unit
+pub fn[B : @scene.IntoBackground] Window::paint_path(Self, @vector.Path, Float, Float, B, style? : @vector.PathStyle) -> Unit
 pub fn[B : @scene.IntoBackground] Window::paint_quad(Self, @scene.Bounds, background~ : B, border_color? : @scene.Rgba, border_widths? : @scene.Edges, corner_radii? : @scene.Corners) -> Unit
 pub fn Window::paint_shadow(Self, @scene.Bounds, @scene.Corners, BoxShadow) -> Unit
 pub fn Window::paint_svg(Self, String, @scene.Bounds, @scene.Rgba) -> Unit
-pub fn Window::paint_text(Self, @text.TextLayout, Float, Float, @scene.Rgba, run_colors? : Array[@scene.Rgba]) -> Unit
+pub fn Window::paint_text(Self, @text.TextLayout, Float, Float, @scene.Rgba, run_colors? : Array[@scene.Rgba], align? : @text.TextAlign, box_width? : Float) -> Unit
 pub fn Window::paint_underline(Self, Float, Float, Float, @scene.Rgba, thickness? : Float, wavy? : Bool) -> Unit
+pub fn Window::prevent_default(Self) -> Unit
+pub fn Window::propagate(Self) -> Unit
 pub fn Window::refresh(Self) -> Unit
 pub fn Window::release_image(Self, ImageSource) -> Unit
 pub fn Window::render_root(Self, Float, Float, Float) -> Bool
@@ -1258,6 +1428,8 @@ pub(all) enum WindowAppearance {
 pub type MeasureFn = (Float?, Float?, AvailableSpace, AvailableSpace) -> (Float, Float)
 
 pub type MouseListener = (MouseEvent, DispatchPhase, Window, App) -> Unit
+
+pub using @text {type TextAlign}
 
 // Traits
 pub(open) trait Animatable {

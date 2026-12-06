@@ -319,7 +319,32 @@ Windows / Linux / Web 留好接口，后续再接。
   - 离屏截图（`snapshot ... kit / kit-dark / kit-interact`）：浅色、深色展示页；经真实输入路径打开的弹出框、提示气泡、键盘焦点环
   - agent_chat 用改动前、后的 chicle 和场景代码离屏渲染同一段对话（含右面板打开的窄布局），像素完全一致
   - 真实窗口（computer use 后台操作）：按系统外观以深色打开；点按钮计数、勾选复选框（“全选”随之从半选变成选中）、开关、点滑块取值都生效；右上角开关切到浅色主题，各控件状态保留
-- 和 gpui-kit 的差别：背景只有纯色；弹出框和提示气泡不按窗口边缘翻转；标签栏的选中标记不滑动；滑块只有横向单值；没有移植对话框、菜单、下拉选择、表格等
+- 和 gpui-kit 的差别（第一批）：背景只有纯色；弹出框和提示气泡不按窗口边缘翻转；标签栏的选中标记不滑动；滑块只有横向单值；没有移植对话框、菜单、下拉选择、表格等。都在下面的第二批里补上
+
+### 组件库移植第二批：完整移植，不做简化 ✅
+
+- [x] `ui` 补的框架能力（都按 GPUI 的语义移植，附 GPUI 的测试）
+  - 渐变背景（sRGB / Oklab 线性渐变，矩形和路径都能用，路径按精确几何范围算）
+  - 弹层定位 `Positioner`（八个锚点、翻转、收进窗口、箭头）、`Div::focus_trap`、`deferred` 优先级、`Window::viewport_size`
+  - 焦点事件（`on_focus` / `on_blur` / `on_focus_in` / `on_focus_out` / `on_focus_lost`、`focus_lost_restore_target`）、`Window::propagate`、`NoAction`、按动作反查绑定、键盘分发树双缓冲（渲染期按上一帧查）
+  - 按键上下文：`KeyContext`（含 `key=value`）和谓词（`!`、`==`、`!=`、`&&`、`||`、`>`、括号），没有上下文的绑定按 GPUI 排在最深一层
+  - 带类型的拖放（`DragType[T]` 代替 `TypeId`）：`on_drag` / `on_drag_move` / `drag_over` / `group_drag_over` / `on_drop` / `can_drop`，系统文件是 `ExternalPaths` 类型的拖动
+  - 全局布局方向和逻辑样式（`ps` / `pe`、`ms` / `me`、`inset_s` / `inset_e`、`flex_row_dir` 等），`@platform.run` 按系统语言设置
+  - 横向滚动（`overflow_x_scroll` / `overflow_scroll`、`ScrollHandle` 的 x 轴）
+  - 文字：`text_left` / `text_center` / `text_right`、`whitespace_nowrap`、`text_ellipsis`；推迟绘制按原位置继承文字样式
+  - `TextInput`：`set_placeholder`、从右往左时方向键按视觉移动、光标到边和无事可做时按键向外传（与 gpui-kit 的 `cx.propagate()` 相同）
+  - Tab 顺序（GPUI 的 `TabStopMap`：按分组路径、`tab_index`、绘制顺序）：`FocusHandle::tab_index`、`Div::tab_index` / `tab_stop` / `tab_group`，焦点陷阱和缓存视图都按它；`Window::prevent_default`（鼠标按下不取焦点、不显示按下样式）
+  - chicle 补丁：百分比 `flex-basis` 在主轴尺寸不确定的容器里按内容算
+- [x] 组件：Popover、Tooltip、Alert、Kbd、Label；TabBar 六种样式（滑动标记、溢出菜单、右键菜单）；Slider（竖向、范围、对数）；Dialog、AlertDialog、Root；PopupMenu、DropdownMenu、ContextMenu、AppMenuBar；Select、Combobox、List；DataTable、Table；基础控件对照参考补齐（Accordion、Checkbox、Radio、Switch、Progress、Badge、Tag、Separator、Spinner、Button / ButtonGroup），新增 Toggle / ToggleGroup、DropdownButton
+- [x] 展示页分八页（`kit_gallery_root` 带根层），离屏截图支持 `kit/<页号>` 截整页
+- [x] 验收：gpui-kit 里这些组件和 `base` 的测试移植成 MoonBit 测试，鼠标、键盘都走真实的输入路径；各页浅色、深色、从右往左的离屏截图
+- 和 gpui-kit 的差别
+  - 弹出框和右键菜单碰到窗口边缘默认翻到另一侧（gpui-kit 只平移进窗口），`Popover::flip(false)`、`ContextMenu::fit(Snap)` 和它一致
+  - 没有无障碍树：组件上的角色、标签、选中状态存着但没人用
+  - MoonBit 没有析构：弹层登记按帧失效，代替 gpui-kit 里随 drop 注销
+  - 滚轮事件没有触摸阶段、没有行和像素之分：`ScrollableMask` 每个事件按主导轴判断，而不是按整个手势
+  - 系统文件放下时以平台送来的路径为准（GPUI 的放下事件不带路径，用拖进时的）
+  - 多行 `TextInput` 按回车交给外层、Shift+回车换行（gpui-kit 的输入框只有 `submit_on_enter` 时才这样）
 
 ### Agent 聊天（`examples/agent_chat`）
 
@@ -483,7 +508,8 @@ P1：已完成。（@ 引用文件、/ 命令菜单、用量显示、Commit / Pu
 
 - Agent 聊天的 P0、P1（见上）
 - 真实窗口里没测到的：拼音输入法组字（要切换系统输入法、把窗口拿到前台）；审批卡只用离屏驱动在真实 Claude Code 上验过，没有在真实窗口里点；Codex 的审批请求没碰到（模型网关不通），OpenCode 这次也没发权限请求
-- 组件库后续（按需要）：对话框、菜单、下拉选择（Select / Combobox）、表格、通知；弹层碰到窗口边缘时翻转
+- 组件库还没有移植的（gpui-kit 有）：Sheet、Sidebar、Notification、Dock、Resizable、Tree、Form、完整的 Input（代码编辑、搜索、多种输入类型）、日期和时间选择、Command、Pagination、Breadcrumb、Avatar、Stepper、Carousel、Chart、Color Picker、Description List、Hover Card、Rating、Setting、Title Bar、Toolbar、Status Bar 等
+- 框架里 GPUI 有、这里还没有的：多键序列的按键绑定（如 `cmd-k cmd-s`）、绑定来源优先级和 `Unbind`；无障碍树
 
 暂不做（agent 聊天用不到）：多窗口、菜单、托盘；无障碍（AccessKit 平台适配）；Windows / Linux / Web 后端；完整的代码编辑器
 

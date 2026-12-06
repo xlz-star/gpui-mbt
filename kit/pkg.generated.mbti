@@ -5,6 +5,7 @@ import {
   "moonbitlang/core/debug",
   "xlz-star/gpui-mbt/icons",
   "xlz-star/gpui-mbt/scene",
+  "xlz-star/gpui-mbt/text",
   "xlz-star/gpui-mbt/ui",
 }
 
@@ -13,23 +14,57 @@ pub fn blend(@scene.Rgba, @scene.Rgba) -> @scene.Rgba
 
 pub let cancel : @ui.Action
 
+pub fn close_all_dialogs(@ui.Window) -> Unit
+
+pub fn close_dialog(@ui.Window) -> Unit
+
+pub fn close_dialog_by_id(@ui.Window, DialogId) -> Unit
+
+pub fn combobox_bindings() -> Array[@ui.KeyBinding]
+
 pub let confirm : @ui.Action
 
 pub let confirm_secondary : @ui.Action
 
+pub fn context_menu(@ui.Div, String, (PopupMenu, @ui.Window, @ui.Context[PopupMenu]) -> PopupMenu) -> ContextMenu
+
 pub fn darken(@scene.Rgba, Float) -> @scene.Rgba
+
+pub let dialog_animation_duration : Double
+
+pub fn dropdown_popup(String, @ui.Div, match_width? : Bool) -> @ui.Positioner
 
 pub fn focus_ring(@ui.Div, radius~ : Float, corners? : @scene.Corners, border? : Float, line? : FocusLine) -> @ui.Div
 
 pub fn h_flex() -> @ui.Div
 
+pub fn has_active_dialog(@ui.Window) -> Bool
+
+pub fn hide_tooltip(@ui.Window) -> Unit
+
+pub fn highlight_matches(String, String) -> @ui.StyledText
+
 pub fn hsla(Float, Float, Float, Float) -> @scene.Rgba
 
 pub fn input_style(size? : Size) -> @ui.TextInputStyle
 
+pub fn is_in_popup_context() -> Bool
+
+pub fn last_horizontal_scroll_claim() -> HorizontalScrollClaim?
+
 pub fn lighten(@scene.Rgba, Float) -> @scene.Rgba
 
+pub fn list_bindings() -> Array[@ui.KeyBinding]
+
+pub fn list_loading() -> @ui.AnyElement
+
+pub fn menu_popup(MenuSide, String, @ui.Div, match_width? : Bool) -> @ui.Positioner
+
 pub fn mix_oklab(@scene.Rgba, @scene.Rgba, Float) -> @scene.Rgba
+
+pub fn open_alert_dialog(@ui.Window, (AlertDialog, @ui.Window, @ui.App) -> AlertDialog) -> DialogId
+
+pub fn open_dialog(@ui.Window, (Dialog, @ui.Window, @ui.App) -> Dialog) -> DialogId
 
 pub fn parse_background(String) -> @scene.Background?
 
@@ -43,9 +78,15 @@ pub fn popover_shadow(@ui.Div, strength? : Float) -> @ui.Div
 
 pub fn popover_style(@ui.Div) -> @ui.Div
 
+pub let popup_priority : Int32
+
 pub fn raised_shadow(@ui.Div) -> @ui.Div
 
+pub fn register_popup(@ui.Window) -> PopupToken
+
 pub fn rem(Float) -> Float
+
+pub fn select_bindings() -> Array[@ui.KeyBinding]
 
 pub let select_down : @ui.Action
 
@@ -69,13 +110,25 @@ pub let select_up : @ui.Action
 
 pub fn setup(@ui.App) -> Unit
 
+pub let show_context_menu : @ui.Action
+
+pub fn table_bindings() -> Array[@ui.KeyBinding]
+
 pub fn to_hsl(@scene.Rgba) -> (Float, Float, Float)
 
 pub fn toast_shadow(@ui.Div, strength? : Float) -> @ui.Div
 
+pub let tooltip_priority : Int32
+
 pub fn v_flex() -> @ui.Div
 
+pub fn v_virtual_list(@ui.Div, VirtualListHandle, Array[Float], (Int32, Int32) -> Array[@ui.AnyElement], on_measure? : (Int32, Array[Float]) -> Bool) -> @ui.AnyElement
+
+pub fn with_managed_tooltip(@ui.Div, String, @ui.Window, (@ui.Window, @ui.App) -> @ui.AnyElement, placement? : @ui.Placement, show_delay? : Double) -> @ui.Div
+
 pub fn with_tooltip(@ui.Div, String, String, @ui.Window) -> @ui.Div
+
+pub fn with_tooltip_content(@ui.Div, String, Tooltip, @ui.Window, placement? : @ui.Placement, show_delay? : Double) -> @ui.Div
 
 // Errors
 
@@ -84,14 +137,32 @@ pub struct Accordion {
   // private fields
 }
 pub fn Accordion::bordered(Self, Bool) -> Self
-pub fn[E : @ui.IntoElement] Accordion::item(Self, String, E, disabled? : Bool) -> Self
+pub fn Accordion::disabled(Self, Bool) -> Self
+pub fn Accordion::item(Self, (AccordionItem) -> AccordionItem) -> Self
+pub fn Accordion::large(Self) -> Self
+pub fn Accordion::multiple(Self, Bool) -> Self
 pub fn Accordion::new(String) -> Self
-pub fn Accordion::on_toggle(Self, (Int32, Bool, @ui.Window, @ui.App) -> Unit) -> Self
-pub fn Accordion::open(Self, Array[Int32]) -> Self
+pub fn Accordion::on_toggle_click(Self, (Array[Int32], @ui.Window, @ui.App) -> Unit) -> Self
+pub fn Accordion::refine(Self, (@ui.Div) -> @ui.Div) -> Self
 pub fn Accordion::small(Self) -> Self
 pub fn Accordion::with_size(Self, Size) -> Self
+pub fn Accordion::xsmall(Self) -> Self
 pub impl @ui.IntoElement for Accordion
 pub impl @ui.RenderOnce for Accordion
+
+pub struct AccordionItem {
+  // private fields
+}
+pub fn[E : @ui.IntoElement] AccordionItem::child(Self, E) -> Self
+pub fn AccordionItem::content_style(Self, (@ui.Div) -> @ui.Div) -> Self
+pub fn AccordionItem::disabled(Self, Bool) -> Self
+pub fn AccordionItem::hover(Self, (@ui.StyleRefinement) -> @ui.StyleRefinement) -> Self
+pub fn AccordionItem::icon(Self, @icons.IconName) -> Self
+pub fn AccordionItem::new() -> Self
+pub fn AccordionItem::open(Self, Bool) -> Self
+pub fn AccordionItem::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub fn[E : @ui.IntoElement] AccordionItem::title(Self, E) -> Self
+pub fn AccordionItem::title_style(Self, (@ui.Div) -> @ui.Div) -> Self
 
 pub struct Alert {
   // private fields
@@ -101,16 +172,127 @@ pub fn Alert::error(String, String) -> Self
 pub fn Alert::icon(Self, @icons.IconName) -> Self
 pub fn Alert::info(String, String) -> Self
 pub fn Alert::large(Self) -> Self
+pub fn Alert::markdown(Self) -> Self
+pub fn Alert::message(Self, RichText) -> Self
 pub fn Alert::new(String, String) -> Self
-pub fn Alert::on_close(Self, (@ui.Window, @ui.App) -> Unit) -> Self
+pub fn Alert::on_close(Self, (@ui.ClickEvent, @ui.Window, @ui.App) -> Unit) -> Self
+pub fn Alert::refine(Self, (@ui.Div) -> @ui.Div) -> Self
 pub fn Alert::small(Self) -> Self
 pub fn Alert::success(String, String) -> Self
 pub fn Alert::title(Self, String) -> Self
+pub fn Alert::visible(Self, Bool) -> Self
 pub fn Alert::warning(String, String) -> Self
 pub fn Alert::with_size(Self, Size) -> Self
 pub fn Alert::with_variant(Self, AlertVariant) -> Self
+pub fn Alert::xsmall(Self) -> Self
 pub impl @ui.IntoElement for Alert
 pub impl @ui.RenderOnce for Alert
+
+pub struct AlertDialog {
+  // private fields
+}
+pub fn AlertDialog::button_props(Self, DialogButtonProps) -> Self
+pub fn AlertDialog::cancel_text(Self, String) -> Self
+pub fn AlertDialog::cancel_variant(Self, ButtonVariant) -> Self
+pub fn AlertDialog::centered(Self) -> Self
+pub fn[E : @ui.IntoElement] AlertDialog::child(Self, E) -> Self
+pub fn AlertDialog::close_button(Self, Bool) -> Self
+pub fn AlertDialog::confirm(Self) -> Self
+pub fn AlertDialog::content(Self, (DialogContent, @ui.Window, @ui.App) -> DialogContent) -> Self
+pub fn[E : @ui.IntoElement] AlertDialog::description(Self, E) -> Self
+pub fn AlertDialog::entrance(Self, DialogEntrance) -> Self
+pub fn[E : @ui.IntoElement] AlertDialog::footer(Self, E) -> Self
+pub fn[E : @ui.IntoElement] AlertDialog::icon(Self, E) -> Self
+pub fn AlertDialog::initial_focus(Self, @ui.FocusHandle) -> Self
+pub fn AlertDialog::keyboard(Self, Bool) -> Self
+pub fn AlertDialog::margin_top(Self, Float) -> Self
+pub fn AlertDialog::new(@ui.App) -> Self
+pub fn AlertDialog::ok_text(Self, String) -> Self
+pub fn AlertDialog::ok_variant(Self, ButtonVariant) -> Self
+pub fn AlertDialog::on_cancel(Self, (@ui.ClickEvent, @ui.Window, @ui.App) -> Bool) -> Self
+pub fn AlertDialog::on_close(Self, (@ui.ClickEvent, @ui.Window, @ui.App) -> Unit) -> Self
+pub fn AlertDialog::on_ok(Self, (@ui.ClickEvent, @ui.Window, @ui.App) -> Bool) -> Self
+#deprecated
+pub fn AlertDialog::overlay_closable(Self, Bool) -> Self
+pub fn AlertDialog::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub fn AlertDialog::show_cancel(Self, Bool) -> Self
+pub fn[E : @ui.IntoElement] AlertDialog::title(Self, E) -> Self
+pub fn[E : @ui.IntoElement] AlertDialog::trigger(Self, E) -> Self
+pub fn AlertDialog::width(Self, Float) -> Self
+pub impl @ui.IntoElement for AlertDialog
+pub impl @ui.RenderOnce for AlertDialog
+
+pub struct AlertDialogAction {
+  // private fields
+}
+pub fn[E : @ui.IntoElement] AlertDialogAction::child(Self, E) -> Self
+pub fn AlertDialogAction::new() -> Self
+pub fn AlertDialogAction::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub impl @ui.IntoElement for AlertDialogAction
+pub impl @ui.RenderOnce for AlertDialogAction
+
+pub struct AlertDialogBackdrop {
+  // private fields
+}
+pub fn[E : @ui.IntoElement] AlertDialogBackdrop::child(Self, E) -> Self
+pub fn AlertDialogBackdrop::new() -> Self
+pub fn AlertDialogBackdrop::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub impl @ui.IntoElement for AlertDialogBackdrop
+pub impl @ui.RenderOnce for AlertDialogBackdrop
+
+pub struct AlertDialogCancel {
+  // private fields
+}
+pub fn[E : @ui.IntoElement] AlertDialogCancel::child(Self, E) -> Self
+pub fn AlertDialogCancel::new() -> Self
+pub fn AlertDialogCancel::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub impl @ui.IntoElement for AlertDialogCancel
+pub impl @ui.RenderOnce for AlertDialogCancel
+
+pub struct AlertDialogClose {
+  // private fields
+}
+pub fn[E : @ui.IntoElement] AlertDialogClose::child(Self, E) -> Self
+pub fn AlertDialogClose::new() -> Self
+pub fn AlertDialogClose::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub impl @ui.IntoElement for AlertDialogClose
+pub impl @ui.RenderOnce for AlertDialogClose
+
+pub struct AlertDialogDescription {
+  // private fields
+}
+pub fn[E : @ui.IntoElement] AlertDialogDescription::child(Self, E) -> Self
+pub fn AlertDialogDescription::new() -> Self
+pub fn AlertDialogDescription::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub impl @ui.IntoElement for AlertDialogDescription
+pub impl @ui.RenderOnce for AlertDialogDescription
+
+pub struct AlertDialogPopup {
+  // private fields
+}
+pub fn[E : @ui.IntoElement] AlertDialogPopup::child(Self, E) -> Self
+pub fn AlertDialogPopup::new() -> Self
+pub fn AlertDialogPopup::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub impl @ui.IntoElement for AlertDialogPopup
+pub impl @ui.RenderOnce for AlertDialogPopup
+
+pub struct AlertDialogTitle {
+  // private fields
+}
+pub fn[E : @ui.IntoElement] AlertDialogTitle::child(Self, E) -> Self
+pub fn AlertDialogTitle::new() -> Self
+pub fn AlertDialogTitle::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub impl @ui.IntoElement for AlertDialogTitle
+pub impl @ui.RenderOnce for AlertDialogTitle
+
+pub struct AlertDialogTrigger {
+  // private fields
+}
+pub fn AlertDialogTrigger::handle(Self, DialogHandle) -> Self
+pub fn[E : @ui.IntoElement] AlertDialogTrigger::new(E) -> Self
+pub fn AlertDialogTrigger::on_open(Self, (@ui.Window, @ui.App) -> Unit) -> Self
+pub impl @ui.IntoElement for AlertDialogTrigger
+pub impl @ui.RenderOnce for AlertDialogTrigger
 
 #derive(Eq, @debug.Debug)
 pub(all) enum AlertVariant {
@@ -120,6 +302,16 @@ pub(all) enum AlertVariant {
   Warning
   Error
 }
+
+pub struct AppMenuBar {
+  // private fields
+}
+pub fn AppMenuBar::menu_bounds(Self, @ui.App, Int32) -> @scene.Bounds
+pub fn AppMenuBar::new(@ui.App, Array[OwnedMenu]) -> @ui.Entity[Self]
+pub fn AppMenuBar::open_menu(Self, @ui.App) -> @ui.Entity[PopupMenu]?
+pub fn AppMenuBar::reload(Self, Array[OwnedMenu], @ui.Context[Self]) -> Unit
+pub fn AppMenuBar::selected_index(Self) -> Int32?
+pub impl @ui.Render for AppMenuBar
 
 pub struct Badge {
   // private fields
@@ -132,6 +324,7 @@ pub fn Badge::icon(Self, @icons.IconName) -> Self
 pub fn Badge::large(Self) -> Self
 pub fn Badge::max(Self, Int32) -> Self
 pub fn Badge::new() -> Self
+pub fn Badge::refine(Self, (@ui.Div) -> @ui.Div) -> Self
 pub fn Badge::small(Self) -> Self
 pub fn Badge::with_size(Self, Size) -> Self
 pub impl @ui.IntoElement for Badge
@@ -144,6 +337,120 @@ pub(all) enum BadgeVariant {
   Icon(@icons.IconName)
 }
 
+pub struct BaseAlertDialog {
+  // private fields
+}
+pub fn[E : @ui.IntoElement] BaseAlertDialog::backdrop(Self, E) -> Self
+pub fn[E : @ui.IntoElement] BaseAlertDialog::child(Self, E) -> Self
+pub fn BaseAlertDialog::close_on_escape(Self, Bool) -> Self
+pub fn BaseAlertDialog::dismiss_below_y(Self, Float) -> Self
+pub fn BaseAlertDialog::focus_handle(Self, @ui.FocusHandle) -> Self
+pub fn BaseAlertDialog::handle(Self, DialogHandle) -> Self
+pub fn BaseAlertDialog::layer(Self, Bool) -> Self
+pub fn BaseAlertDialog::new(@ui.App) -> Self
+pub fn BaseAlertDialog::on_cancel(Self, (@ui.ClickEvent, @ui.Window, @ui.App) -> Bool) -> Self
+pub fn BaseAlertDialog::on_close(Self, (@ui.ClickEvent, @ui.Window, @ui.App) -> Unit) -> Self
+pub fn BaseAlertDialog::on_ok(Self, (@ui.ClickEvent, @ui.Window, @ui.App) -> Bool) -> Self
+pub fn BaseAlertDialog::on_open_change(Self, (Bool, DialogChangeReason, @ui.Window, @ui.App) -> Unit) -> Self
+pub fn BaseAlertDialog::open(Self, Bool) -> Self
+pub fn[E : @ui.IntoElement] BaseAlertDialog::popup(Self, E) -> Self
+pub fn BaseAlertDialog::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub fn BaseAlertDialog::request_close(Self, (Bool, @ui.Window, @ui.App) -> Unit) -> Self
+pub impl @ui.IntoElement for BaseAlertDialog
+pub impl @ui.RenderOnce for BaseAlertDialog
+
+pub struct BaseDialog {
+  // private fields
+}
+pub fn BaseDialog::auto_focus(Self, Bool) -> Self
+pub fn[E : @ui.IntoElement] BaseDialog::backdrop(Self, E) -> Self
+pub fn[E : @ui.IntoElement] BaseDialog::child(Self, E) -> Self
+pub fn BaseDialog::close_on_backdrop_press(Self, Bool) -> Self
+pub fn BaseDialog::close_on_escape(Self, Bool) -> Self
+pub fn BaseDialog::dismiss_below_y(Self, Float) -> Self
+pub fn BaseDialog::focus_handle(Self, @ui.FocusHandle) -> Self
+pub fn BaseDialog::focus_trap(Self, Bool) -> Self
+pub fn BaseDialog::handle(Self, DialogHandle) -> Self
+pub fn BaseDialog::initial_focus(Self, @ui.FocusHandle) -> Self
+pub fn BaseDialog::layer(Self, Bool) -> Self
+pub fn BaseDialog::new(@ui.App) -> Self
+pub fn BaseDialog::occlude(Self, Bool) -> Self
+pub fn BaseDialog::on_cancel(Self, (@ui.ClickEvent, @ui.Window, @ui.App) -> Bool) -> Self
+pub fn BaseDialog::on_close(Self, (@ui.ClickEvent, @ui.Window, @ui.App) -> Unit) -> Self
+pub fn BaseDialog::on_ok(Self, (@ui.ClickEvent, @ui.Window, @ui.App) -> Bool) -> Self
+pub fn BaseDialog::on_open_change(Self, (Bool, DialogChangeReason, @ui.Window, @ui.App) -> Unit) -> Self
+pub fn BaseDialog::open(Self, Bool) -> Self
+pub fn[E : @ui.IntoElement] BaseDialog::popup(Self, E) -> Self
+pub fn BaseDialog::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub fn BaseDialog::request_close(Self, (Bool, @ui.Window, @ui.App) -> Unit) -> Self
+pub fn BaseDialog::restore_focus(Self, Bool) -> Self
+pub impl @ui.IntoElement for BaseDialog
+pub impl @ui.RenderOnce for BaseDialog
+
+pub struct BaseTable {
+  // private fields
+}
+pub fn BaseTable::accessibility_label(Self, String) -> Self
+pub fn[E : @ui.IntoElement] BaseTable::child(Self, E) -> Self
+pub fn BaseTable::column_count(Self, Int32) -> Self
+pub fn BaseTable::get_accessibility_label(Self) -> String?
+pub fn BaseTable::get_column_count(Self) -> Int32?
+pub fn BaseTable::get_row_count(Self) -> Int32?
+pub fn BaseTable::into_any(Self) -> @ui.AnyElement
+pub fn BaseTable::new(String) -> Self
+pub fn BaseTable::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub fn BaseTable::role(Self) -> TableRole
+pub fn BaseTable::row_count(Self, Int32) -> Self
+pub impl @ui.IntoElement for BaseTable
+pub impl @ui.RenderOnce for BaseTable
+
+pub struct BaseTableCaption {
+  // private fields
+}
+pub fn[E : @ui.IntoElement] BaseTableCaption::child(Self, E) -> Self
+pub fn BaseTableCaption::into_any(Self) -> @ui.AnyElement
+pub fn BaseTableCaption::new(String) -> Self
+pub fn BaseTableCaption::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub impl @ui.IntoElement for BaseTableCaption
+pub impl @ui.RenderOnce for BaseTableCaption
+
+pub struct BaseTableCell {
+  // private fields
+}
+pub fn[E : @ui.IntoElement] BaseTableCell::child(Self, E) -> Self
+pub fn BaseTableCell::column_index(Self) -> Int32
+pub fn BaseTableCell::data(String, Int32) -> Self
+pub fn BaseTableCell::head(String, Int32) -> Self
+pub fn BaseTableCell::into_any(Self) -> @ui.AnyElement
+pub fn BaseTableCell::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub fn BaseTableCell::role(Self) -> TableRole
+pub impl @ui.IntoElement for BaseTableCell
+pub impl @ui.RenderOnce for BaseTableCell
+
+pub struct BaseTableGroup {
+  // private fields
+}
+pub fn BaseTableGroup::body(String) -> Self
+pub fn[E : @ui.IntoElement] BaseTableGroup::child(Self, E) -> Self
+pub fn BaseTableGroup::header(String) -> Self
+pub fn BaseTableGroup::into_any(Self) -> @ui.AnyElement
+pub fn BaseTableGroup::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub fn BaseTableGroup::role(Self) -> TableRole
+pub impl @ui.IntoElement for BaseTableGroup
+pub impl @ui.RenderOnce for BaseTableGroup
+
+pub struct BaseTableRow {
+  // private fields
+}
+pub fn[E : @ui.IntoElement] BaseTableRow::child(Self, E) -> Self
+pub fn BaseTableRow::into_any(Self) -> @ui.AnyElement
+pub fn BaseTableRow::new(String, Int32) -> Self
+pub fn BaseTableRow::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub fn BaseTableRow::role(Self) -> TableRole
+pub fn BaseTableRow::row_index(Self) -> Int32
+pub impl @ui.IntoElement for BaseTableRow
+pub impl @ui.RenderOnce for BaseTableRow
+
 pub struct Button {
   // private fields
 }
@@ -153,6 +460,8 @@ pub fn Button::custom(Self, ButtonCustomVariant) -> Self
 pub fn Button::danger(Self) -> Self
 pub fn Button::disabled(Self, Bool) -> Self
 pub fn Button::dropdown_caret(Self, Bool) -> Self
+pub fn Button::dropdown_menu(Self, (PopupMenu, @ui.Window, @ui.Context[PopupMenu]) -> PopupMenu) -> DropdownMenu
+pub fn Button::dropdown_menu_with_anchor(Self, @ui.Anchor, (PopupMenu, @ui.Window, @ui.Context[PopupMenu]) -> PopupMenu) -> DropdownMenu
 pub fn Button::focus_ring(Self, Bool) -> Self
 pub fn Button::ghost(Self) -> Self
 pub fn Button::icon(Self, @icons.IconName) -> Self
@@ -161,9 +470,14 @@ pub fn Button::label(Self, String) -> Self
 pub fn Button::large(Self) -> Self
 pub fn Button::link(Self) -> Self
 pub fn Button::loading(Self, Bool) -> Self
+pub fn Button::loading_icon(Self, @icons.IconName) -> Self
 pub fn Button::new(String) -> Self
 pub fn Button::on_click(Self, (@ui.Window, @ui.App) -> Unit) -> Self
+pub fn Button::on_click_event(Self, (@ui.ClickEvent, @ui.Window, @ui.App) -> Unit) -> Self
+pub fn Button::on_hover(Self, (Bool, @ui.Window, @ui.App) -> Unit) -> Self
+pub fn Button::open(Self, Bool) -> Self
 pub fn Button::outline(Self) -> Self
+pub fn Button::prepare_for_toolbar(Self) -> Self
 pub fn Button::primary(Self) -> Self
 pub fn Button::refine(Self, (@ui.Div) -> @ui.Div) -> Self
 pub fn Button::rounded(Self, ButtonRounded) -> Self
@@ -171,13 +485,20 @@ pub fn Button::secondary(Self) -> Self
 pub fn Button::selected(Self, Bool) -> Self
 pub fn Button::small(Self) -> Self
 pub fn Button::success(Self) -> Self
+pub fn Button::tab_index(Self, Int32) -> Self
 pub fn Button::tab_stop(Self, Bool) -> Self
 pub fn Button::text(Self) -> Self
 pub fn Button::tooltip(Self, String) -> Self
+pub fn Button::tooltip_builder(Self, (@ui.Window, @ui.App) -> @ui.AnyElement) -> Self
+pub fn Button::tooltip_placement(Self, @ui.Placement) -> Self
+pub fn Button::tooltip_show_delay(Self, Double) -> Self
+pub fn Button::tooltip_with_action(Self, String, @ui.Action, context? : String) -> Self
+pub fn Button::track_focus(Self, @ui.FocusHandle) -> Self
 pub fn Button::warning(Self) -> Self
 pub fn Button::with_size(Self, Size) -> Self
 pub fn Button::with_variant(Self, ButtonVariant) -> Self
 pub fn Button::xsmall(Self) -> Self
+pub impl Selectable for Button
 pub impl @ui.IntoElement for Button
 pub impl @ui.RenderOnce for Button
 
@@ -198,15 +519,28 @@ pub struct ButtonGroup {
 pub fn ButtonGroup::child(Self, Button) -> Self
 pub fn ButtonGroup::children(Self, Array[Button]) -> Self
 pub fn ButtonGroup::compact(Self) -> Self
+pub fn ButtonGroup::danger(Self) -> Self
 pub fn ButtonGroup::disabled(Self, Bool) -> Self
+pub fn ButtonGroup::ghost(Self) -> Self
+pub fn ButtonGroup::info(Self) -> Self
+pub fn ButtonGroup::large(Self) -> Self
+pub fn ButtonGroup::layout(Self, @ui.Axis) -> Self
+pub fn ButtonGroup::link(Self) -> Self
 pub fn ButtonGroup::multiple(Self, Bool) -> Self
 pub fn ButtonGroup::new(String) -> Self
 pub fn ButtonGroup::on_click(Self, (Array[Int32], @ui.Window, @ui.App) -> Unit) -> Self
 pub fn ButtonGroup::outline(Self) -> Self
+pub fn ButtonGroup::primary(Self) -> Self
+pub fn ButtonGroup::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub fn ButtonGroup::secondary(Self) -> Self
 pub fn ButtonGroup::small(Self) -> Self
+pub fn ButtonGroup::success(Self) -> Self
+pub fn ButtonGroup::text(Self) -> Self
 pub fn ButtonGroup::vertical(Self) -> Self
+pub fn ButtonGroup::warning(Self) -> Self
 pub fn ButtonGroup::with_size(Self, Size) -> Self
 pub fn ButtonGroup::with_variant(Self, ButtonVariant) -> Self
+pub fn ButtonGroup::xsmall(Self) -> Self
 pub impl @ui.IntoElement for ButtonGroup
 pub impl @ui.RenderOnce for ButtonGroup
 
@@ -234,6 +568,14 @@ pub(all) enum ButtonVariant {
   Custom(ButtonCustomVariant)
 }
 
+pub struct Caret {
+  // private fields
+}
+pub fn Caret::new(Size) -> Self
+pub fn Caret::text_color(Self, @scene.Rgba) -> Self
+pub impl @ui.IntoElement for Caret
+pub impl @ui.RenderOnce for Caret
+
 pub struct Checkbox {
   // private fields
 }
@@ -245,13 +587,400 @@ pub fn Checkbox::indeterminate(Self, Bool) -> Self
 pub fn Checkbox::label(Self, String) -> Self
 pub fn Checkbox::large(Self) -> Self
 pub fn Checkbox::new(String) -> Self
+pub fn Checkbox::on_change(Self, (Bool, @ui.Window, @ui.App) -> Unit) -> Self
 pub fn Checkbox::on_click(Self, (Bool, @ui.Window, @ui.App) -> Unit) -> Self
+pub fn Checkbox::refine(Self, (@ui.Div) -> @ui.Div) -> Self
 pub fn Checkbox::small(Self) -> Self
+pub fn Checkbox::tab_index(Self, Int32) -> Self
 pub fn Checkbox::tab_stop(Self, Bool) -> Self
 pub fn Checkbox::tooltip(Self, String) -> Self
+pub fn Checkbox::tooltip_show_delay(Self, Double) -> Self
 pub fn Checkbox::with_size(Self, Size) -> Self
+pub impl Selectable for Checkbox
 pub impl @ui.IntoElement for Checkbox
 pub impl @ui.RenderOnce for Checkbox
+
+pub(all) struct Column {
+  key : String
+  name : String
+  mut align : @text.TextAlign
+  mut sort : ColumnSort?
+  mut paddings : @scene.Edges?
+  mut width : Float
+  mut fixed : ColumnFixed?
+  mut resizable : Bool
+  mut movable : Bool
+  mut selectable : Bool
+  mut min_width : Float
+  mut max_width : Float
+}
+pub fn Column::ascending(Self) -> Self
+pub fn Column::descending(Self) -> Self
+pub fn Column::fixed(Self, ColumnFixed) -> Self
+pub fn Column::fixed_left(Self) -> Self
+pub fn Column::fixed_right(Self) -> Self
+pub fn Column::max_width(Self, Float) -> Self
+pub fn Column::min_width(Self, Float) -> Self
+pub fn Column::movable(Self, Bool) -> Self
+pub fn Column::new(String, String) -> Self
+pub fn Column::p_0(Self) -> Self
+pub fn Column::paddings(Self, @scene.Edges) -> Self
+pub fn Column::resizable(Self, Bool) -> Self
+pub fn Column::selectable(Self, Bool) -> Self
+pub fn Column::sort(Self, ColumnSort) -> Self
+pub fn Column::sortable(Self) -> Self
+pub fn Column::text_center(Self) -> Self
+pub fn Column::text_right(Self) -> Self
+pub fn Column::width(Self, Float) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ColumnFixed {
+  Left
+  Right
+}
+
+pub(all) struct ColumnGroup {
+  label : String
+  span : Int32
+}
+pub fn ColumnGroup::new(String, Int32) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ColumnSort {
+  Default
+  Ascending
+  Descending
+}
+
+pub struct Combobox[V] {
+  // private fields
+}
+pub fn[V] Combobox::appearance(Self[V], Bool) -> Self[V]
+pub fn[V] Combobox::check_icon(Self[V], @icons.IconName) -> Self[V]
+pub fn[V] Combobox::cleanable(Self[V], Bool) -> Self[V]
+pub fn[V] Combobox::disabled(Self[V], Bool) -> Self[V]
+pub fn[V] Combobox::empty(Self[V], (@ui.Window, @ui.App) -> @ui.AnyElement) -> Self[V]
+pub fn[V] Combobox::focus_ring(Self[V], Bool) -> Self[V]
+pub fn[V] Combobox::footer(Self[V], (@ui.Window, @ui.App) -> @ui.AnyElement) -> Self[V]
+pub fn[V] Combobox::highlight_matches(Self[V], Bool) -> Self[V]
+pub fn[V] Combobox::icon(Self[V], @icons.IconName) -> Self[V]
+pub fn[V] Combobox::large(Self[V]) -> Self[V]
+pub fn[V] Combobox::menu_max_h(Self[V], Float) -> Self[V]
+pub fn[V] Combobox::menu_width(Self[V], Float) -> Self[V]
+pub fn[V] Combobox::new(@ui.Entity[ComboboxState[V]]) -> Self[V]
+pub fn[V] Combobox::placeholder(Self[V], String) -> Self[V]
+pub fn[V] Combobox::refine(Self[V], (@ui.Div) -> @ui.Div) -> Self[V]
+pub fn[V] Combobox::render_trigger(Self[V], (ComboboxTriggerContext[V], @ui.Window, @ui.App) -> @ui.AnyElement) -> Self[V]
+pub fn[V] Combobox::search_placeholder(Self[V], String) -> Self[V]
+pub fn[V] Combobox::small(Self[V]) -> Self[V]
+pub fn[V] Combobox::w(Self[V], Float) -> Self[V]
+pub fn[V] Combobox::with_size(Self[V], Size) -> Self[V]
+pub fn[V] Combobox::xsmall(Self[V]) -> Self[V]
+pub impl[V] @ui.IntoElement for Combobox[V]
+pub impl[V] @ui.RenderOnce for Combobox[V]
+
+pub(all) enum ComboboxEvent[V] {
+  Change(Array[V])
+  Confirm(Array[V])
+}
+
+pub struct ComboboxRoot {
+  // private fields
+}
+pub fn[E : @ui.IntoElement] ComboboxRoot::child(Self, E) -> Self
+pub fn ComboboxRoot::content_focus_handle(Self, @ui.FocusHandle) -> Self
+pub fn ComboboxRoot::disabled(Self, Bool) -> Self
+pub fn ComboboxRoot::focus_handle(Self, @ui.FocusHandle) -> Self
+pub fn ComboboxRoot::new(String) -> Self
+pub fn ComboboxRoot::on_confirm(Self, (@ui.Window, @ui.App) -> Unit) -> Self
+pub fn ComboboxRoot::on_dismiss(Self, (@ui.Window, @ui.App) -> Unit) -> Self
+pub fn ComboboxRoot::on_open_change(Self, (Bool, @ui.Window, @ui.App) -> Unit) -> Self
+pub fn ComboboxRoot::open(Self, Bool) -> Self
+pub fn ComboboxRoot::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub impl @ui.IntoElement for ComboboxRoot
+
+pub struct ComboboxState[V] {
+  // private fields
+}
+pub fn[V] ComboboxState::add_selected_index(Self[V], IndexPath, @ui.Context[Self[V]]) -> Bool
+pub fn[V] ComboboxState::clear_selection(Self[V], @ui.Context[Self[V]]) -> Unit
+pub fn[V] ComboboxState::events(Self[V]) -> @ui.EventEmitter[ComboboxEvent[V]]
+pub fn[V] ComboboxState::focus(Self[V], @ui.Window) -> Unit
+pub fn[V] ComboboxState::focus_handle(Self[V], @ui.App) -> @ui.FocusHandle
+pub fn[V : Eq] ComboboxState::handle_item_select(Self[V], IndexPath, @ui.Window, @ui.Context[Self[V]]) -> Unit
+pub fn[V] ComboboxState::is_multiple(Self[V]) -> Bool
+pub fn[V] ComboboxState::is_open(Self[V]) -> Bool
+pub fn[V] ComboboxState::list(Self[V]) -> @ui.Entity[ListState[SearchableListAdapter[V]]]
+pub fn[V] ComboboxState::list_state(Self[V]) -> SearchableListState[V]
+pub fn[V] ComboboxState::multiple(Self[V], Bool) -> Self[V]
+pub fn[V : Eq] ComboboxState::new(SearchableListDelegate[V], Array[IndexPath], @ui.Window, @ui.Context[Self[V]]) -> Self[V]
+pub fn[V] ComboboxState::query(Self[V], @ui.App) -> String
+pub fn[V] ComboboxState::remove_selected_index(Self[V], IndexPath, @ui.Context[Self[V]]) -> Bool
+pub fn[V] ComboboxState::searchable(Self[V], Bool) -> Self[V]
+pub fn[V] ComboboxState::selected_value(Self[V]) -> V?
+pub fn[V] ComboboxState::selected_values(Self[V]) -> Array[V]
+pub fn[V] ComboboxState::selection(Self[V]) -> Array[(IndexPath, SearchableItem[V])]
+pub fn[V] ComboboxState::set_items(Self[V], SearchableListDelegate[V], @ui.Context[Self[V]]) -> Unit
+pub fn[V] ComboboxState::set_query(Self[V], String, @ui.Context[Self[V]]) -> Unit
+pub fn[V] ComboboxState::set_selected_indices(Self[V], Array[IndexPath], @ui.Context[Self[V]]) -> Unit
+pub fn[V] ComboboxState::set_selected_values(Self[V], Array[V], @ui.Context[Self[V]]) -> Unit
+
+pub struct ComboboxTriggerContext[V] {
+  // private fields
+}
+pub fn[V] ComboboxTriggerContext::is_disabled(Self[V]) -> Bool
+pub fn[V] ComboboxTriggerContext::is_open(Self[V]) -> Bool
+pub fn[V] ComboboxTriggerContext::placeholder(Self[V]) -> String?
+pub fn[V] ComboboxTriggerContext::selection(Self[V]) -> Array[(IndexPath, SearchableItem[V])]
+pub fn[V] ComboboxTriggerContext::size(Self[V]) -> Size
+
+pub struct ContextMenu {
+  // private fields
+}
+pub fn ContextMenu::anchor(Self, @ui.Anchor) -> Self
+pub fn ContextMenu::fit(Self, @ui.FitMode) -> Self
+pub fn ContextMenu::handle(Self, ContextMenuHandle) -> Self
+pub fn ContextMenu::menu(Self, (PopupMenu, @ui.Window, @ui.Context[PopupMenu]) -> PopupMenu) -> Self
+pub fn ContextMenu::new(String, @ui.Div) -> Self
+pub fn ContextMenu::occlude(Self, Bool) -> Self
+pub impl @ui.IntoElement for ContextMenu
+pub impl @ui.RenderOnce for ContextMenu
+
+pub struct ContextMenuHandle {
+  // private fields
+}
+pub fn ContextMenuHandle::new() -> Self
+pub fn ContextMenuHandle::open(Self, @ui.Window, @ui.App) -> Bool
+
+pub struct DataTable[D] {
+  // private fields
+}
+pub fn[D] DataTable::accessibility_label(Self[D], String) -> Self[D]
+pub fn[D] DataTable::bordered(Self[D], Bool) -> Self[D]
+pub fn[D] DataTable::fixed_cols_border(Self[D], Bool) -> Self[D]
+pub fn[D] DataTable::focus_ring(Self[D], Bool) -> Self[D]
+pub fn[D] DataTable::get_accessibility_label(Self[D]) -> String?
+pub fn[D] DataTable::header_row_height(Self[D], Float) -> Self[D]
+pub fn[D : TableDelegate] DataTable::into_any(Self[D]) -> @ui.AnyElement
+pub fn[D] DataTable::is_focus_ring_enabled(Self[D]) -> Bool
+pub fn[D] DataTable::large(Self[D]) -> Self[D]
+pub fn[D] DataTable::new(@ui.Entity[TableState[D]]) -> Self[D]
+pub fn[D] DataTable::scroll_bounce(Self[D], Bool) -> Self[D]
+pub fn[D] DataTable::scrollbar_mode(Self[D], ScrollbarMode) -> Self[D]
+pub fn[D] DataTable::scrollbar_visible(Self[D], Bool, Bool) -> Self[D]
+pub fn[D] DataTable::small(Self[D]) -> Self[D]
+pub fn[D] DataTable::stripe(Self[D], Bool) -> Self[D]
+pub fn[D] DataTable::with_size(Self[D], Size) -> Self[D]
+pub fn[D] DataTable::xsmall(Self[D]) -> Self[D]
+pub impl[D : TableDelegate] @ui.IntoElement for DataTable[D]
+pub impl[D : TableDelegate] @ui.RenderOnce for DataTable[D]
+
+pub struct Dialog {
+  // private fields
+}
+pub fn Dialog::button_props(Self, DialogButtonProps) -> Self
+pub fn Dialog::centered(Self) -> Self
+pub fn[E : @ui.IntoElement] Dialog::child(Self, E) -> Self
+pub fn Dialog::close_button(Self, Bool) -> Self
+pub fn Dialog::content(Self, (DialogContent, @ui.Window, @ui.App) -> DialogContent) -> Self
+pub fn Dialog::entrance(Self, DialogEntrance) -> Self
+pub fn[E : @ui.IntoElement] Dialog::footer(Self, E) -> Self
+pub fn Dialog::initial_focus(Self, @ui.FocusHandle) -> Self
+pub fn Dialog::keyboard(Self, Bool) -> Self
+pub fn Dialog::margin_top(Self, Float) -> Self
+pub fn Dialog::max_w(Self, Float) -> Self
+pub fn Dialog::new(@ui.App) -> Self
+pub fn Dialog::on_cancel(Self, (@ui.ClickEvent, @ui.Window, @ui.App) -> Bool) -> Self
+pub fn Dialog::on_close(Self, (@ui.ClickEvent, @ui.Window, @ui.App) -> Unit) -> Self
+pub fn Dialog::on_ok(Self, (@ui.ClickEvent, @ui.Window, @ui.App) -> Bool) -> Self
+pub fn Dialog::overlay(Self, Bool) -> Self
+pub fn Dialog::overlay_closable(Self, Bool) -> Self
+pub fn Dialog::p(Self, Float) -> Self
+pub fn Dialog::pb(Self, Float) -> Self
+pub fn Dialog::pl(Self, Float) -> Self
+pub fn Dialog::pr(Self, Float) -> Self
+pub fn Dialog::pt(Self, Float) -> Self
+pub fn Dialog::px(Self, Float) -> Self
+pub fn Dialog::py(Self, Float) -> Self
+pub fn Dialog::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub fn[E : @ui.IntoElement] Dialog::title(Self, E) -> Self
+pub fn[E : @ui.IntoElement] Dialog::trigger(Self, E) -> Self
+pub fn Dialog::w(Self, Float) -> Self
+pub fn Dialog::width(Self, Float) -> Self
+pub impl @ui.IntoElement for Dialog
+pub impl @ui.RenderOnce for Dialog
+
+pub struct DialogAction {
+  // private fields
+}
+pub fn[E : @ui.IntoElement] DialogAction::child(Self, E) -> Self
+pub fn DialogAction::new(id? : String) -> Self
+pub fn DialogAction::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub fn[E : @ui.IntoElement] DialogAction::trigger(Self, (Button) -> E) -> Self
+pub impl @ui.IntoElement for DialogAction
+pub impl @ui.RenderOnce for DialogAction
+
+pub struct DialogBackdrop {
+  // private fields
+}
+pub fn[E : @ui.IntoElement] DialogBackdrop::child(Self, E) -> Self
+pub fn DialogBackdrop::new() -> Self
+pub fn DialogBackdrop::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub impl @ui.IntoElement for DialogBackdrop
+pub impl @ui.RenderOnce for DialogBackdrop
+
+pub struct DialogButtonProps {
+  // private fields
+}
+pub fn DialogButtonProps::cancel_text(Self, String) -> Self
+pub fn DialogButtonProps::cancel_variant(Self, ButtonVariant) -> Self
+pub fn DialogButtonProps::new() -> Self
+pub fn DialogButtonProps::ok_text(Self, String) -> Self
+pub fn DialogButtonProps::ok_variant(Self, ButtonVariant) -> Self
+pub fn DialogButtonProps::on_cancel(Self, (@ui.ClickEvent, @ui.Window, @ui.App) -> Bool) -> Self
+pub fn DialogButtonProps::on_close(Self, (@ui.ClickEvent, @ui.Window, @ui.App) -> Unit) -> Self
+pub fn DialogButtonProps::on_ok(Self, (@ui.ClickEvent, @ui.Window, @ui.App) -> Bool) -> Self
+pub fn DialogButtonProps::show_cancel(Self, Bool) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum DialogChangeReason {
+  TriggerPress
+  BackdropPress
+  Cancel
+  Confirm
+  Imperative
+}
+
+pub struct DialogClose {
+  // private fields
+}
+pub fn[E : @ui.IntoElement] DialogClose::child(Self, E) -> Self
+pub fn DialogClose::new(id? : String) -> Self
+pub fn DialogClose::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub fn[E : @ui.IntoElement] DialogClose::trigger(Self, (Button) -> E) -> Self
+pub impl @ui.IntoElement for DialogClose
+pub impl @ui.RenderOnce for DialogClose
+
+pub struct DialogContent {
+  // private fields
+}
+pub fn[E : @ui.IntoElement] DialogContent::child(Self, E) -> Self
+pub fn DialogContent::new() -> Self
+pub fn DialogContent::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub impl @ui.IntoElement for DialogContent
+pub impl @ui.RenderOnce for DialogContent
+
+pub struct DialogDescription {
+  // private fields
+}
+pub fn[E : @ui.IntoElement] DialogDescription::child(Self, E) -> Self
+pub fn DialogDescription::new() -> Self
+pub fn DialogDescription::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub impl @ui.IntoElement for DialogDescription
+pub impl @ui.RenderOnce for DialogDescription
+
+#derive(Eq, @debug.Debug)
+pub(all) enum DialogEntrance {
+  SlideDown
+  Fade
+  FadeSlide
+  None
+}
+pub impl Default for DialogEntrance
+
+pub struct DialogFooter {
+  // private fields
+}
+pub fn[E : @ui.IntoElement] DialogFooter::child(Self, E) -> Self
+pub fn DialogFooter::new() -> Self
+pub fn DialogFooter::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub impl @ui.IntoElement for DialogFooter
+pub impl @ui.RenderOnce for DialogFooter
+
+pub struct DialogHandle {
+  // private fields
+}
+pub fn DialogHandle::close(Self, @ui.Window, @ui.App) -> Unit
+pub fn DialogHandle::is_open(Self) -> Bool
+pub fn DialogHandle::new(Bool) -> Self
+pub fn DialogHandle::open(Self, @ui.Window, @ui.App) -> Unit
+
+pub struct DialogHeader {
+  // private fields
+}
+pub fn[E : @ui.IntoElement] DialogHeader::child(Self, E) -> Self
+pub fn DialogHeader::new() -> Self
+pub fn DialogHeader::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub impl @ui.IntoElement for DialogHeader
+pub impl @ui.RenderOnce for DialogHeader
+
+#derive(Eq, Hash, @debug.Debug)
+pub struct DialogId(Int32)
+pub impl Compare for DialogId
+
+pub struct DialogPopup {
+  // private fields
+}
+pub fn[E : @ui.IntoElement] DialogPopup::child(Self, E) -> Self
+pub fn DialogPopup::new() -> Self
+pub fn DialogPopup::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub impl @ui.IntoElement for DialogPopup
+pub impl @ui.RenderOnce for DialogPopup
+
+pub struct DialogTitle {
+  // private fields
+}
+pub fn[E : @ui.IntoElement] DialogTitle::child(Self, E) -> Self
+pub fn DialogTitle::new() -> Self
+pub fn DialogTitle::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub impl @ui.IntoElement for DialogTitle
+pub impl @ui.RenderOnce for DialogTitle
+
+pub struct DialogTrigger {
+  // private fields
+}
+pub fn DialogTrigger::handle(Self, DialogHandle) -> Self
+pub fn[E : @ui.IntoElement] DialogTrigger::new(E) -> Self
+pub fn DialogTrigger::on_open(Self, (@ui.Window, @ui.App) -> Unit) -> Self
+pub impl @ui.IntoElement for DialogTrigger
+pub impl @ui.RenderOnce for DialogTrigger
+
+pub struct DropdownButton {
+  // private fields
+}
+pub fn DropdownButton::button(Self, Button) -> Self
+pub fn DropdownButton::danger(Self) -> Self
+pub fn DropdownButton::disabled(Self, Bool) -> Self
+pub fn DropdownButton::dropdown_menu(Self, (PopupMenu, @ui.Window, @ui.Context[PopupMenu]) -> PopupMenu) -> Self
+pub fn DropdownButton::dropdown_menu_with_anchor(Self, @ui.Anchor, (PopupMenu, @ui.Window, @ui.Context[PopupMenu]) -> PopupMenu) -> Self
+pub fn DropdownButton::ghost(Self) -> Self
+pub fn DropdownButton::info(Self) -> Self
+pub fn DropdownButton::large(Self) -> Self
+pub fn DropdownButton::new(String) -> Self
+pub fn DropdownButton::outline(Self) -> Self
+pub fn DropdownButton::primary(Self) -> Self
+pub fn DropdownButton::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub fn DropdownButton::secondary(Self) -> Self
+pub fn DropdownButton::selected(Self, Bool) -> Self
+pub fn DropdownButton::small(Self) -> Self
+pub fn DropdownButton::success(Self) -> Self
+pub fn DropdownButton::warning(Self) -> Self
+pub fn DropdownButton::with_size(Self, Size) -> Self
+pub fn DropdownButton::with_variant(Self, ButtonVariant) -> Self
+pub fn DropdownButton::xsmall(Self) -> Self
+pub impl Selectable for DropdownButton
+pub impl @ui.IntoElement for DropdownButton
+pub impl @ui.RenderOnce for DropdownButton
+
+pub struct DropdownMenu {
+  // private fields
+}
+pub fn DropdownMenu::anchor(Self, @ui.Anchor) -> Self
+pub fn DropdownMenu::disabled(Self, Bool) -> Self
+pub fn DropdownMenu::new(String, (Bool) -> @ui.AnyElement, (PopupMenu, @ui.Window, @ui.Context[PopupMenu]) -> PopupMenu) -> Self
+pub fn DropdownMenu::on_open_change(Self, (Bool, @ui.Window, @ui.App) -> Unit) -> Self
+pub impl @ui.IntoElement for DropdownMenu
+pub impl @ui.RenderOnce for DropdownMenu
 
 pub(all) enum FocusLine {
   Edge
@@ -259,22 +988,201 @@ pub(all) enum FocusLine {
   Outside
 }
 
+#derive(Eq, @debug.Debug)
+pub(all) enum HighlightsMatch {
+  Prefix(String)
+  Full(String)
+}
+pub fn HighlightsMatch::as_str(Self) -> String
+pub fn HighlightsMatch::is_prefix(Self) -> Bool
+
+pub struct HorizontalScrollClaim {
+  // private fields
+}
+pub fn HorizontalScrollClaim::at(Self) -> Double
+pub fn HorizontalScrollClaim::delta_x(Self) -> Float
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) struct IndexPath {
+  section : Int32
+  row : Int32
+  column : Int32
+}
+pub fn IndexPath::default() -> Self
+pub fn IndexPath::eq_row(Self, Self) -> Bool
+pub fn IndexPath::new(Int32) -> Self
+pub fn IndexPath::to_string(Self) -> String
+pub fn IndexPath::with_column(Self, Int32) -> Self
+pub fn IndexPath::with_row(Self, Int32) -> Self
+pub fn IndexPath::with_section(Self, Int32) -> Self
+
 pub struct Kbd {
   // private fields
 }
-pub fn Kbd::format(@ui.Keystroke) -> String
+pub fn Kbd::appearance(Self, Bool) -> Self
+pub fn Kbd::binding_for_action(@ui.Action, @ui.Window, context? : String) -> Self?
+pub fn Kbd::binding_for_action_in(@ui.Action, @ui.FocusHandle, @ui.Window) -> Self?
+pub fn Kbd::default_platform() -> KbdPlatform
+pub fn Kbd::format(@ui.Keystroke, platform? : KbdPlatform) -> String
+pub fn Kbd::from_binding(@ui.KeyBinding) -> Self
+pub fn Kbd::global_binding_for_action(@ui.Action, @ui.Window) -> Self?
+pub fn Kbd::keystroke(Self) -> @ui.Keystroke
 pub fn Kbd::label(String) -> Self
 pub fn Kbd::new(@ui.Keystroke) -> Self
 pub fn Kbd::outline(Self) -> Self
 pub fn Kbd::parse(String) -> Self
+pub fn Kbd::platform(Self, KbdPlatform) -> Self
+pub fn Kbd::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub fn Kbd::set_default_platform(KbdPlatform) -> Unit
+pub fn Kbd::text(Self) -> String
 pub impl @ui.IntoElement for Kbd
 pub impl @ui.RenderOnce for Kbd
+
+#derive(Eq, @debug.Debug)
+pub(all) enum KbdPlatform {
+  MacOS
+  Windows
+  Linux
+}
+
+pub struct Label {
+  // private fields
+}
+pub fn Label::highlights(Self, String) -> Self
+pub fn Label::highlights_match(Self, HighlightsMatch) -> Self
+pub fn Label::id(Self, String) -> Self
+pub fn Label::masked(Self, Bool) -> Self
+pub fn Label::new(String) -> Self
+pub fn Label::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub fn Label::secondary(Self, String) -> Self
+pub impl @ui.IntoElement for Label
+pub impl @ui.RenderOnce for Label
 
 #derive(Eq, @debug.Debug)
 pub(all) enum LabelSide {
   Left
   Right
 }
+
+pub struct List[D] {
+  // private fields
+}
+pub fn[D] List::hold_items_height(Self[D], Bool) -> Self[D]
+pub fn[D] List::large(Self[D]) -> Self[D]
+pub fn[D] List::max_h(Self[D], Float) -> Self[D]
+pub fn[D] List::new(@ui.Entity[ListState[D]]) -> Self[D]
+pub fn[D] List::padding(Self[D], Float) -> Self[D]
+pub fn[D] List::refine(Self[D], (@ui.Div) -> @ui.Div) -> Self[D]
+pub fn[D] List::search_placeholder(Self[D], String) -> Self[D]
+pub fn[D] List::small(Self[D]) -> Self[D]
+pub fn[D] List::with_size(Self[D], Size) -> Self[D]
+pub impl[D : ListDelegate] @ui.IntoElement for List[D]
+pub impl[D : ListDelegate] @ui.RenderOnce for List[D]
+
+pub(all) enum ListEvent {
+  Select(IndexPath)
+  Confirm(IndexPath)
+  Cancel
+}
+
+pub struct ListItem {
+  // private fields
+}
+pub fn ListItem::check_icon(Self, @icons.IconName) -> Self
+pub fn[E : @ui.IntoElement] ListItem::child(Self, E) -> Self
+pub fn[E : @ui.IntoElement] ListItem::children(Self, Array[E]) -> Self
+pub fn ListItem::confirmed(Self, Bool) -> Self
+pub fn ListItem::disabled(Self, Bool) -> Self
+pub fn ListItem::new(String) -> Self
+pub fn ListItem::on_click(Self, (@ui.ClickEvent, @ui.Window, @ui.App) -> Unit) -> Self
+pub fn ListItem::on_mouse_down(Self, @ui.MouseButton, (@ui.MouseDownEvent, @ui.Window, @ui.App) -> Unit) -> Self
+pub fn ListItem::on_mouse_enter(Self, (@ui.MouseMoveEvent, @ui.Window, @ui.App) -> Unit) -> Self
+pub fn ListItem::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub fn ListItem::rounded(Self, Float) -> Self
+pub fn ListItem::selected(Self, Bool) -> Self
+pub fn ListItem::separator(Self) -> Self
+pub fn[E : @ui.IntoElement] ListItem::suffix(Self, (@ui.Window, @ui.App) -> E) -> Self
+pub impl Selectable for ListItem
+pub impl @ui.IntoElement for ListItem
+pub impl @ui.RenderOnce for ListItem
+
+pub struct ListRow {
+  // private fields
+}
+pub fn[T : Selectable + @ui.IntoElement] ListRow::new(T) -> Self
+
+pub(all) enum ListScrollStrategy {
+  Top
+  Center
+}
+
+pub struct ListSeparatorItem {
+  // private fields
+}
+pub fn[E : @ui.IntoElement] ListSeparatorItem::child(Self, E) -> Self
+pub fn ListSeparatorItem::new() -> Self
+pub fn ListSeparatorItem::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub impl Selectable for ListSeparatorItem
+pub impl @ui.IntoElement for ListSeparatorItem
+pub impl @ui.RenderOnce for ListSeparatorItem
+
+pub(all) struct ListSettings {
+  mut active_highlight : Bool
+}
+pub fn ListSettings::global() -> Self
+
+pub struct ListState[D] {
+  // private fields
+}
+pub fn[D] ListState::cancel_search(Self[D]) -> Unit
+pub fn[D] ListState::delegate(Self[D]) -> D
+pub fn[D] ListState::events(Self[D]) -> @ui.EventEmitter[ListEvent]
+pub fn[D] ListState::focus(Self[D], @ui.Window, @ui.App) -> Unit
+pub fn[D] ListState::focus_handle(Self[D], @ui.App) -> @ui.FocusHandle
+pub fn[D : ListDelegate] ListState::has_items(Self[D], @ui.App) -> Bool
+pub fn[D] ListState::is_focused(Self[D], @ui.Window, @ui.App) -> Bool
+pub fn[D] ListState::is_searching(Self[D]) -> Bool
+pub fn[D] ListState::item_to_measure_index(Self[D]) -> IndexPath
+pub fn[D : ListDelegate] ListState::new(D, @ui.Window, @ui.Context[Self[D]]) -> Self[D]
+pub fn[D : ListDelegate] ListState::on_action_cancel(Self[D], @ui.Context[Self[D]]) -> Unit
+pub fn[D : ListDelegate] ListState::on_action_confirm(Self[D], Bool, @ui.Context[Self[D]]) -> Unit
+pub fn[D : ListDelegate] ListState::on_action_select_next(Self[D], @ui.Context[Self[D]]) -> Unit
+pub fn[D : ListDelegate] ListState::on_action_select_prev(Self[D], @ui.Context[Self[D]]) -> Unit
+pub fn[D] ListState::query(Self[D], @ui.App) -> String
+pub fn[D] ListState::query_input(Self[D]) -> @ui.Entity[@ui.TextInput]
+pub fn[D] ListState::reset_held_items_height(Self[D]) -> Unit
+pub fn[D] ListState::right_clicked_index(Self[D]) -> IndexPath?
+pub fn[D] ListState::scroll_handle(Self[D]) -> VirtualListHandle
+pub fn[D] ListState::scroll_to_item(Self[D], IndexPath, ListScrollStrategy, @ui.Context[Self[D]]) -> Unit
+pub fn[D] ListState::scroll_to_selected_item(Self[D], @ui.Context[Self[D]]) -> Unit
+pub fn[D : ListDelegate] ListState::search_from_input(Self[D], String, @ui.Context[Self[D]]) -> Unit
+pub fn[D] ListState::searchable(Self[D]) -> Bool
+pub fn[D : ListDelegate] ListState::select_first_item(Self[D], @ui.Context[Self[D]]) -> Unit
+pub fn[D : ListDelegate] ListState::select_prev_or_none(Self[D], @ui.Context[Self[D]]) -> Unit
+pub fn[D] ListState::selectable(Self[D]) -> Bool
+pub fn[D] ListState::selected_index(Self[D]) -> IndexPath?
+pub fn[D : ListDelegate] ListState::selected_item_exists(Self[D], @ui.App) -> Bool
+pub fn[D] ListState::set_delegate(Self[D], D) -> Unit
+pub fn[D] ListState::set_item_to_measure_index(Self[D], IndexPath, @ui.Context[Self[D]]) -> Unit
+pub fn[D : ListDelegate] ListState::set_query(Self[D], String, @ui.Context[Self[D]]) -> Unit
+pub fn[D] ListState::set_reset_on_cancel(Self[D], Bool) -> Unit
+pub fn[D : ListDelegate] ListState::set_right_clicked_index(Self[D], IndexPath?, @ui.Context[Self[D]]) -> Unit
+pub fn[D] ListState::set_searchable(Self[D], Bool, @ui.Context[Self[D]]) -> Unit
+pub fn[D] ListState::set_selectable(Self[D], Bool, @ui.Context[Self[D]]) -> Unit
+pub fn[D : ListDelegate] ListState::set_selected_index(Self[D], IndexPath?, @ui.Context[Self[D]]) -> Unit
+
+#derive(Eq, @debug.Debug)
+pub(all) enum MenuCheckSide {
+  Left
+  Right
+}
+
+pub struct MenuSide {
+  // private fields
+}
+pub fn MenuSide::is_above(Self) -> Bool
+pub fn MenuSide::new() -> Self
+pub fn MenuSide::reset(Self) -> Unit
 
 pub(all) struct MotionTokens {
   duration_fast : Double
@@ -290,24 +1198,143 @@ pub(all) struct MotionTokens {
 }
 pub fn MotionTokens::new() -> Self
 
+pub(all) struct OwnedMenu {
+  name : String
+  items : Array[OwnedMenuItem]
+}
+
+pub(all) enum OwnedMenuItem {
+  Action(name~ : String, action~ : @ui.Action, checked~ : Bool, disabled~ : Bool)
+  Separator
+  Submenu(OwnedMenu)
+}
+pub fn OwnedMenuItem::action(String, @ui.Action, checked? : Bool, disabled? : Bool) -> Self
+
 pub struct Popover {
   // private fields
 }
-pub fn Popover::anchor(Self, PopoverAnchor) -> Self
+pub fn Popover::anchor(Self, @ui.Anchor) -> Self
+pub fn Popover::appearance(Self, Bool) -> Self
+pub fn Popover::arrow(Self, Bool) -> Self
+pub fn Popover::boundary(Self, @scene.Bounds) -> Self
+pub fn[E : @ui.IntoElement] Popover::child(Self, E) -> Self
 pub fn Popover::content(Self, (@ui.Window, @ui.App) -> @ui.AnyElement) -> Self
+pub fn Popover::content_with_state(Self, (PopoverState, @ui.Window, @ui.App) -> @ui.AnyElement) -> Self
+pub fn Popover::default_open(Self, Bool) -> Self
+pub fn Popover::flip(Self, Bool) -> Self
+pub fn Popover::mouse_button(Self, @ui.MouseButton) -> Self
 pub fn Popover::new(String) -> Self
-pub fn Popover::no_padding(Self) -> Self
+pub fn Popover::offset(Self, Float) -> Self
+pub fn Popover::on_open_change(Self, (Bool, @ui.Window, @ui.App) -> Unit) -> Self
+pub fn Popover::open(Self, Bool) -> Self
+pub fn Popover::overlay_closable(Self, Bool) -> Self
+pub fn Popover::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub fn Popover::track_focus(Self, @ui.FocusHandle) -> Self
 pub fn[E : @ui.IntoElement] Popover::trigger(Self, E) -> Self
+pub fn Popover::trigger_style(Self, (@ui.Div) -> @ui.Div) -> Self
+pub fn Popover::trigger_with(Self, (Bool, @ui.Window, @ui.App) -> @ui.AnyElement) -> Self
 pub impl @ui.IntoElement for Popover
+pub impl @ui.ParentElement for Popover
 pub impl @ui.RenderOnce for Popover
 
-#derive(Eq, @debug.Debug)
-pub(all) enum PopoverAnchor {
-  BottomLeft
-  BottomRight
-  TopLeft
-  TopRight
+pub struct PopoverState {
+  // private fields
 }
+pub fn PopoverState::dismiss(Self, @ui.Window) -> Unit
+pub fn PopoverState::focus_handle(Self) -> @ui.FocusHandle
+pub fn PopoverState::is_open(Self) -> Bool
+pub fn PopoverState::show(Self, @ui.Window) -> Unit
+pub fn PopoverState::toggle(Self, @ui.Window) -> Unit
+
+pub struct Popup {
+  // private fields
+}
+pub fn Popup::anchor(Self, @ui.Anchor) -> Self
+pub fn Popup::boundary(Self, @scene.Bounds) -> Self
+pub fn[E : @ui.IntoElement] Popup::content(Self, E) -> Self
+pub fn Popup::fit(Self, @ui.FitMode) -> Self
+pub fn[E : @ui.IntoElement] Popup::new(String, E) -> Self
+pub fn Popup::offset(Self, Float) -> Self
+pub fn Popup::on_position(Self, (@ui.ResolvedPosition) -> Unit) -> Self
+pub fn Popup::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub impl @ui.IntoElement for Popup
+pub impl @ui.RenderOnce for Popup
+
+pub struct PopupMenu {
+  // private fields
+}
+pub fn PopupMenu::action_context(Self, @ui.FocusHandle) -> Self
+pub fn PopupMenu::active_submenu(Self) -> @ui.Entity[Self]?
+pub fn PopupMenu::bounds(Self) -> @scene.Bounds
+pub fn PopupMenu::build(@ui.Window, @ui.App, (Self, @ui.Window, @ui.Context[Self]) -> Self) -> @ui.Entity[Self]
+pub fn PopupMenu::check_side(Self, MenuCheckSide) -> Self
+pub fn PopupMenu::external_link_icon(Self, Bool) -> Self
+pub fn PopupMenu::focus_handle(Self) -> @ui.FocusHandle
+pub fn PopupMenu::has_enabled_items(Self) -> Bool
+pub fn PopupMenu::is_empty(Self) -> Bool
+pub fn PopupMenu::item(Self, PopupMenuItem) -> Self
+pub fn PopupMenu::item_bounds(Self, Int32) -> @scene.Bounds?
+pub fn PopupMenu::label(Self, String) -> Self
+pub fn PopupMenu::length(Self) -> Int32
+pub fn PopupMenu::link(Self, String, String) -> Self
+pub fn PopupMenu::link_with_disabled(Self, String, String, Bool) -> Self
+pub fn PopupMenu::link_with_icon(Self, String, @icons.IconName, String) -> Self
+pub fn PopupMenu::link_with_icon_and_disabled(Self, String, @icons.IconName, String, Bool) -> Self
+pub fn PopupMenu::max_h(Self, Float) -> Self
+pub fn PopupMenu::max_w(Self, Float) -> Self
+pub fn PopupMenu::menu(Self, String, @ui.Action) -> Self
+pub fn[E : @ui.IntoElement] PopupMenu::menu_element(Self, @ui.Action, (@ui.Window, @ui.App) -> E) -> Self
+pub fn[E : @ui.IntoElement] PopupMenu::menu_element_with_check(Self, Bool, @ui.Action, (@ui.Window, @ui.App) -> E) -> Self
+pub fn[E : @ui.IntoElement] PopupMenu::menu_element_with_check_and_disabled(Self, Bool, @ui.Action, Bool, (@ui.Window, @ui.App) -> E) -> Self
+pub fn[E : @ui.IntoElement] PopupMenu::menu_element_with_disabled(Self, @ui.Action, Bool, (@ui.Window, @ui.App) -> E) -> Self
+pub fn[E : @ui.IntoElement] PopupMenu::menu_element_with_icon(Self, @icons.IconName, @ui.Action, (@ui.Window, @ui.App) -> E) -> Self
+pub fn[E : @ui.IntoElement] PopupMenu::menu_element_with_icon_and_disabled(Self, @icons.IconName, @ui.Action, Bool, (@ui.Window, @ui.App) -> E) -> Self
+pub fn PopupMenu::menu_with_check(Self, String, Bool, @ui.Action) -> Self
+pub fn PopupMenu::menu_with_check_and_disabled(Self, String, Bool, @ui.Action, Bool) -> Self
+pub fn PopupMenu::menu_with_disabled(Self, String, @ui.Action, Bool) -> Self
+pub fn PopupMenu::menu_with_enable(Self, String, @ui.Action, Bool) -> Self
+pub fn PopupMenu::menu_with_icon(Self, String, @icons.IconName, @ui.Action) -> Self
+pub fn PopupMenu::menu_with_icon_and_disabled(Self, String, @icons.IconName, @ui.Action, Bool) -> Self
+pub fn PopupMenu::min_w(Self, Float) -> Self
+pub fn PopupMenu::new(@ui.App) -> Self
+pub fn PopupMenu::on_dismiss(Self, (@ui.Window, @ui.App) -> Unit) -> Self
+pub fn PopupMenu::rebuild(Self, @ui.Window, @ui.Context[Self], (Self, @ui.Window, @ui.Context[Self]) -> Self) -> Unit
+pub fn PopupMenu::scroll_offset(Self) -> Float
+pub fn PopupMenu::scrollable(Self, Bool) -> Self
+pub fn PopupMenu::selected_index(Self) -> Int32?
+pub fn PopupMenu::separator(Self) -> Self
+pub fn PopupMenu::shortcut_for(Self, @ui.Action, @ui.Window, @ui.App) -> String?
+pub fn PopupMenu::small(Self) -> Self
+pub fn PopupMenu::submenu(Self, String, @ui.Window, @ui.Context[Self], (Self, @ui.Window, @ui.Context[Self]) -> Self) -> Self
+pub fn PopupMenu::submenu_with_icon(Self, @icons.IconName?, String, @ui.Window, @ui.Context[Self], (Self, @ui.Window, @ui.Context[Self]) -> Self) -> Self
+pub fn PopupMenu::trigger_focus(Self, @ui.FocusHandle) -> Self
+pub fn PopupMenu::with_menu_items(Self, Array[OwnedMenuItem], @ui.Window, @ui.Context[Self]) -> Self
+pub fn PopupMenu::with_size(Self, Size) -> Self
+pub impl @ui.Render for PopupMenu
+
+pub struct PopupMenuItem {
+  // private fields
+}
+pub fn PopupMenuItem::action(Self, @ui.Action) -> Self
+pub fn PopupMenuItem::checked(Self, Bool) -> Self
+pub fn PopupMenuItem::danger(Self) -> Self
+pub fn PopupMenuItem::disabled(Self, Bool) -> Self
+pub fn[E : @ui.IntoElement] PopupMenuItem::element((@ui.Window, @ui.App) -> E) -> Self
+pub fn PopupMenuItem::icon(Self, @icons.IconName) -> Self
+pub fn PopupMenuItem::label(String) -> Self
+pub fn PopupMenuItem::link(String, String, open? : (String, @ui.Window, @ui.App) -> Unit) -> Self
+pub fn PopupMenuItem::new(String) -> Self
+pub fn PopupMenuItem::on_click(Self, (@ui.ClickEvent, @ui.Window, @ui.App) -> Unit) -> Self
+pub fn PopupMenuItem::separator() -> Self
+pub fn PopupMenuItem::submenu(String, @ui.Entity[PopupMenu]) -> Self
+
+pub struct PopupToken {
+  // private fields
+}
+pub fn PopupToken::close(Self) -> Unit
+pub fn PopupToken::has_popup_after(Self) -> Bool
+pub fn PopupToken::is_open(Self) -> Bool
+pub fn PopupToken::touch(Self) -> Unit
 
 pub struct Progress {
   // private fields
@@ -316,6 +1343,8 @@ pub fn Progress::color(Self, @scene.Rgba) -> Self
 pub fn Progress::large(Self) -> Self
 pub fn Progress::loading(Self, Bool) -> Self
 pub fn Progress::new(String) -> Self
+pub fn Progress::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub fn Progress::rounded(Self, Float) -> Self
 pub fn Progress::small(Self) -> Self
 pub fn Progress::value(Self, Float) -> Self
 pub fn Progress::with_size(Self, Size) -> Self
@@ -332,9 +1361,14 @@ pub fn Radio::focus_ring(Self, Bool) -> Self
 pub fn Radio::label(Self, String) -> Self
 pub fn Radio::large(Self) -> Self
 pub fn Radio::new(String) -> Self
+pub fn Radio::on_change(Self, (Bool, @ui.Window, @ui.App) -> Unit) -> Self
 pub fn Radio::on_click(Self, (Bool, @ui.Window, @ui.App) -> Unit) -> Self
+pub fn Radio::refine(Self, (@ui.Div) -> @ui.Div) -> Self
 pub fn Radio::small(Self) -> Self
+pub fn Radio::tab_index(Self, Int32) -> Self
 pub fn Radio::tab_stop(Self, Bool) -> Self
+pub fn Radio::tooltip(Self, String) -> Self
+pub fn Radio::tooltip_show_delay(Self, Double) -> Self
 pub fn Radio::with_size(Self, Size) -> Self
 pub impl @ui.IntoElement for Radio
 pub impl @ui.RenderOnce for Radio
@@ -345,12 +1379,243 @@ pub struct RadioGroup {
 pub fn RadioGroup::child(Self, Radio) -> Self
 pub fn RadioGroup::children(Self, Array[Radio]) -> Self
 pub fn RadioGroup::disabled(Self, Bool) -> Self
-pub fn RadioGroup::horizontal(Self) -> Self
+pub fn RadioGroup::horizontal(String) -> Self
+pub fn RadioGroup::layout(Self, @ui.Axis) -> Self
 pub fn RadioGroup::new(String) -> Self
 pub fn RadioGroup::on_change(Self, (Int32, @ui.Window, @ui.App) -> Unit) -> Self
+pub fn RadioGroup::on_click(Self, (Int32, @ui.Window, @ui.App) -> Unit) -> Self
+pub fn RadioGroup::refine(Self, (@ui.Div) -> @ui.Div) -> Self
 pub fn RadioGroup::selected_index(Self, Int32?) -> Self
+pub fn RadioGroup::vertical(String) -> Self
 pub impl @ui.IntoElement for RadioGroup
 pub impl @ui.RenderOnce for RadioGroup
+
+#derive(Eq, @debug.Debug)
+pub(all) enum RichText {
+  Plain(String)
+  Markdown(String)
+}
+pub fn RichText::render(Self, @ui.Window, String, @scene.Rgba, Float, Float, Float) -> @ui.AnyElement
+pub fn RichText::source(Self) -> String
+
+pub struct Root {
+  // private fields
+}
+pub fn[V : @ui.Render] Root::from_view(@ui.Entity[V]) -> Self
+pub fn Root::new(() -> @ui.AnyElement) -> Self
+pub impl @ui.Render for Root
+
+pub struct ScrollableMask {
+  // private fields
+}
+pub fn ScrollableMask::new(@ui.Axis, @ui.ScrollHandle) -> Self
+pub fn ScrollableMask::vertical_wheel(@ui.ScrollHandle) -> Self
+pub impl @ui.Element for ScrollableMask
+pub impl @ui.IntoElement for ScrollableMask
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ScrollbarMode {
+  Scrolling
+  Hover
+  Always
+}
+
+pub struct SearchableGroup[V] {
+  title : String
+  items : Array[SearchableItem[V]]
+}
+pub fn[V] SearchableGroup::item(Self[V], SearchableItem[V]) -> Self[V]
+pub fn[V] SearchableGroup::new(String) -> Self[V]
+pub fn[V] SearchableGroup::with_items(Self[V], Array[SearchableItem[V]]) -> Self[V]
+
+pub struct SearchableGroups[V] {
+  // private fields
+}
+pub fn[V : Eq] SearchableGroups::delegate(Self[V]) -> SearchableListDelegate[V]
+pub fn[V] SearchableGroups::get(Self[V], IndexPath) -> SearchableItem[V]?
+pub fn[V] SearchableGroups::items_count(Self[V], Int32) -> Int32
+pub fn[V] SearchableGroups::new(Array[SearchableGroup[V]]) -> Self[V]
+pub fn[V] SearchableGroups::push(Self[V], SearchableGroup[V]) -> Unit
+pub fn[V] SearchableGroups::search(Self[V], String) -> Unit
+pub fn[V] SearchableGroups::sections_count(Self[V]) -> Int32
+
+pub struct SearchableItem[V] {
+  value : V
+  title : String
+  disabled : Bool
+  // private fields
+}
+pub fn[V] SearchableItem::disabled(Self[V], Bool) -> Self[V]
+pub fn[V] SearchableItem::matches(Self[V], String) -> Bool
+pub fn[V] SearchableItem::new(V, String) -> Self[V]
+pub fn SearchableItem::of(String) -> Self[String]
+pub fn SearchableItem::of_strings(Array[String]) -> Array[Self[String]]
+pub fn[V] SearchableItem::with_display_title(Self[V], () -> @ui.AnyElement) -> Self[V]
+pub fn[V] SearchableItem::with_matches(Self[V], (String) -> Bool) -> Self[V]
+pub fn[V] SearchableItem::with_render(Self[V], (@ui.Window, @ui.App) -> @ui.AnyElement) -> Self[V]
+pub fn[V] SearchableItem::with_render_highlighted(Self[V], (String, @ui.Window, @ui.App) -> @ui.AnyElement) -> Self[V]
+
+pub struct SearchableListAdapter[V] {
+  mut delegate : SearchableListDelegate[V]
+  mut selected_index : IndexPath?
+  mut selection_snapshot : Array[(IndexPath, SearchableItem[V])]
+  mut query : String
+  mut highlight_matches : Bool
+  on_confirm : (IndexPath?, Bool, @ui.Window, @ui.Context[ListState[SearchableListAdapter[V]]]) -> Unit
+  on_cancel : (IndexPath?, @ui.Window, @ui.Context[ListState[SearchableListAdapter[V]]]) -> Unit
+  on_render_empty : (@ui.Window, @ui.App) -> @ui.AnyElement
+  mut size : Size
+  mut check_icon : @icons.IconName?
+}
+pub fn[V] SearchableListAdapter::cursor(Self[V]) -> IndexPath?
+pub fn[V] SearchableListAdapter::new(SearchableListDelegate[V], (IndexPath?, Bool, @ui.Window, @ui.Context[ListState[Self[V]]]) -> Unit, (IndexPath?, @ui.Window, @ui.Context[ListState[Self[V]]]) -> Unit, (@ui.Window, @ui.App) -> @ui.AnyElement) -> Self[V]
+pub fn[V] SearchableListAdapter::selection_snapshot(Self[V]) -> Array[(IndexPath, SearchableItem[V])]
+pub fn[V] SearchableListAdapter::set_check_icon(Self[V], @icons.IconName?) -> Unit
+pub fn[V] SearchableListAdapter::update_selection_snapshot(Self[V], Array[(IndexPath, SearchableItem[V])]) -> Unit
+pub impl[V] ListDelegate for SearchableListAdapter[V]
+
+pub(all) enum SearchableListChange {
+  Select(index~ : IndexPath)
+  Deselect(index~ : IndexPath)
+}
+
+pub struct SearchableListDelegate[V] {
+  sections_count : (@ui.App) -> Int32
+  items_count : (Int32) -> Int32
+  item : (IndexPath) -> SearchableItem[V]?
+  position : (V) -> IndexPath?
+  section : (Int32) -> String?
+  perform_search : (String, @ui.Window, @ui.App) -> Unit
+  render_item : (IndexPath, SearchableItem[V], Bool, @ui.Window, @ui.App) -> @ui.AnyElement?
+  render_section_header : (Int32, @ui.Window, @ui.App) -> @ui.AnyElement?
+  is_item_enabled : (IndexPath, SearchableItem[V], @ui.App) -> Bool
+  is_item_checked : (IndexPath, SearchableItem[V], Array[(IndexPath, SearchableItem[V])], @ui.App) -> Bool
+  on_will_change : (Array[(IndexPath, SearchableItem[V])], Array[SearchableListChange]) -> Unit
+  on_confirm : (Array[(IndexPath, SearchableItem[V])]) -> Unit
+}
+pub fn[V : Eq] SearchableListDelegate::from_array(Array[SearchableItem[V]]) -> Self[V]
+pub fn[V : Eq] SearchableListDelegate::new(items_count~ : (Int32) -> Int32, item~ : (IndexPath) -> SearchableItem[V]?, position~ : (V) -> IndexPath?, sections_count? : (@ui.App) -> Int32, section? : (Int32) -> String?, perform_search? : (String, @ui.Window, @ui.App) -> Unit, render_item? : (IndexPath, SearchableItem[V], Bool, @ui.Window, @ui.App) -> @ui.AnyElement?, render_section_header? : (Int32, @ui.Window, @ui.App) -> @ui.AnyElement?, is_item_enabled? : (IndexPath, SearchableItem[V], @ui.App) -> Bool, is_item_checked? : (IndexPath, SearchableItem[V], Array[(IndexPath, SearchableItem[V])], @ui.App) -> Bool, on_will_change? : (Array[(IndexPath, SearchableItem[V])], Array[SearchableListChange]) -> Unit, on_confirm? : (Array[(IndexPath, SearchableItem[V])]) -> Unit) -> Self[V]
+
+pub struct SearchableListItemElement {
+  // private fields
+}
+pub fn SearchableListItemElement::check_icon(Self, @icons.IconName) -> Self
+pub fn SearchableListItemElement::checked(Self, Bool) -> Self
+pub fn[E : @ui.IntoElement] SearchableListItemElement::child(Self, E) -> Self
+pub fn SearchableListItemElement::disabled(Self, Bool) -> Self
+pub fn SearchableListItemElement::new(Int32) -> Self
+pub fn SearchableListItemElement::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub fn SearchableListItemElement::with_size(Self, Size) -> Self
+pub impl Selectable for SearchableListItemElement
+pub impl @ui.IntoElement for SearchableListItemElement
+pub impl @ui.RenderOnce for SearchableListItemElement
+
+pub struct SearchableListState[V] {
+  focus_handle : @ui.FocusHandle
+  list : @ui.Entity[ListState[SearchableListAdapter[V]]]
+  mut selection : Array[(IndexPath, SearchableItem[V])]
+  mut open : Bool
+  mut size : Size
+  mut cleanable : Bool
+  mut placeholder : String?
+  mut search_placeholder : String?
+  mut highlight_matches : Bool
+  mut menu_width : Float?
+  mut menu_max_h : Float
+  menu_side : MenuSide
+  mut disabled : Bool
+  mut appearance : Bool
+  mut empty : ((@ui.Window, @ui.App) -> @ui.AnyElement)?
+}
+pub fn[V] SearchableListState::add_by_item(Self[V], IndexPath, SearchableItem[V]) -> Unit
+pub fn[V] SearchableListState::add_selected_index(Self[V], IndexPath, @ui.App) -> Bool
+pub fn[V] SearchableListState::clear_query(Self[V], @ui.App) -> Unit
+pub fn[V] SearchableListState::focus_handle(Self[V]) -> @ui.FocusHandle
+pub fn[V] SearchableListState::has_focus(Self[V], @ui.Window, @ui.App) -> Bool
+pub fn[V] SearchableListState::is_open(Self[V]) -> Bool
+pub fn[V, P] SearchableListState::new(SearchableListDelegate[V], Array[IndexPath], (IndexPath?, Bool, @ui.Window, @ui.Context[ListState[SearchableListAdapter[V]]]) -> Unit, (IndexPath?, @ui.Window, @ui.Context[ListState[SearchableListAdapter[V]]]) -> Unit, (@ui.Window, @ui.App) -> @ui.AnyElement, (P, @ui.Window, @ui.Context[P]) -> Unit, @ui.Window, @ui.Context[P]) -> Self[V]
+pub fn[V] SearchableListState::remove_by_index(Self[V], IndexPath) -> Bool
+pub fn[V] SearchableListState::remove_selected_index(Self[V], IndexPath) -> Bool
+pub fn[V] SearchableListState::selected_values(Self[V]) -> Array[V]
+pub fn[V] SearchableListState::selection(Self[V]) -> Array[(IndexPath, SearchableItem[V])]
+pub fn[V] SearchableListState::set_selected_indices(Self[V], Array[IndexPath], @ui.App) -> Unit
+pub fn[V] SearchableListState::sync_snapshot(Self[V], @ui.App) -> Unit
+
+pub struct SearchableVec[V] {
+  // private fields
+}
+pub fn[V : Eq] SearchableVec::delegate(Self[V]) -> SearchableListDelegate[V]
+pub fn[V] SearchableVec::get(Self[V], Int32) -> SearchableItem[V]?
+pub fn[V] SearchableVec::len(Self[V]) -> Int32
+pub fn[V] SearchableVec::new(Array[SearchableItem[V]]) -> Self[V]
+pub fn[V] SearchableVec::push(Self[V], SearchableItem[V]) -> Unit
+pub fn[V] SearchableVec::search(Self[V], String) -> Unit
+
+pub struct Select[V] {
+  // private fields
+}
+pub fn[V] Select::appearance(Self[V], Bool) -> Self[V]
+pub fn[V] Select::cleanable(Self[V], Bool) -> Self[V]
+pub fn[V] Select::disabled(Self[V], Bool) -> Self[V]
+pub fn[V] Select::empty(Self[V], (@ui.Window, @ui.App) -> @ui.AnyElement) -> Self[V]
+pub fn[V] Select::focus_ring(Self[V], Bool) -> Self[V]
+pub fn[V] Select::highlight_matches(Self[V], Bool) -> Self[V]
+pub fn[V] Select::icon(Self[V], @icons.IconName) -> Self[V]
+pub fn[V] Select::id(Self[V], String) -> Self[V]
+pub fn[V] Select::large(Self[V]) -> Self[V]
+pub fn[V] Select::menu_max_h(Self[V], Float) -> Self[V]
+pub fn[V] Select::menu_width(Self[V], Float) -> Self[V]
+pub fn[V] Select::new(@ui.Entity[SelectState[V]]) -> Self[V]
+pub fn[V] Select::placeholder(Self[V], String) -> Self[V]
+pub fn[V] Select::refine(Self[V], (@ui.Div) -> @ui.Div) -> Self[V]
+pub fn[V] Select::search_placeholder(Self[V], String) -> Self[V]
+pub fn[V] Select::small(Self[V]) -> Self[V]
+pub fn[V] Select::title_prefix(Self[V], String) -> Self[V]
+pub fn[V] Select::w(Self[V], Float) -> Self[V]
+pub fn[V] Select::with_size(Self[V], Size) -> Self[V]
+pub fn[V] Select::xsmall(Self[V]) -> Self[V]
+pub impl[V] @ui.IntoElement for Select[V]
+pub impl[V] @ui.RenderOnce for Select[V]
+
+pub(all) enum SelectEvent[V] {
+  Confirm(V?)
+}
+
+pub struct SelectRoot {
+  // private fields
+}
+pub fn[E : @ui.IntoElement] SelectRoot::child(Self, E) -> Self
+pub fn SelectRoot::content_focus_handle(Self, @ui.FocusHandle) -> Self
+pub fn SelectRoot::disabled(Self, Bool) -> Self
+pub fn SelectRoot::focus_handle(Self, @ui.FocusHandle) -> Self
+pub fn SelectRoot::key_context(Self, String) -> Self
+pub fn SelectRoot::new(String) -> Self
+pub fn SelectRoot::on_confirm(Self, (@ui.Window, @ui.App) -> Unit) -> Self
+pub fn SelectRoot::on_dismiss(Self, (@ui.Window, @ui.App) -> Unit) -> Self
+pub fn SelectRoot::on_open_change(Self, (Bool, @ui.Window, @ui.App) -> Unit) -> Self
+pub fn SelectRoot::open(Self, Bool) -> Self
+pub fn SelectRoot::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub impl @ui.IntoElement for SelectRoot
+pub impl @ui.RenderOnce for SelectRoot
+
+pub struct SelectState[V] {
+  // private fields
+}
+pub fn[V] SelectState::accessibility_value(Self[V]) -> String
+pub fn[V] SelectState::dismiss_events(Self[V]) -> @ui.EventEmitter[Unit]
+pub fn[V] SelectState::events(Self[V]) -> @ui.EventEmitter[SelectEvent[V]]
+pub fn[V] SelectState::focus(Self[V], @ui.Window) -> Unit
+pub fn[V] SelectState::focus_handle(Self[V], @ui.App) -> @ui.FocusHandle
+pub fn[V] SelectState::is_open(Self[V]) -> Bool
+pub fn[V] SelectState::list(Self[V]) -> @ui.Entity[ListState[SearchableListAdapter[V]]]
+pub fn[V] SelectState::list_state(Self[V]) -> SearchableListState[V]
+pub fn[V] SelectState::new(SearchableListDelegate[V], IndexPath?, @ui.Window, @ui.Context[Self[V]]) -> Self[V]
+pub fn[V] SelectState::searchable(Self[V], Bool) -> Self[V]
+pub fn[V] SelectState::selected_index(Self[V], @ui.App) -> IndexPath?
+pub fn[V] SelectState::selected_value(Self[V]) -> V?
+pub fn[V] SelectState::set_items(Self[V], SearchableListDelegate[V], @ui.Context[Self[V]]) -> Unit
+pub fn[V] SelectState::set_selected_index(Self[V], IndexPath?, @ui.Context[Self[V]]) -> Unit
+pub fn[V] SelectState::set_selected_value(Self[V], V, @ui.Context[Self[V]]) -> Unit
 
 pub struct Separator {
   // private fields
@@ -358,10 +1623,19 @@ pub struct Separator {
 pub fn Separator::color(Self, @scene.Rgba) -> Self
 pub fn Separator::dashed(Self) -> Self
 pub fn Separator::horizontal() -> Self
+pub fn Separator::horizontal_dashed() -> Self
 pub fn Separator::label(Self, String) -> Self
+pub fn Separator::refine(Self, (@ui.Div) -> @ui.Div) -> Self
 pub fn Separator::vertical() -> Self
+pub fn Separator::vertical_dashed() -> Self
 pub impl @ui.IntoElement for Separator
 pub impl @ui.RenderOnce for Separator
+
+#derive(Eq, @debug.Debug)
+pub(all) enum SeparatorStyle {
+  Solid
+  Dashed
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) enum Size {
@@ -382,6 +1656,7 @@ pub fn Size::input_text_size(Self) -> Float
 pub fn Size::larger(Self) -> Self
 pub fn Size::list_py(Self) -> Float
 pub fn Size::smaller(Self) -> Self
+pub fn Size::table_cell_padding(Self) -> @scene.Edges
 pub fn Size::table_row_height(Self) -> Float
 
 pub struct Skeleton {
@@ -396,15 +1671,30 @@ pub impl @ui.RenderOnce for Skeleton
 pub struct Slider {
   // private fields
 }
+pub fn Slider::axis(Self, @ui.Axis) -> Self
 pub fn Slider::bar_color(Self, @scene.Rgba) -> Self
+pub fn Slider::corner_radii(Self, @scene.Corners) -> Self
 pub fn Slider::disabled(Self, Bool) -> Self
+pub fn Slider::h(Self, Float) -> Self
+pub fn Slider::horizontal(Self) -> Self
+pub fn Slider::mapping(Self, ValueMapping) -> Self
 pub fn Slider::max(Self, Double) -> Self
 pub fn Slider::min(Self, Double) -> Self
 pub fn Slider::new(String) -> Self
 pub fn Slider::on_change(Self, (Double, @ui.Window, @ui.App) -> Unit) -> Self
+pub fn Slider::on_range_change(Self, (Double, Double, @ui.Window, @ui.App) -> Unit) -> Self
+pub fn Slider::on_range_release(Self, (Double, Double, @ui.Window, @ui.App) -> Unit) -> Self
+pub fn Slider::on_release(Self, (Double, @ui.Window, @ui.App) -> Unit) -> Self
+pub fn Slider::radius(Self, Float) -> Self
+pub fn Slider::range(Self, Double, Double) -> Self
+pub fn Slider::reverse(Self) -> Self
 pub fn Slider::step(Self, Double) -> Self
+pub fn Slider::tab_index(Self, Int32) -> Self
 pub fn Slider::tab_stop(Self, Bool) -> Self
+pub fn[B : @scene.IntoBackground] Slider::thumb_color(Self, B) -> Self
 pub fn Slider::value(Self, Double) -> Self
+pub fn Slider::vertical(Self) -> Self
+pub fn Slider::w(Self, Float) -> Self
 pub impl @ui.IntoElement for Slider
 pub impl @ui.RenderOnce for Slider
 
@@ -412,6 +1702,7 @@ pub struct Spinner {
   // private fields
 }
 pub fn Spinner::color(Self, @scene.Rgba) -> Self
+pub fn Spinner::ease(Self, (Float) -> Float) -> Self
 pub fn Spinner::icon(Self, @icons.IconName) -> Self
 pub fn Spinner::large(Self) -> Self
 pub fn Spinner::new() -> Self
@@ -433,10 +1724,14 @@ pub fn Switch::label(Self, String) -> Self
 pub fn Switch::label_side(Self, LabelSide) -> Self
 pub fn Switch::large(Self) -> Self
 pub fn Switch::new(String) -> Self
+pub fn Switch::on_change(Self, (Bool, @ui.Window, @ui.App) -> Unit) -> Self
 pub fn Switch::on_click(Self, (Bool, @ui.Window, @ui.App) -> Unit) -> Self
+pub fn Switch::refine(Self, (@ui.Div) -> @ui.Div) -> Self
 pub fn Switch::small(Self) -> Self
+pub fn Switch::tab_index(Self, Int32) -> Self
 pub fn Switch::tab_stop(Self, Bool) -> Self
 pub fn Switch::tooltip(Self, String) -> Self
+pub fn Switch::tooltip_show_delay(Self, Double) -> Self
 pub fn Switch::with_size(Self, Size) -> Self
 pub impl @ui.IntoElement for Switch
 pub impl @ui.RenderOnce for Switch
@@ -444,28 +1739,62 @@ pub impl @ui.RenderOnce for Switch
 pub struct Tab {
   // private fields
 }
+pub fn[E : @ui.IntoElement] Tab::child(Self, E) -> Self
 pub fn Tab::disabled(Self, Bool) -> Self
+pub fn Tab::empty() -> Self
+pub fn Tab::flex_1(Self) -> Self
 pub fn Tab::icon(Self, @icons.IconName) -> Self
+pub fn Tab::label(Self, String) -> Self
 pub fn Tab::new(String) -> Self
+pub fn Tab::on_click(Self, (@ui.ClickEvent, @ui.Window, @ui.App) -> Unit) -> Self
+pub fn[E : @ui.IntoElement] Tab::prefix(Self, E) -> Self
+pub fn[E : @ui.IntoElement] Tab::suffix(Self, E) -> Self
+pub fn Tab::w(Self, Float) -> Self
 
 pub struct TabBar {
   // private fields
 }
 pub fn TabBar::child(Self, Tab) -> Self
 pub fn TabBar::children(Self, Array[Tab]) -> Self
+pub fn TabBar::context_menu(Self, (Int32, PopupMenu, @ui.Window, @ui.Context[PopupMenu]) -> PopupMenu) -> Self
+pub fn TabBar::folder(Self) -> Self
 pub fn TabBar::large(Self) -> Self
+pub fn[E : @ui.IntoElement] TabBar::last_empty_space(Self, E) -> Self
+pub fn TabBar::max_width(Self, Float) -> Self
+pub fn TabBar::menu(Self, Bool) -> Self
 pub fn TabBar::new(String) -> Self
 pub fn TabBar::on_click(Self, (Int32, @ui.Window, @ui.App) -> Unit) -> Self
 pub fn TabBar::outline(Self) -> Self
 pub fn TabBar::pill(Self) -> Self
+pub fn[E : @ui.IntoElement] TabBar::prefix(Self, E) -> Self
 pub fn TabBar::segmented(Self) -> Self
 pub fn TabBar::selected_index(Self, Int32) -> Self
 pub fn TabBar::small(Self) -> Self
+pub fn[E : @ui.IntoElement] TabBar::suffix(Self, E) -> Self
+pub fn TabBar::track_scroll(Self, TabScroll) -> Self
 pub fn TabBar::underline(Self) -> Self
+pub fn TabBar::w(Self, Float) -> Self
+pub fn TabBar::w_full(Self) -> Self
 pub fn TabBar::with_size(Self, Size) -> Self
 pub fn TabBar::with_variant(Self, TabVariant) -> Self
+pub fn TabBar::xsmall(Self) -> Self
 pub impl @ui.IntoElement for TabBar
 pub impl @ui.RenderOnce for TabBar
+
+pub struct TabScroll {
+  // private fields
+}
+pub fn TabScroll::from_handle(@ui.ScrollHandle) -> Self
+pub fn TabScroll::handle(Self) -> @ui.ScrollHandle
+pub fn TabScroll::item_bounds(Self, Int32) -> @scene.Bounds?
+pub fn TabScroll::item_count(Self) -> Int32
+pub fn TabScroll::max_offset(Self) -> Float
+pub fn TabScroll::new() -> Self
+pub fn TabScroll::offset(Self) -> Float
+pub fn TabScroll::scroll_by(Self, Float) -> Unit
+pub fn TabScroll::scroll_to(Self, Float) -> Unit
+pub fn TabScroll::scroll_to_item(Self, Int32) -> Unit
+pub fn TabScroll::viewport(Self) -> @scene.Bounds
 
 #derive(Eq, @debug.Debug)
 pub(all) enum TabVariant {
@@ -474,26 +1803,226 @@ pub(all) enum TabVariant {
   Pill
   Segmented
   Underline
+  Folder
 }
+
+pub struct Table {
+  // private fields
+}
+pub fn Table::accessibility_label(Self, String) -> Self
+pub fn[C : TableChild] Table::child(Self, C) -> Self
+pub fn Table::get_accessibility_label(Self) -> String?
+pub fn Table::id(Self, String) -> Self
+pub fn Table::into_any(Self) -> @ui.AnyElement
+pub fn Table::large(Self) -> Self
+pub fn Table::new() -> Self
+pub fn Table::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub fn Table::small(Self) -> Self
+pub fn Table::with_size(Self, Size) -> Self
+pub fn Table::xsmall(Self) -> Self
+pub impl TableChild for Table
+pub impl @ui.IntoElement for Table
+pub impl @ui.RenderOnce for Table
+
+pub struct TableBody {
+  // private fields
+}
+pub fn[C : TableChild] TableBody::child(Self, C) -> Self
+pub fn TableBody::into_any(Self) -> @ui.AnyElement
+pub fn TableBody::new() -> Self
+pub fn TableBody::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub fn TableBody::with_size(Self, Size) -> Self
+pub impl TableChild for TableBody
+pub impl @ui.IntoElement for TableBody
+pub impl @ui.RenderOnce for TableBody
+
+pub struct TableCaption {
+  // private fields
+}
+pub fn[E : @ui.IntoElement] TableCaption::child(Self, E) -> Self
+pub fn TableCaption::into_any(Self) -> @ui.AnyElement
+pub fn TableCaption::new() -> Self
+pub fn TableCaption::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub fn TableCaption::with_size(Self, Size) -> Self
+pub impl TableChild for TableCaption
+pub impl @ui.IntoElement for TableCaption
+pub impl @ui.RenderOnce for TableCaption
+
+pub struct TableCell {
+  // private fields
+}
+pub fn[E : @ui.IntoElement] TableCell::child(Self, E) -> Self
+pub fn TableCell::col_span(Self, Int32) -> Self
+pub fn TableCell::into_any(Self) -> @ui.AnyElement
+pub fn TableCell::new() -> Self
+pub fn TableCell::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub fn TableCell::text_center(Self) -> Self
+pub fn TableCell::text_right(Self) -> Self
+pub fn TableCell::with_size(Self, Size) -> Self
+pub impl TableChild for TableCell
+pub impl @ui.IntoElement for TableCell
+pub impl @ui.RenderOnce for TableCell
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TableEvent {
+  SelectRow(Int32)
+  DoubleClickedRow(Int32)
+  SelectColumn(Int32)
+  SelectCell(Int32, Int32)
+  DoubleClickedCell(Int32, Int32)
+  ColumnWidthsChanged(Array[Float])
+  MoveColumn(Int32, Int32)
+  RightClickedRow(Int32?)
+  RightClickedCell(Int32, Int32)
+  ClearSelection
+}
+
+pub struct TableFooter {
+  // private fields
+}
+pub fn[C : TableChild] TableFooter::child(Self, C) -> Self
+pub fn TableFooter::into_any(Self) -> @ui.AnyElement
+pub fn TableFooter::new() -> Self
+pub fn TableFooter::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub fn TableFooter::with_size(Self, Size) -> Self
+pub impl TableChild for TableFooter
+pub impl @ui.IntoElement for TableFooter
+pub impl @ui.RenderOnce for TableFooter
+
+pub struct TableHead {
+  // private fields
+}
+pub fn[E : @ui.IntoElement] TableHead::child(Self, E) -> Self
+pub fn TableHead::col_span(Self, Int32) -> Self
+pub fn TableHead::into_any(Self) -> @ui.AnyElement
+pub fn TableHead::new() -> Self
+pub fn TableHead::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub fn TableHead::text_center(Self) -> Self
+pub fn TableHead::text_right(Self) -> Self
+pub fn TableHead::with_size(Self, Size) -> Self
+pub impl TableChild for TableHead
+pub impl @ui.IntoElement for TableHead
+pub impl @ui.RenderOnce for TableHead
+
+pub struct TableHeader {
+  // private fields
+}
+pub fn[C : TableChild] TableHeader::child(Self, C) -> Self
+pub fn TableHeader::into_any(Self) -> @ui.AnyElement
+pub fn TableHeader::new() -> Self
+pub fn TableHeader::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub fn TableHeader::with_size(Self, Size) -> Self
+pub impl TableChild for TableHeader
+pub impl @ui.IntoElement for TableHeader
+pub impl @ui.RenderOnce for TableHeader
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TableRole {
+  Table
+  RowGroup
+  Row
+  ColumnHeader
+  Cell
+}
+
+pub struct TableRow {
+  // private fields
+}
+pub fn[C : TableChild] TableRow::child(Self, C) -> Self
+pub fn TableRow::hover(Self, (@ui.StyleRefinement) -> @ui.StyleRefinement) -> Self
+pub fn TableRow::id(Self, String) -> Self
+pub fn TableRow::into_any(Self) -> @ui.AnyElement
+pub fn TableRow::new() -> Self
+pub fn TableRow::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub fn TableRow::with_size(Self, Size) -> Self
+pub impl TableChild for TableRow
+pub impl @ui.IntoElement for TableRow
+pub impl @ui.RenderOnce for TableRow
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TableSelection {
+  NoSelection
+  Row(Int32)
+  Column(Int32)
+  Cell(Int32, Int32)
+}
+
+pub struct TableState[D] {
+  // private fields
+}
+pub fn[D] TableState::bounds(Self[D]) -> @scene.Bounds
+pub fn[D] TableState::cell_selectable(Self[D], Bool) -> Self[D]
+pub fn[D] TableState::clear_selection(Self[D], @ui.Context[Self[D]]) -> Unit
+pub fn[D] TableState::col_fixed(Self[D], Bool) -> Self[D]
+pub fn[D] TableState::col_movable(Self[D], Bool) -> Self[D]
+pub fn[D] TableState::col_resizable(Self[D], Bool) -> Self[D]
+pub fn[D] TableState::col_selectable(Self[D], Bool) -> Self[D]
+pub fn[D] TableState::col_width(Self[D], Int32) -> Float?
+pub fn[D] TableState::delegate(Self[D]) -> D
+pub fn[D : TableDelegate] TableState::dump(Self[D], @ui.App) -> (Array[String], Array[Array[String]])
+pub fn[D : TableDelegate] TableState::dump_range(Self[D], Int32, Int32, @ui.App) -> (Array[String], Array[Array[String]])
+pub fn[D] TableState::events(Self[D]) -> @ui.EventEmitter[TableEvent]
+pub fn[D : TableDelegate] TableState::fit_col(Self[D], Int32, @ui.Window, @ui.Context[Self[D]]) -> Bool
+pub fn[D] TableState::focus_handle(Self[D]) -> @ui.FocusHandle
+pub fn[D : TableDelegate] TableState::frozen_row_count(Self[D], @ui.App) -> Int32
+pub fn[D] TableState::frozen_rows(Self[D], Int32) -> Self[D]
+pub fn[D : TableDelegate] TableState::headers(Self[D], @ui.App) -> Array[String]
+pub fn[D] TableState::loop_selection(Self[D], Bool) -> Self[D]
+pub fn[D : TableDelegate] TableState::move_column(Self[D], Int32, Int32, @ui.Window, @ui.Context[Self[D]]) -> Unit
+pub fn[D] TableState::multi_sort(Self[D], Bool) -> Self[D]
+pub fn[D : TableDelegate] TableState::new(D, @ui.Context[Self[D]]) -> Self[D]
+pub fn[D : TableDelegate] TableState::refresh(Self[D], @ui.Context[Self[D]]) -> Unit
+pub fn[D : TableDelegate] TableState::refresh_header_layout(Self[D], @ui.Context[Self[D]]) -> Unit
+pub fn[D] TableState::right_clicked_cell(Self[D]) -> (Int32, Int32)?
+pub fn[D] TableState::right_clicked_row(Self[D]) -> Int32?
+pub fn[D] TableState::row_header(Self[D], Bool) -> Self[D]
+pub fn[D : TableDelegate] TableState::row_label(Self[D], Int32, @ui.App) -> String?
+pub fn[D] TableState::row_selectable(Self[D], Bool) -> Self[D]
+pub fn[D] TableState::scroll_offset(Self[D]) -> (Float, Float)
+pub fn[D] TableState::scroll_to_col(Self[D], Int32, @ui.Window, @ui.Context[Self[D]]) -> Unit
+pub fn[D : TableDelegate] TableState::scroll_to_row(Self[D], Int32, @ui.Window, @ui.Context[Self[D]]) -> Unit
+pub fn[D] TableState::select_on_modifier_click(Self[D], Bool) -> Self[D]
+pub fn[D] TableState::selected_cell(Self[D]) -> (Int32, Int32)?
+pub fn[D] TableState::selected_col(Self[D]) -> Int32?
+pub fn[D] TableState::selected_row(Self[D]) -> Int32?
+pub fn[D] TableState::selection(Self[D]) -> TableSelection
+pub fn[D] TableState::set_frozen_rows(Self[D], Int32, @ui.Context[Self[D]]) -> Unit
+pub fn[D] TableState::set_right_clicked_row(Self[D], Int32?, @ui.Context[Self[D]]) -> Unit
+pub fn[D : TableDelegate] TableState::set_selected_cell(Self[D], Int32, Int32, @ui.Context[Self[D]]) -> Unit
+pub fn[D] TableState::set_selected_col(Self[D], Int32, @ui.Context[Self[D]]) -> Unit
+pub fn[D : TableDelegate] TableState::set_selected_row(Self[D], Int32, @ui.Context[Self[D]]) -> Unit
+pub fn[D : TableDelegate] TableState::set_selection(Self[D], TableSelection, @ui.Context[Self[D]]) -> Unit
+pub fn[D] TableState::sortable(Self[D], Bool) -> Self[D]
+pub fn[D] TableState::visible_range(Self[D]) -> TableVisibleRange
+
+pub struct TableVisibleRange {
+  // private fields
+}
+pub fn TableVisibleRange::cols(Self) -> (Int32, Int32)
+pub fn TableVisibleRange::rows(Self) -> (Int32, Int32)
 
 pub struct Tag {
   // private fields
 }
 pub fn[E : @ui.IntoElement] Tag::child(Self, E) -> Self
 pub fn Tag::color(Self, String) -> Self
+pub fn Tag::custom(Self, @scene.Rgba, @scene.Rgba, @scene.Rgba) -> Self
 pub fn Tag::danger(Self) -> Self
 pub fn Tag::info(Self) -> Self
 pub fn Tag::large(Self) -> Self
 pub fn Tag::new() -> Self
 pub fn Tag::outline(Self) -> Self
 pub fn Tag::primary(Self) -> Self
+pub fn Tag::refine(Self, (@ui.Div) -> @ui.Div) -> Self
 pub fn Tag::rounded(Self, Float) -> Self
+pub fn Tag::rounded_full(Self) -> Self
 pub fn Tag::secondary(Self) -> Self
 pub fn Tag::small(Self) -> Self
 pub fn Tag::success(Self) -> Self
 pub fn Tag::warning(Self) -> Self
 pub fn Tag::with_size(Self, Size) -> Self
 pub fn Tag::with_variant(Self, TagVariant) -> Self
+pub fn Tag::xsmall(Self) -> Self
 pub impl @ui.IntoElement for Tag
 pub impl @ui.RenderOnce for Tag
 
@@ -863,6 +2392,179 @@ pub fn ThemeTokens::copy(Self) -> Self
 pub fn ThemeTokens::from_colors(ThemeColor) -> Self
 pub fn ThemeTokens::reconcile(Self, ThemeColor, ThemeColor, Self) -> Unit
 
+pub struct Toggle {
+  // private fields
+}
+pub fn Toggle::checked(Self, Bool) -> Self
+pub fn[E : @ui.IntoElement] Toggle::child(Self, E) -> Self
+pub fn Toggle::disabled(Self, Bool) -> Self
+pub fn Toggle::ghost(Self) -> Self
+pub fn Toggle::icon(Self, @icons.IconName) -> Self
+pub fn Toggle::label(Self, String) -> Self
+pub fn Toggle::large(Self) -> Self
+pub fn Toggle::new(String) -> Self
+pub fn Toggle::on_click(Self, (Bool, @ui.Window, @ui.App) -> Unit) -> Self
+pub fn Toggle::outline(Self) -> Self
+pub fn Toggle::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub fn Toggle::small(Self) -> Self
+pub fn Toggle::tooltip(Self, String) -> Self
+pub fn Toggle::tooltip_show_delay(Self, Double) -> Self
+pub fn Toggle::with_size(Self, Size) -> Self
+pub fn Toggle::with_variant(Self, ToggleVariant) -> Self
+pub fn Toggle::xsmall(Self) -> Self
+pub impl @ui.IntoElement for Toggle
+pub impl @ui.RenderOnce for Toggle
+
+pub struct ToggleGroup {
+  // private fields
+}
+pub fn ToggleGroup::child(Self, Toggle) -> Self
+pub fn ToggleGroup::children(Self, Array[Toggle]) -> Self
+pub fn ToggleGroup::disabled(Self, Bool) -> Self
+pub fn ToggleGroup::ghost(Self) -> Self
+pub fn ToggleGroup::large(Self) -> Self
+pub fn ToggleGroup::new(String) -> Self
+pub fn ToggleGroup::on_click(Self, (Array[Bool], @ui.Window, @ui.App) -> Unit) -> Self
+pub fn ToggleGroup::outline(Self) -> Self
+pub fn ToggleGroup::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub fn ToggleGroup::segmented(Self) -> Self
+pub fn ToggleGroup::single(Self) -> Self
+pub fn ToggleGroup::small(Self) -> Self
+pub fn ToggleGroup::with_size(Self, Size) -> Self
+pub fn ToggleGroup::with_variant(Self, ToggleVariant) -> Self
+pub fn ToggleGroup::xsmall(Self) -> Self
+pub impl @ui.IntoElement for ToggleGroup
+pub impl @ui.RenderOnce for ToggleGroup
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ToggleVariant {
+  Ghost
+  Outline
+}
+
+pub struct Tooltip {
+  // private fields
+}
+pub fn Tooltip::action(Self, @ui.Action, context? : String) -> Self
+pub fn Tooltip::element((@ui.Window, @ui.App) -> @ui.AnyElement) -> Self
+pub fn Tooltip::key_binding(Self, Kbd?) -> Self
+pub fn Tooltip::new(String) -> Self
+pub fn Tooltip::refine(Self, (@ui.Div) -> @ui.Div) -> Self
+pub fn Tooltip::rich(RichText) -> Self
+pub impl @ui.IntoElement for Tooltip
+pub impl @ui.RenderOnce for Tooltip
+
+pub struct TooltipDefaults {
+  // private fields
+}
+pub fn TooltipDefaults::global() -> Self
+pub fn TooltipDefaults::grace_period(Self) -> Double
+pub fn TooltipDefaults::install(Self, @ui.App) -> Unit
+pub fn TooltipDefaults::move_transition(Self) -> Bool
+pub fn TooltipDefaults::new() -> Self
+pub fn TooltipDefaults::show_delay(Self) -> Double
+pub fn TooltipDefaults::with_grace_period(Self, Double) -> Self
+pub fn TooltipDefaults::with_move_transition(Self, Bool) -> Self
+pub fn TooltipDefaults::with_show_delay(Self, Double) -> Self
+
+pub(all) enum ValueMapping {
+  Linear
+  Logarithmic
+  Custom(to_normalized~ : (Double) -> Double, from_normalized~ : (Double) -> Double)
+}
+pub fn ValueMapping::custom((Double) -> Double, (Double) -> Double) -> Self
+
+pub struct VirtualListHandle {
+  // private fields
+}
+pub fn VirtualListHandle::built_range(Self) -> (Int32, Int32)
+pub fn VirtualListHandle::max_offset(Self) -> Float
+pub fn VirtualListHandle::new() -> Self
+pub fn VirtualListHandle::offset(Self) -> Float
+pub fn VirtualListHandle::scroll_to(Self, Float) -> Unit
+pub fn VirtualListHandle::scroll_to_item(Self, Int32, ListScrollStrategy) -> Unit
+pub fn VirtualListHandle::viewport_height(Self) -> Float
+
 // Type aliases
+pub type DialogCloseRequest = (Bool, @ui.Window, @ui.App) -> Unit
+
+pub type DialogClosed = (@ui.ClickEvent, @ui.Window, @ui.App) -> Unit
+
+pub type DialogContentBuilder = (DialogContent, @ui.Window, @ui.App) -> DialogContent
+
+pub type DialogDecision = (@ui.ClickEvent, @ui.Window, @ui.App) -> Bool
+
+pub type DialogOpenChange = (Bool, DialogChangeReason, @ui.Window, @ui.App) -> Unit
+
+pub type MenuBuilder = (PopupMenu, @ui.Window, @ui.Context[PopupMenu]) -> PopupMenu
+
+pub type TabContextMenu = (Int32, PopupMenu, @ui.Window, @ui.Context[PopupMenu]) -> PopupMenu
 
 // Traits
+pub(open) trait DialogFooterButton {
+  fn is_cancel(Self) -> Bool = _
+  fn is_action(Self) -> Bool = _
+}
+
+pub(open) trait ListDelegate {
+  fn perform_search(Self, String, @ui.Window, @ui.Context[ListState[Self]]) -> Unit = _
+  fn sections_count(Self, @ui.App) -> Int32 = _
+  fn items_count(Self, Int32, @ui.App) -> Int32
+  fn render_item(Self, IndexPath, @ui.Window, @ui.Context[ListState[Self]]) -> ListRow?
+  fn render_section_header(Self, Int32, @ui.Window, @ui.Context[ListState[Self]]) -> @ui.AnyElement? = _
+  fn render_section_footer(Self, Int32, @ui.Window, @ui.Context[ListState[Self]]) -> @ui.AnyElement? = _
+  fn render_empty(Self, @ui.Window, @ui.Context[ListState[Self]]) -> @ui.AnyElement = _
+  fn render_initial(Self, @ui.Window, @ui.Context[ListState[Self]]) -> @ui.AnyElement? = _
+  fn loading(Self, @ui.App) -> Bool = _
+  fn render_loading(Self, @ui.Window, @ui.Context[ListState[Self]]) -> @ui.AnyElement = _
+  fn set_selected_index(Self, IndexPath?, @ui.Window, @ui.Context[ListState[Self]]) -> Unit
+  fn set_right_clicked_index(Self, IndexPath?, @ui.Window, @ui.Context[ListState[Self]]) -> Unit = _
+  fn confirm(Self, Bool, @ui.Window, @ui.Context[ListState[Self]]) -> Unit = _
+  fn cancel(Self, @ui.Window, @ui.Context[ListState[Self]]) -> Unit = _
+  fn has_more(Self, @ui.App) -> Bool = _
+  fn load_more_threshold(Self) -> Int32 = _
+  fn load_more(Self, @ui.Window, @ui.Context[ListState[Self]]) -> Unit = _
+}
+
+pub(open) trait Selectable {
+  fn selected(Self, Bool) -> Self
+  fn is_selected(Self) -> Bool
+  fn secondary_selected(Self, Bool) -> Self = _
+  fn open(Self, Bool) -> Self = _
+  fn is_open(Self) -> Bool = _
+}
+
+pub(open) trait TableChild {
+  fn into_table_child(Self, Int32, Size) -> @ui.AnyElement
+}
+
+pub(open) trait TableDelegate {
+  fn columns_count(Self, @ui.App) -> Int32
+  fn rows_count(Self, @ui.App) -> Int32
+  fn column(Self, Int32, @ui.App) -> Column
+  fn render_td(Self, Int32, Int32, @ui.Window, @ui.Context[TableState[Self]]) -> @ui.AnyElement
+  fn perform_sort(Self, Int32, ColumnSort, @ui.Window, @ui.Context[TableState[Self]]) -> Unit = _
+  fn perform_multi_sort(Self, Array[(String, ColumnSort)], @ui.Window, @ui.Context[TableState[Self]]) -> Unit = _
+  fn fit_column(Self, Int32, @ui.Window, @ui.Context[TableState[Self]]) -> Float? = _
+  fn render_header(Self, @ui.Window, @ui.Context[TableState[Self]]) -> @ui.Div = _
+  fn group_headers(Self, @ui.App) -> Array[Array[ColumnGroup]]? = _
+  fn render_group_th(Self, String, Int32, Float, @ui.Window, @ui.Context[TableState[Self]]) -> @ui.AnyElement = _
+  fn th_bg(Self, Int32, @ui.App) -> @scene.Background? = _
+  fn render_th(Self, Int32, @ui.Window, @ui.Context[TableState[Self]]) -> @ui.AnyElement = _
+  fn render_tr(Self, Int32, @ui.Window, @ui.Context[TableState[Self]]) -> @ui.Div = _
+  fn context_menu(Self, Int32, PopupMenu, @ui.Window, @ui.Context[TableState[Self]]) -> PopupMenu = _
+  fn cell_label(Self, Int32, Int32, @ui.App) -> String? = _
+  fn row_label(Self, Int32, @ui.App) -> String? = _
+  fn move_column(Self, Int32, Int32, @ui.Window, @ui.Context[TableState[Self]]) -> Unit = _
+  fn render_empty(Self, @ui.Window, @ui.Context[TableState[Self]]) -> @ui.AnyElement = _
+  fn loading(Self, @ui.App) -> Bool = _
+  fn render_loading(Self, Size, @ui.Window, @ui.Context[TableState[Self]]) -> @ui.AnyElement = _
+  fn has_more(Self, @ui.App) -> Bool = _
+  fn load_more_threshold(Self) -> Int32 = _
+  fn load_more(Self, @ui.Window, @ui.Context[TableState[Self]]) -> Unit = _
+  fn last_empty_col_width(Self) -> Float = _
+  fn render_last_empty_col(Self, @ui.Window, @ui.Context[TableState[Self]]) -> @ui.AnyElement = _
+  fn visible_rows_changed(Self, (Int32, Int32), @ui.Window, @ui.Context[TableState[Self]]) -> Unit = _
+  fn visible_columns_changed(Self, (Int32, Int32), @ui.Window, @ui.Context[TableState[Self]]) -> Unit = _
+  fn cell_text(Self, Int32, Int32, @ui.App) -> String = _
+}

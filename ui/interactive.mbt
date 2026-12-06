@@ -78,43 +78,9 @@ pub fn Div::on_mouse_down_out(
 }
 
 ///|
-/// 拖动：左键在本元素上按下时收到 `Start`，按住移动时收到 `Move`（鼠标移出
-/// 元素也会收到），松开时收到 `End`。拖动期间的鼠标事件不再传给其它元素，
-/// 光标保持本元素的 `cursor`。元素必须先用 `id` 命名。
-pub fn Div::on_drag(
-  self : Div,
-  handler : (DragEvent, Window, App) -> Unit,
-) -> Div {
-  self.interactivity.drag.push(handler)
-  self
-}
-
-///|
-/// 鼠标悬停时的外观。
+/// 鼠标悬停时的外观。拖动期间（`App::has_active_drag`）不生效，改用 `Div::drag_over`。
 pub fn Div::hover(self : Div, f : (StyleRefinement) -> StyleRefinement) -> Div {
   self.interactivity.hover = Some(f(StyleRefinement::new()))
-  self
-}
-
-///|
-/// 系统文件（访达、桌面里的文件）拖在元素上方时的外观，用法同 `hover`。拖文件
-/// 期间 `hover` 不生效，只有 `drag_over` 生效；元素和它的外层元素都算被拖过。
-pub fn Div::drag_over(
-  self : Div,
-  f : (StyleRefinement) -> StyleRefinement,
-) -> Div {
-  self.interactivity.drag_over = Some(f(StyleRefinement::new()))
-  self
-}
-
-///|
-/// 把系统文件放到元素上时调用，拿到放下的路径列表。只交给鼠标下最内层登记了
-/// `on_drop` 的元素，外层的收不到，没有登记的元素也收不到。
-pub fn Div::on_drop(
-  self : Div,
-  handler : (DropEvent, Window, App) -> Unit,
-) -> Div {
-  self.interactivity.drop.push(handler)
   self
 }
 
@@ -182,17 +148,71 @@ pub fn Div::occlude(self : Div) -> Div {
 }
 
 ///|
-/// 让元素可以获得焦点：鼠标按下时获得焦点，获得焦点后按键从这里开始分发。
+/// 让元素可以获得焦点：鼠标按下时获得焦点，获得焦点后按键从这里开始分发。鼠标
+/// 按下时是否取得焦点可以用 `Window::prevent_default` 阻止。
+///
+/// 元素在 Tab 顺序里的位置、是不是停靠点由句柄自己带（`FocusHandle::tab_index`、
+/// `FocusHandle::tab_stop`）；`Div::tab_index` 和 `Div::tab_stop` 只管没有给句柄、
+/// 由元素自己建句柄的情况。
 pub fn Div::track_focus(self : Div, handle : FocusHandle) -> Div {
   self.interactivity.focus = Some(handle)
+  self.interactivity.focusable = true
   self
 }
 
 ///|
-/// 按键上下文：带 `context` 的按键绑定只在焦点位于本元素内时生效。可以写多个，
-/// 用空格隔开（`"TextInput ChatMenu"`），同一个元素上的几个上下文优先级相同，
-/// 按键冲突时后登记的绑定优先。
+/// 元素在 Tab 顺序里的位置，并让它成为 Tab 停靠点（与 GPUI 的 `tab_index` 相同）：
+/// 小的靠前，负数在 0 之前，相同的按绘制顺序，不设就是 0。元素要先用 `id` 命名，
+/// 没有 `track_focus` 时它会按编号自建一个焦点句柄，鼠标按下和 `Window::focus_next`
+/// 都能让它获得焦点；已经 `track_focus` 的元素，位置看句柄上的 `tab_index`。
+///
+/// 一般和 `Div::tab_group` 配合：组里的 `tab_index` 从 0 数起，不用给整个窗口的
+/// 元素重新编号。对 `tab_group` 的元素，它同时是这个组在外层顺序里的位置。
+pub fn Div::tab_index(self : Div, index : Int32) -> Div {
+  self.interactivity.focusable = true
+  self.interactivity.tab_index = Some(index)
+  self.interactivity.tab_stop = true
+  self
+}
+
+///|
+/// 元素是不是 Tab 停靠点（与 GPUI 的 `tab_stop` 相同）。设为假时元素仍留在 Tab
+/// 顺序里，只是 Tab 不会停在它上面：可以聚焦这个容器再 `Window::focus_next`，
+/// 焦点进到它里面的第一个停靠点。只对自建焦点句柄的元素有效，要和 `Div::tab_index`
+/// 一起用。
+pub fn Div::tab_stop(self : Div, tab_stop : Bool) -> Div {
+  self.interactivity.tab_stop = tab_stop
+  self
+}
+
+///|
+/// 把元素设为 Tab 组（与 GPUI 的 `tab_group` 相同）：组在外层顺序里有自己的位置
+/// （`Div::tab_index`，没设是 0），组里元素的 `tab_index` 从 0 重新数，组里的
+/// 元素排在一起，不会和外层的元素交错。
+pub fn Div::tab_group(self : Div) -> Div {
+  self.interactivity.tab_group = true
+  if self.interactivity.tab_index is None {
+    self.interactivity.tab_index = Some(0)
+  }
+  self
+}
+
+///|
+/// 按键上下文：带 `context` 谓词的按键绑定只在焦点位于本元素内（元素树里的上下文
+/// 满足谓词）时生效。`context` 是 `KeyContext::parse` 的写法：标识符和 `key=value`
+/// 用空白隔开（`"TextInput ChatMenu"`、`"Editor mode=full"`）；同一个元素上的几个
+/// 标识符优先级相同，按键冲突时后登记的绑定优先。写法不合法时中止。
 pub fn Div::key_context(self : Div, context : String) -> Div {
+  let parsed = KeyContext::parse(context) catch {
+    InvalidSyntax(message) =>
+      abort("invalid key context \"\{context}\": \{message}")
+  }
+  self.key_context_of(parsed)
+}
+
+///|
+/// 同 `Div::key_context`，用现成的 `KeyContext`（程序里一项项 `add`、`set` 出来的）。
+pub fn Div::key_context_of(self : Div, context : KeyContext) -> Div {
   self.interactivity.key_context = Some(context)
   self
 }

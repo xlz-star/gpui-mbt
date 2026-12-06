@@ -139,8 +139,12 @@ test "缓存视图：里面有推迟绘制的元素时每帧重画，去掉后�
 }
 
 ///|
-test "on_drag：移出元素也收到移动，其它元素收不到；拖动期间光标不变" {
-  let window = @ui.Window::new(@ui.App::new())
+let handle_drag : @ui.DragType[Unit] = @ui.DragType::new()
+
+///|
+test "拖动：超过阈值才开始；移出元素也收到 on_drag_move；拖动期间光标取拖动元素的" {
+  let app = @ui.App::new()
+  let window = @ui.Window::new(app)
   let log = []
   let tree = () => {
     @ui.div()
@@ -151,27 +155,28 @@ test "on_drag：移出元素也收到移动，其它元素收不到；拖动期�
       .w(10.0)
       .h(100.0)
       .cursor(ResizeColumn)
-      .on_drag((e, _, _) => {
-        log.push(
-          match e {
-            Start(p) => "start \{p.x.to_int()}"
-            Move(start~, position~) => "move \{(position.x - start.x).to_int()}"
-            End => "end"
-          },
-        )
+      .on_drag(handle_drag, (), (_, _, _, app) => @ui.Empty::view(app))
+      .on_drag_move(handle_drag, (e, _, _) => {
+        log.push("move \{(e.event.position.x - e.bounds.x).to_int()}")
       }),
     )
-    .child(@ui.div().size(100.0).on_mouse_move((_, _, _) => log.push("hover")))
+    .child(@ui.div().size(100.0))
   }
   frame(window, tree())
   press_at(window, 5.0, 50.0)
+  // 没超过阈值：还没开始拖动
+  move_to(window, 6.0, 50.0)
+  assert_true(!app.has_active_drag())
+  // 超过阈值的这次移动开始拖动，本身不算拖动中的移动
   move_to(window, 60.0, 50.0)
+  assert_true(app.has_active_drag())
   assert_true(window.cursor_style() is ResizeColumn)
   // 拖动中途重绘，拖动接着进行
   frame(window, tree())
   move_to(window, 300.0, 50.0)
   release_at(window, 300.0, 50.0)
+  assert_true(!app.has_active_drag())
   move_to(window, 60.0, 50.0)
   assert_true(window.cursor_style() is Arrow)
-  assert_eq(log, ["start 5", "move 55", "move 295", "end", "hover"])
+  assert_eq(log, ["move 300"])
 }

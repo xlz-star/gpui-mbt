@@ -6,6 +6,7 @@ struct SceneMark {
   quads : Int32
   shadows : Int32
   sprites : Int32
+  path_sprites : Int32
   polychrome_sprites : Int32
   images : Int32
   batches : Int32
@@ -19,6 +20,7 @@ pub fn Scene::mark(self : Scene) -> SceneMark {
     quads: self.quads.length(),
     shadows: self.shadows.length(),
     sprites: self.sprites.length(),
+    path_sprites: self.path_sprites.length(),
     polychrome_sprites: self.polychrome_sprites.length(),
     images: self.images.length(),
     batches: self.batches.length(),
@@ -35,6 +37,7 @@ struct SceneRecording {
   quads : Array[Quad]
   shadows : Array[Shadow]
   sprites : Array[MonochromeSprite]
+  path_sprites : Array[PathSprite]
   polychrome_sprites : Array[PolychromeSprite]
   images : Array[ImageSprite]
   /// 插入顺序：（图元种类，连续几个）
@@ -59,6 +62,7 @@ pub fn Scene::record_since(self : Scene, mark : SceneMark) -> SceneRecording {
     quads: self.quads[mark.quads:].to_owned(),
     shadows: self.shadows[mark.shadows:].to_owned(),
     sprites: self.sprites[mark.sprites:].to_owned(),
+    path_sprites: self.path_sprites[mark.path_sprites:].to_owned(),
     polychrome_sprites: self.polychrome_sprites[mark.polychrome_sprites:].to_owned(),
     images: self.images[mark.images:].to_owned(),
     runs,
@@ -73,6 +77,7 @@ pub fn Scene::replay(self : Scene, recording : SceneRecording) -> Unit {
   let mut quad = 0
   let mut shadow = 0
   let mut sprite = 0
+  let mut path = 0
   let mut polychrome = 0
   let mut image = 0
   for run in recording.runs {
@@ -98,6 +103,13 @@ pub fn Scene::replay(self : Scene, recording : SceneRecording) -> Unit {
           self.sprites.push(recording.sprites[i])
         }
         sprite += n
+      }
+      PathSprite(_) => {
+        self.push_run(kind, self.path_sprites.length(), n)
+        for i in path..<(path + n) {
+          self.path_sprites.push(recording.path_sprites[i])
+        }
+        path += n
       }
       PolychromeSprite(_) => {
         self.push_run(kind, self.polychrome_sprites.length(), n)

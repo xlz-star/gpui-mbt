@@ -13,6 +13,8 @@ pub fn clipboard_image() -> Bytes?
 
 pub fn notify(String, String) -> Unit
 
+pub fn preferred_language() -> String
+
 pub fn request_user_attention(critical? : Bool) -> Unit
 
 pub fn run(@ui.App, WindowOptions, (@ui.Window, @ui.App) -> Unit) -> Unit

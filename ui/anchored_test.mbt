@@ -346,6 +346,25 @@ test "从右到左：起始边对齐锚点的右边" {
 }
 
 ///|
+test "从右到左：没有指定方向时跟随应用的布局方向，指定的优先" {
+  let app = @ui.App::new()
+  @ui.LayoutDirection::set_global(Rtl, app)
+  let follows = @ui.Positioner::side()
+    .placement(Bottom)
+    .align(Start)
+    .child(anc_content(5))
+  let window = draw(anc_tree(100.0, 100.0, 100.0, 20.0, follows), app~)
+  assert_eq(bounds_of(window, color(5)).right(), 200.0)
+  let explicit = @ui.Positioner::side()
+    .placement(Bottom)
+    .align(Start)
+    .direction(Ltr)
+    .child(anc_content(6))
+  let window = draw(anc_tree(100.0, 100.0, 100.0, 20.0, explicit), app~)
+  assert_eq(bounds_of(window, color(6)).x, 100.0)
+}
+
+///|
 test "间距：弹出层离锚点留出空隙" {
   let popup = @ui.Positioner::side()
     .placement(Bottom)

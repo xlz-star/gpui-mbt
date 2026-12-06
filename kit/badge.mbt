@@ -20,6 +20,7 @@ pub struct Badge {
   priv mut max : Int32
   priv mut size : Size
   priv mut color : @scene.Rgba?
+  priv mut refine : ((@ui.Div) -> @ui.Div)?
 }
 
 ///|
@@ -32,6 +33,7 @@ pub fn Badge::new() -> Badge {
     max: 99,
     size: Medium,
     color: None,
+    refine: None,
   }
 }
 
@@ -83,6 +85,13 @@ pub fn Badge::large(self : Badge) -> Badge {
 }
 
 ///|
+/// 在角标所在的容器自己的样式之后再追加样式（`Badge` 本身就是包着子元素的容器）。
+pub fn Badge::refine(self : Badge, f : (@ui.Div) -> @ui.Div) -> Badge {
+  self.refine = Some(f)
+  self
+}
+
+///|
 /// 角标叠在它上面的元素。
 pub fn[E : @ui.IntoElement] Badge::child(self : Badge, child : E) -> Badge {
   self.children.push(child.into_any())
@@ -105,9 +114,13 @@ fn Badge::count_text(self : Badge) -> String {
 }
 
 ///|
-pub impl @ui.RenderOnce for Badge with fn render(self, _window, _app) {
+pub impl @ui.RenderOnce for Badge with fn render(self, _window, app) {
   let theme = Theme::global()
-  let root = @ui.div().flex().flex_none().children(self.children)
+  let root = @ui.div()
+  if self.refine is Some(f) {
+    f(root) |> ignore
+  }
+  root.children(self.children) |> ignore
   let visible = match self.variant {
     Number => self.count > 0
     Dot | Icon(_) => true
@@ -128,18 +141,18 @@ pub impl @ui.RenderOnce for Badge with fn render(self, _window, _app) {
     .text_color(@scene.rgb(0xFFFFFFU))
     .text_size(text_size)
   match self.variant {
-    Dot => mark.top(0.0).right(0.0).size(6.0) |> ignore
+    Dot => mark.top(0.0).inset_e(0.0, app).size(6.0) |> ignore
     Number => {
       let text = self.count_text()
       let n = Float::from_int(text.length())
-      let (top, right) : (Float, Float) = match self.size {
+      let (top, inset) : (Float, Float) = match self.size {
         Large => (2.0, -n)
         Medium | Px(_) => (-3.0, -3.0 * n)
         Small | XSmall => (-4.0, -4.0 * n)
       }
       mark
       .top(top)
-      .right(right)
+      .inset_e(inset, app)
       .p(rem(0.125))
       .min_w(rem(0.875))
       .text_size(10.0)
@@ -149,12 +162,12 @@ pub impl @ui.RenderOnce for Badge with fn render(self, _window, _app) {
     }
     Icon(icon) =>
       mark
-      .right(0.0)
+      .inset_e(0.0, app)
       .bottom(0.0)
       .size(size)
       .border(1.0)
       .border_color(theme.colors.background)
-      .child(@icons.icon(icon).size(size - 4.0))
+      .child(@icons.icon(icon).size(text_size))
       |> ignore
   }
   root.child(mark).into_any()

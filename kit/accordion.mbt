@@ -1,45 +1,194 @@
-// 折叠面板，外观移植自 gpui-kit 的 `accordion.rs`（Apache-2.0）：每项一行
-// 标题，点开后内容按主题的动画节奏展开（`motion_reveal`），箭头跟着旋转。
-// 展开哪些项由调用方保存，点标题时调用 `on_toggle(下标, 是否展开)`。
+// 折叠面板，移植自 gpui-kit 的 `accordion.rs`、`base/accordion.rs`（Apache-2.0）：
+// 一摞纵向排列的项，每项一行标题（可带图标），点标题展开、收起内容。展开状态由调用方
+// 保存：每一项用 `open` 说明自己是不是展开的，点标题时 `Accordion::on_toggle_click`
+// 收到点完之后展开的那些项的下标；单选（默认）时展开一项会让别的项从这个列表里去掉，
+// 要不要真的合上由调用方决定。内容按弹簧展开（`motion_reveal`），收起之后等弹簧停稳才
+// 卸载，开了“减少动态效果”时一直挂着、直接跳到目标高度。
+//
+// 与 gpui-kit 的不同：没有读屏树，标题行不登记 `Button` 角色和展开状态。
 
 ///|
-priv struct AccordionItem {
-  title : String
-  content : @ui.AnyElement
-  disabled : Bool
+/// 折叠面板的一项：标题行加点开才看得见的内容。用 `Accordion::item` 创建。
+pub struct AccordionItem {
+  priv mut icon : @icons.IconName?
+  priv mut title : @ui.AnyElement
+  priv children : Array[@ui.AnyElement]
+  priv mut open : Bool
+  priv mut disabled : Bool
+  priv mut hover_style : ((@ui.StyleRefinement) -> @ui.StyleRefinement)?
+  priv mut title_style : ((@ui.Div) -> @ui.Div)?
+  priv mut content_style : ((@ui.Div) -> @ui.Div)?
+  priv mut refine : ((@ui.Div) -> @ui.Div)?
+}
+
+///|
+pub fn AccordionItem::new() -> AccordionItem {
+  {
+    icon: None,
+    title: @ui.div().into_any(),
+    children: [],
+    open: false,
+    disabled: false,
+    hover_style: None,
+    title_style: None,
+    content_style: None,
+    refine: None,
+  }
+}
+
+///|
+/// 标题前面的图标，大小跟着折叠面板的尺寸。
+pub fn AccordionItem::icon(
+  self : AccordionItem,
+  icon : @icons.IconName,
+) -> AccordionItem {
+  self.icon = Some(icon)
+  self
+}
+
+///|
+/// 标题，文字或者任意元素。
+pub fn[E : @ui.IntoElement] AccordionItem::title(
+  self : AccordionItem,
+  title : E,
+) -> AccordionItem {
+  self.title = title.into_any()
+  self
+}
+
+///|
+/// 这一项是不是展开的，由调用方保存。
+pub fn AccordionItem::open(self : AccordionItem, open : Bool) -> AccordionItem {
+  self.open = open
+  self
+}
+
+///|
+pub fn AccordionItem::disabled(
+  self : AccordionItem,
+  disabled : Bool,
+) -> AccordionItem {
+  self.disabled = disabled
+  self
+}
+
+///|
+/// 标题行的额外样式。
+pub fn AccordionItem::title_style(
+  self : AccordionItem,
+  f : (@ui.Div) -> @ui.Div,
+) -> AccordionItem {
+  self.title_style = Some(f)
+  self
+}
+
+///|
+/// 鼠标在标题行上时的样式，默认没有：标题行才是切换这一项的地方，悬停反馈属于它，
+/// 不是整个项。
+pub fn AccordionItem::hover(
+  self : AccordionItem,
+  f : (@ui.StyleRefinement) -> @ui.StyleRefinement,
+) -> AccordionItem {
+  self.hover_style = Some(f)
+  self
+}
+
+///|
+/// 标题下面内容的额外样式。
+pub fn AccordionItem::content_style(
+  self : AccordionItem,
+  f : (@ui.Div) -> @ui.Div,
+) -> AccordionItem {
+  self.content_style = Some(f)
+  self
+}
+
+///|
+/// 整个项的额外样式。
+pub fn AccordionItem::refine(
+  self : AccordionItem,
+  f : (@ui.Div) -> @ui.Div,
+) -> AccordionItem {
+  self.refine = Some(f)
+  self
+}
+
+///|
+/// 展开后显示的内容，可以加多个。
+pub fn[E : @ui.IntoElement] AccordionItem::child(
+  self : AccordionItem,
+  child : E,
+) -> AccordionItem {
+  self.children.push(child.into_any())
+  self
 }
 
 ///|
 pub struct Accordion {
   priv id : String
-  priv items : Array[AccordionItem]
-  priv mut open : Array[Int32]
+  priv mut multiple : Bool
   priv mut size : Size
   priv mut bordered : Bool
-  priv mut on_toggle : ((Int32, Bool, @ui.Window, @ui.App) -> Unit)?
+  priv mut disabled : Bool
+  priv items : Array[AccordionItem]
+  priv mut on_toggle_click : ((Array[Int32], @ui.Window, @ui.App) -> Unit)?
+  priv mut refine : ((@ui.Div) -> @ui.Div)?
 }
 
 ///|
+/// 新建折叠面板。`id` 在同一个父元素下要唯一，各项的弹簧状态按它保存。
 pub fn Accordion::new(id : String) -> Accordion {
-  { id, items: [], open: [], size: Medium, bordered: true, on_toggle: None, }
+  {
+    id,
+    multiple: false,
+    size: Medium,
+    bordered: true,
+    disabled: false,
+    items: [],
+    on_toggle_click: None,
+    refine: None,
+  }
 }
 
 ///|
-/// 加一项：标题和展开后的内容。
-pub fn[E : @ui.IntoElement] Accordion::item(
-  self : Accordion,
-  title : String,
-  content : E,
-  disabled~ : Bool = false,
-) -> Accordion {
-  self.items.push({ title, content: content.into_any(), disabled, })
+/// 能不能同时展开几项，默认不能。
+pub fn Accordion::multiple(self : Accordion, multiple : Bool) -> Accordion {
+  self.multiple = multiple
   self
 }
 
 ///|
-/// 展开的项的下标。
-pub fn Accordion::open(self : Accordion, open : Array[Int32]) -> Accordion {
-  self.open = open
+/// 有没有边框，默认有：画成一张圆角的卡片，各项之间用分隔线连起来。
+pub fn Accordion::bordered(self : Accordion, bordered : Bool) -> Accordion {
+  self.bordered = bordered
+  self
+}
+
+///|
+/// 整个面板禁用：点不开，也不报告变化。
+pub fn Accordion::disabled(self : Accordion, disabled : Bool) -> Accordion {
+  self.disabled = disabled
+  self
+}
+
+///|
+/// 加一项：`build` 拿到一个空项，把标题、内容、展开状态设上去。
+pub fn Accordion::item(
+  self : Accordion,
+  build : (AccordionItem) -> AccordionItem,
+) -> Accordion {
+  self.items.push(build(AccordionItem::new()))
+  self
+}
+
+///|
+/// 点标题之后调用，参数是点完之后展开的那些项的下标（从小到大）。点在面板上别处
+/// 也会调用，参数是现在展开的项。面板禁用时不调用。
+pub fn Accordion::on_toggle_click(
+  self : Accordion,
+  handler : (Array[Int32], @ui.Window, @ui.App) -> Unit,
+) -> Accordion {
+  self.on_toggle_click = Some(handler)
   self
 }
 
@@ -50,23 +199,27 @@ pub fn Accordion::with_size(self : Accordion, size : Size) -> Accordion {
 }
 
 ///|
+pub fn Accordion::xsmall(self : Accordion) -> Accordion {
+  self.with_size(XSmall)
+}
+
+///|
 pub fn Accordion::small(self : Accordion) -> Accordion {
   self.with_size(Small)
 }
 
 ///|
-/// 外框和项之间的分隔线，默认有。
-pub fn Accordion::bordered(self : Accordion, bordered : Bool) -> Accordion {
-  self.bordered = bordered
-  self
+pub fn Accordion::large(self : Accordion) -> Accordion {
+  self.with_size(Large)
 }
 
 ///|
-pub fn Accordion::on_toggle(
+/// 在面板自己的样式之后再追加样式。
+pub fn Accordion::refine(
   self : Accordion,
-  handler : (Int32, Bool, @ui.Window, @ui.App) -> Unit,
+  f : (@ui.Div) -> @ui.Div,
 ) -> Accordion {
-  self.on_toggle = Some(handler)
+  self.refine = Some(f)
   self
 }
 
@@ -76,86 +229,191 @@ pub impl @ui.IntoElement for Accordion with fn into_any(self) {
 }
 
 ///|
-pub impl @ui.RenderOnce for Accordion with fn render(self, window, _app) {
+/// 一项：标题行（图标、标题、箭头）和按弹簧展开的内容。
+fn AccordionItem::render_item(
+  self : AccordionItem,
+  window : @ui.Window,
+  app : @ui.App,
+  id : String,
+  index : Int32,
+  last : Bool,
+  size : Size,
+  disabled : Bool,
+  on_toggle : (Bool) -> Unit,
+) -> @ui.AnyElement {
   let theme = Theme::global()
   let c = theme.colors
-  let text_size = match self.size {
+  let text_size = match size {
     XSmall => rem(0.75)
     Large => rem(1.0)
     _ => rem(0.875)
   }
-  let (padding_x, padding_y) : (Float, Float) = match self.size {
-    XSmall | Small => (rem(0.5), rem(0.375))
-    Large => (rem(1.0), rem(0.75))
-    _ => (rem(0.75), rem(0.5))
-  }
-  let root = v_flex()
-    .id(self.id)
-    .w_full()
-    .text_size(text_size)
-    .line_height(text_size * 1.5)
-    .overflow_hidden()
-    .rounded(theme.radius)
-  if self.bordered {
-    root.border(1.0).border_color(c.border) |> ignore
-  }
-  let transition = @ui.Transition::new(theme.motion.duration_normal).with_easing(
-    theme.motion.easing_move,
+  let open = self.open
+  let progress = window.spring(
+    "\{id}#panel-\{index}",
+    if open {
+      Float::from_double(1.0)
+    } else {
+      0.0
+    },
+    theme.motion.spring_control,
   )
-  for i, item in self.items {
-    let is_open = self.open.contains(i)
-    let progress = window.transition(
-      "accordion-\{i}",
-      if is_open {
-        Float::from_double(1.0)
-      } else {
-        0.0
+  let trigger = h_flex()
+    .flex_row_dir(app)
+    .id("trigger-\{index}")
+    .justify_between()
+    .gap(rem(0.75))
+    .font_weight(500)
+  match size {
+    XSmall => trigger.py(rem(0.25)).px(rem(0.375)) |> ignore
+    Small => trigger.py(rem(0.375)).px(rem(0.5)) |> ignore
+    Large => trigger.py(rem(0.75)).px(rem(1.0)) |> ignore
+    _ => trigger.py(rem(0.5)).px(rem(0.75)) |> ignore
+  }
+  if open {
+    trigger.text_color(c.foreground) |> ignore
+  }
+  if self.title_style is Some(f) {
+    f(trigger) |> ignore
+  }
+  let title_row = h_flex()
+    .flex_row_dir(app)
+    .flex_1()
+    .min_w(0.0)
+    .gap(
+      match size {
+        XSmall | Small => rem(0.25)
+        _ => rem(0.5)
       },
-      transition,
     )
-    let header = h_flex()
-      .id("header-\{i}")
-      .w_full()
-      .justify_between()
-      .gap(rem(0.5))
-      .px(padding_x)
-      .py(padding_y)
-      .bg(theme.tokens.accordion)
-      .font_weight(500)
-      .text_color(if item.disabled { c.muted_foreground } else { c.foreground })
-      .child(@ui.div().flex_1().min_w(0.0).truncate().child(item.title))
+  if self.icon is Some(icon) {
+    title_row.child(@icons.icon(icon).size(size.icon_size()).flex_none())
+    |> ignore
+  }
+  trigger.child(title_row.child(self.title)) |> ignore
+  if !disabled {
+    if self.hover_style is Some(f) {
+      trigger.hover(f) |> ignore
+    }
+    trigger.child(
+      @ui.div()
+      .flex_none()
+      .rotate(if open { Float::from_double(@math.PI) } else { 0.0 })
       .child(
-        @ui.div()
-        .flex_none()
-        .rotate(progress * Float::from_double(@math.PI))
-        .child(
-          @icons.icon(ChevronDown).size(rem(1.0)).text_color(c.muted_foreground),
+        @icons.icon(ChevronDown)
+        .size(Size::XSmall.icon_size())
+        .text_color(c.muted_foreground),
+      ),
+    )
+    |> ignore
+    trigger.on_click((_, _, _) => on_toggle(!open)) |> ignore
+  }
+  let item = v_flex()
+    .id("item-\{index}")
+    .w_full()
+    .bg(theme.tokens.accordion)
+    .overflow_hidden()
+    .text_size(text_size)
+  if !last {
+    item.border_b(1.0).border_color(c.border) |> ignore
+  }
+  item.child(@ui.div().id("header-\{index}").w_full().child(trigger)) |> ignore
+  // 展开着、弹簧还在动、或者开了“减少动态效果”（那时要先挂着量出内容的高度）才挂内容；
+  // 停稳了的收起状态卸载，内容不占布局也不画。停稳的弹簧正好是 0，
+  // 弹得过头掉到 0 以下时 `!=` 让它继续挂着
+  if open || progress != 0.0 || app.reduce_motion() {
+    let content = @ui.div()
+    match size {
+      XSmall => content.pb(rem(0.25)).px(rem(0.375)) |> ignore
+      Small => content.pb(rem(0.375)).px(rem(0.5)) |> ignore
+      Large => content.pb(rem(0.75)).px(rem(1.0)) |> ignore
+      _ => content.pb(rem(0.5)).px(rem(0.75)) |> ignore
+    }
+    if self.content_style is Some(f) {
+      f(content) |> ignore
+    }
+    content.children(self.children) |> ignore
+    item.child(
+      @ui.div()
+      .id("panel-\{index}")
+      .w_full()
+      .child(
+        @ui.motion_reveal(
+          "\{id}#content-\{index}",
+          progress,
+          content.into_any(),
         ),
-      )
-    if i > 0 && self.bordered {
-      header.border_t(1.0).border_color(c.border) |> ignore
+      ),
+    )
+    |> ignore
+  }
+  if self.refine is Some(f) {
+    f(item) |> ignore
+  }
+  // 外面包一层占满剩余高度的盒子：面板有定高时各项平分
+  @ui.div().flex_1().child(item).into_any()
+}
+
+///|
+pub impl @ui.RenderOnce for Accordion with fn render(self, window, app) {
+  let theme = Theme::global()
+  let multiple = self.multiple
+  let last_ix = self.items.length() - 1
+  // 点完之后展开的项：先是各项自己说的展开状态，点标题时（子元素先于面板收到点击）
+  // 按单选、多选改一遍，面板上的点击处理再把它交给调用方
+  let open_indices : Ref[Array[Int32]] = Ref([])
+  for i, item in self.items {
+    if item.open {
+      open_indices.val.push(i)
     }
-    if !item.disabled {
-      header.hover(s => s.bg(c.accent)) |> ignore
-      if self.on_toggle is Some(on_toggle) {
-        header.on_click((_, window, app) => on_toggle(i, !is_open, window, app))
-        |> ignore
+  }
+  let root = v_flex().id(self.id).size_full()
+  if self.bordered {
+    root
+    .border(1.0)
+    .border_color(theme.colors.border)
+    .rounded(theme.radius_lg)
+    .overflow_hidden()
+    |> ignore
+  }
+  if self.refine is Some(f) {
+    f(root) |> ignore
+  }
+  for i, item in self.items {
+    let disabled = self.disabled || item.disabled
+    let on_toggle = (open : Bool) => {
+      if open {
+        if !multiple {
+          open_indices.val.clear()
+        }
+        if !open_indices.val.contains(i) {
+          open_indices.val.push(i)
+        }
+      } else {
+        open_indices.val = open_indices.val.filter(ix => ix != i)
       }
     }
-    root.child(header) |> ignore
-    if progress > 0.0 {
-      let body = @ui.div()
-        .w_full()
-        .px(padding_x)
-        .py(padding_y)
-        .text_color(c.foreground)
-        .child(item.content)
-      if self.bordered {
-        body.border_t(1.0).border_color(c.border) |> ignore
-      }
-      root.child(@ui.motion_reveal("reveal-\{i}", progress, body.into_any()))
-      |> ignore
-    }
+    root.child(
+      item.render_item(
+        window,
+        app,
+        self.id,
+        i,
+        i == last_ix,
+        self.size,
+        disabled,
+        on_toggle,
+      ),
+    )
+    |> ignore
+  }
+  if self.on_toggle_click is Some(handler) && !self.disabled {
+    root.on_click((_, window, app) => {
+      let indices = open_indices.val.copy()
+      indices.sort()
+      handler(indices, window, app)
+    })
+    |> ignore
   }
   root.into_any()
 }

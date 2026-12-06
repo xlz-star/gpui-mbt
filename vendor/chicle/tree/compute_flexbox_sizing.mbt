@@ -122,6 +122,7 @@ fn[C] resolve_wrap_line_main_sizes(
   min_main_sizes : Array[Double],
   max_main_sizes : Array[Double?],
   main_available_pre : AvailableSpace,
+  percent_main_available : AvailableSpace,
   parent_available_for_children : Size[AvailableSpace],
 ) -> Array[Double] raise ChicleError {
   let tree = view.tree
@@ -220,7 +221,7 @@ fn[C] resolve_wrap_line_main_sizes(
       }
       let has_definite_basis = @util.resolve_optional_dimension(
           child_for_min.style.flex_basis,
-          main_available_pre,
+          percent_main_available,
         )
         is Some(_)
       let should_resolve_auto_min = free_space < 0.0 ||
@@ -238,7 +239,7 @@ fn[C] resolve_wrap_line_main_sizes(
           flow_children[idx],
           is_col,
           parent_available_for_children,
-          main_available_pre,
+          percent_main_available,
         )
         min_main_sizes[idx] = auto_min
       }

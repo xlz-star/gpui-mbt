@@ -69,6 +69,24 @@ let shaders_wgsl : String =
   #|  clip_radii: vec4<f32>,
   #|}
   #|
+  #|// 路径精灵：从图集取覆盖率，用背景着色。background / gradient_to / gradient 的含义
+  #|// 同 Quad；bounds 是图块的位置，渐变相对 gradient_bounds（路径几何的精确包围盒）
+  #|// 计算，两者不一定重合。
+  #|struct PathSprite {
+  #|  bounds: vec4<f32>,
+  #|  content_mask: vec4<f32>,
+  #|  mask_radii: vec4<f32>,
+  #|  background: vec4<f32>,
+  #|  gradient_to: vec4<f32>,
+  #|  gradient: vec4<f32>,
+  #|  gradient_bounds: vec4<f32>,
+  #|  tile: vec4<f32>,
+  #|  transform: vec4<f32>,
+  #|  translation: vec4<f32>,
+  #|  clip: vec4<f32>,
+  #|  clip_radii: vec4<f32>,
+  #|}
+  #|
   #|struct PolySprite {
   #|  bounds: vec4<f32>,
   #|  content_mask: vec4<f32>,
@@ -99,6 +117,7 @@ let shaders_wgsl : String =
   #|@group(0) @binding(3) var<storage, read> b_sprites: array<Sprite>;
   #|@group(0) @binding(4) var<storage, read> b_poly_sprites: array<PolySprite>;
   #|@group(0) @binding(5) var<storage, read> b_images: array<ImageSprite>;
+  #|@group(0) @binding(6) var<storage, read> b_path_sprites: array<PathSprite>;
   #|
   #|// 精灵的图集页：单色精灵用单通道覆盖率纹理，彩色精灵用 RGBA 纹理（sRGB 编码、
   #|// 非预乘）。精灵与纹素 1:1 对齐，用 textureLoad 直接取值；有变换时双线性采样。
@@ -526,6 +545,55 @@ let shaders_wgsl : String =
   #|  let identity = is_identity(sprite.transform, sprite.translation);
   #|  let value = sample_atlas(input.texel, identity).r;
   #|  return vec4<f32>(sprite.color.rgb, sprite.color.a * value * mask);
+  #|}
+  #|
+  #|// ---- Path sprite ----
+  #|
+  #|struct PathSpriteVarying {
+  #|  @builtin(position) position: vec4<f32>,
+  #|  @location(0) @interpolate(flat) sprite_id: u32,
+  #|  @location(1) texel: vec2<f32>,
+  #|  @location(2) local: vec2<f32>,
+  #|  // 纯色，或渐变换到插值空间后的起点色、终点色
+  #|  @location(3) @interpolate(flat) fill_from: vec4<f32>,
+  #|  @location(4) @interpolate(flat) fill_to: vec4<f32>,
+  #|}
+  #|
+  #|@vertex
+  #|fn vs_path_sprite(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) instance_id: u32) -> PathSpriteVarying {
+  #|  let unit = unit_vertex(vertex_id);
+  #|  let sprite = b_path_sprites[instance_id];
+  #|  let local = sprite.bounds.xy + unit * sprite.bounds.zw;
+  #|  let kind = u32(sprite.gradient.w);
+  #|  var out: PathSpriteVarying;
+  #|  out.position = to_ndc(transform_point(local, sprite.transform, sprite.translation));
+  #|  out.sprite_id = instance_id;
+  #|  out.texel = sprite.tile.xy + unit * sprite.tile.zw;
+  #|  out.local = local;
+  #|  out.fill_from = to_gradient_space(sprite.background, kind);
+  #|  out.fill_to = to_gradient_space(sprite.gradient_to, kind);
+  #|  return out;
+  #|}
+  #|
+  #|@fragment
+  #|fn fs_path_sprite(input: PathSpriteVarying) -> @location(0) vec4<f32> {
+  #|  let sprite = b_path_sprites[input.sprite_id];
+  #|  let aa = pixels_per_local(input.local);
+  #|  let mask = coverage(input.local, sprite.content_mask, sprite.mask_radii, aa,
+  #|                      input.position.xy, sprite.clip, sprite.clip_radii);
+  #|  if (mask <= 0.0) {
+  #|    return vec4<f32>(0.0);
+  #|  }
+  #|  let identity = is_identity(sprite.transform, sprite.translation);
+  #|  let value = sample_atlas(input.texel, identity).r;
+  #|  // 背景：纯色直接取，渐变按像素位置、相对路径几何的包围盒计算（与 Quad 相同）
+  #|  let kind = u32(sprite.gradient.w);
+  #|  var fill = input.fill_from;
+  #|  if (kind != 0u) {
+  #|    fill = gradient_color(kind, input.fill_from, input.fill_to, sprite.gradient,
+  #|                          sprite.gradient_bounds, input.local, input.position.xy);
+  #|  }
+  #|  return vec4<f32>(fill.rgb, fill.a * value * mask);
   #|}
   #|
   #|// ---- Polychrome sprite ----

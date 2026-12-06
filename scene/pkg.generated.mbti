@@ -145,6 +145,18 @@ pub(all) struct MonochromeSprite {
 pub fn MonochromeSprite::new(Bounds, Rgba, AtlasTile, content_mask? : ContentMask) -> Self
 
 #derive(Eq, @debug.Debug)
+pub(all) struct PathSprite {
+  bounds : Bounds
+  gradient_bounds : Bounds
+  content_mask : ContentMask
+  background : Background
+  tile : AtlasTile
+  transform : Transform
+  clip : ContentMask
+}
+pub fn PathSprite::new(Bounds, Bounds, Background, AtlasTile, content_mask? : ContentMask) -> Self
+
+#derive(Eq, @debug.Debug)
 pub(all) struct PolychromeSprite {
   bounds : Bounds
   content_mask : ContentMask
@@ -167,6 +179,7 @@ pub(all) enum PrimitiveKind {
   Shadow
   Quad
   MonochromeSprite(Int32)
+  PathSprite(Int32)
   PolychromeSprite(Int32)
   Image(Int32)
 }
@@ -200,6 +213,7 @@ pub fn Scene::clear(Self) -> Unit
 pub fn Scene::clip(Self) -> ContentMask
 pub fn Scene::images(Self) -> ArrayView[ImageSprite]
 pub fn Scene::insert_image(Self, ImageSprite) -> Unit
+pub fn Scene::insert_path_sprite(Self, PathSprite) -> Unit
 pub fn Scene::insert_polychrome_sprite(Self, PolychromeSprite) -> Unit
 pub fn Scene::insert_quad(Self, Quad) -> Unit
 pub fn Scene::insert_shadow(Self, Shadow) -> Unit
@@ -207,6 +221,7 @@ pub fn Scene::insert_sprite(Self, MonochromeSprite) -> Unit
 pub fn Scene::mark(Self) -> SceneMark
 pub fn Scene::new() -> Self
 pub fn Scene::opacity(Self) -> Float
+pub fn Scene::path_sprites(Self) -> ArrayView[PathSprite]
 pub fn Scene::polychrome_sprites(Self) -> ArrayView[PolychromeSprite]
 pub fn Scene::quads(Self) -> ArrayView[Quad]
 pub fn Scene::record_since(Self, SceneMark) -> SceneRecording

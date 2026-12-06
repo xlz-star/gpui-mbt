@@ -1,10 +1,11 @@
 ///|
 /// 离屏渲染演示画面并写成 BMP，不需要窗口。
 ///
-/// 用法：`moon run examples/snapshot --target native -- <输出路径> [缩放系数] [showcase | counter | todo | motion | kit | kit-dark | kit-interact] [毫秒]`
+/// 用法：`moon run examples/snapshot --target native -- <输出路径> [缩放系数] [showcase | counter | todo | motion | kit[/页号] | kit-dark[/页号] | kit-rtl[/页号] | kit-dark-rtl[/页号] | kit-interact] [毫秒]`
 ///
 /// `motion` 用假时钟：初始动画播完后点一次“全部演示”，画出之后第 `毫秒` 毫秒
-/// （默认 150）的样子。`kit`、`kit-dark` 是浅色、深色主题的组件库展示页；
+/// （默认 150）的样子。`kit`、`kit-dark` 是浅色、深色主题的组件库展示页，带
+/// `-rtl` 的按从右往左布局；带页号（`kit/7`）时截那一页并按内容加高到整页；
 /// `kit-interact` 经由真实的输入路径打开弹出框、让提示气泡出现、用 Tab 把焦点
 /// 移到第一个按钮上显示焦点环。
 fn main {
@@ -24,8 +25,26 @@ fn main {
   } else {
     2.0
   }
-  // 第三个参数选择视图：showcase（默认）、counter、todo 或 motion
-  let name = if args.length() >= 4 { args[3] } else { "showcase" }
+  // 第三个参数选择视图：showcase（默认）、counter、todo、motion 或组件库；
+  // 组件库可以带页号，如 `kit/3`、`kit-dark/7`，截出整页
+  let (name, kit_page, full_page) = match args.get(3) {
+    None => ("showcase", 0, false)
+    Some(arg) =>
+      match arg.split("/").collect() {
+        [view, page] =>
+          (
+            view.to_owned(),
+            @string.parse_int(page) catch {
+              _ => {
+                println("页号不是数字: \{page}")
+                return
+              }
+            },
+            true,
+          )
+        _ => (arg, 0, false)
+      }
+  }
   let offset = if args.length() >= 5 {
     @string.parse_double(args[4]) catch {
       _ => {
@@ -46,7 +65,8 @@ fn main {
     app.set_clock(() => now.val)
   }
   let mut motion_demo : @ui.Entity[@motion.MotionDemo]? = None
-  let (logical_width, logical_height) = match name {
+  let mut kit_gallery : @ui.Entity[@kit_gallery.KitGallery]? = None
+  let (logical_width, page_height) = match name {
     "counter" => {
       @showcase.bind_counter_keys(app)
       window.set_root(app.new_entity(@showcase.Counter::new))
@@ -63,10 +83,15 @@ fn main {
       window.set_root(entity)
       (@motion.width, @motion.height)
     }
-    "kit" | "kit-dark" | "kit-interact" => {
+    "kit" | "kit-dark" | "kit-rtl" | "kit-dark-rtl" | "kit-interact" => {
       @kit.setup(app)
-      @kit.Theme::change(if name == "kit-dark" { Dark } else { Light }, app)
-      window.set_root(app.new_entity(@kit_gallery.KitGallery::new))
+      @kit.Theme::change(if name.contains("dark") { Dark } else { Light }, app)
+      if name.has_suffix("-rtl") {
+        @ui.LayoutDirection::Rtl.set_global(app)
+      }
+      let gallery = @kit_gallery.kit_gallery_root(app, window)
+      gallery.update(app, (gallery, cx) => gallery.set_page(kit_page, cx))
+      kit_gallery = Some(gallery)
       (@kit_gallery.width, @kit_gallery.height)
     }
     _ => {
@@ -74,6 +99,7 @@ fn main {
       (@showcase.width, @showcase.height)
     }
   }
+  let mut logical_height = page_height
   window.render_root(logical_width, logical_height, scale) |> ignore
   if motion_demo is Some(entity) {
     // 按大约 60 帧每秒推进假时钟；和平台层一样，到了动画请求的时间才重画
@@ -130,6 +156,15 @@ fn main {
       window.render_root(logical_width, logical_height, scale) |> ignore
     }
   }
+  if kit_gallery is Some(gallery) && full_page {
+    // 演示页比窗口高：按内容的高度加高再画，截出整页
+    let overflow = gallery.read(app).content_overflow()
+    if overflow > 0.0 {
+      logical_height = logical_height + overflow
+      window.render_root(logical_width, logical_height, scale) |> ignore
+      window.render_root(logical_width, logical_height, scale) |> ignore
+    }
+  }
   if name == "kit-interact" {
     let mouse = (event : @ui.MouseEvent) => {
       window.dispatch_mouse_event(event)
@@ -137,7 +172,7 @@ fn main {
     }
     let none = @ui.Modifiers::none()
     // 点开弹出框：触发按钮在右栏“折叠面板和弹出框”卡片里（坐标取自 `kit` 截图）
-    let trigger : @ui.Point = { x: 672.0, y: 885.0, }
+    let trigger : @ui.Point = { x: 672.0, y: 949.0, }
     mouse(Down({ button: Left, position: trigger, modifiers: none, }))
     mouse(Up({ button: Left, position: trigger, modifiers: none, }))
     // 鼠标停在“悬停看提示”按钮上 800 毫秒（0.5 秒后出现，再 150 毫秒淡入）
@@ -147,15 +182,17 @@ fn main {
       window.advance_time() |> ignore
       window.render_root(logical_width, logical_height, scale) |> ignore
     }
-    // 键盘：点击让弹出框的触发按钮拿到了焦点，先清掉，再 Tab 两次：第一下落在
-    // 右上角的深色主题开关上，第二下落在第一个按钮（“默认”）上
+    // 键盘：点击让弹出框的触发按钮拿到了焦点，先清掉，再 Tab 三次：第一下落在
+    // 标题栏中间的分页标签栏上，第二下落在右上角的深色主题开关上，第三下落在
+    // 第一个按钮（“默认”）上
     let tab : @ui.KeyDownEvent = {
       keystroke: @ui.Keystroke::parse("tab"),
       is_held: false,
     }
     window.blur()
-    window.dispatch_key_down(tab) |> ignore
-    window.dispatch_key_down(tab) |> ignore
+    for _ in 0..<3 {
+      window.dispatch_key_down(tab) |> ignore
+    }
     window.render_root(logical_width, logical_height, scale) |> ignore
   }
   // 图片在后台线程解码：等解完，有变化时再画一帧

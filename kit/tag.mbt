@@ -94,6 +94,7 @@ pub struct Tag {
   priv mut outline : Bool
   priv mut size : Size
   priv mut rounded : Float?
+  priv mut refine : ((@ui.Div) -> @ui.Div)?
 }
 
 ///|
@@ -105,6 +106,7 @@ pub fn Tag::new() -> Tag {
     outline: false,
     size: Medium,
     rounded: None,
+    refine: None,
   }
 }
 
@@ -151,6 +153,17 @@ pub fn Tag::color(self : Tag, name : String) -> Tag {
 }
 
 ///|
+/// 自定义配色的标签：底色、文字色、边框色（`TagVariant::Custom`）。
+pub fn Tag::custom(
+  self : Tag,
+  color : @scene.Rgba,
+  foreground : @scene.Rgba,
+  border : @scene.Rgba,
+) -> Tag {
+  self.with_variant(Custom(color~, foreground~, border~))
+}
+
+///|
 /// 透明底，只有边框和文字有颜色。
 pub fn Tag::outline(self : Tag) -> Tag {
   self.outline = true
@@ -165,9 +178,20 @@ pub fn Tag::rounded(self : Tag, radius : Float) -> Tag {
 }
 
 ///|
+/// 圆角取 1 rem，两头是半圆（`rounded_full`）。
+pub fn Tag::rounded_full(self : Tag) -> Tag {
+  self.rounded(rem(1.0))
+}
+
+///|
 pub fn Tag::with_size(self : Tag, size : Size) -> Tag {
   self.size = size
   self
+}
+
+///|
+pub fn Tag::xsmall(self : Tag) -> Tag {
+  self.with_size(XSmall)
 }
 
 ///|
@@ -183,6 +207,13 @@ pub fn Tag::large(self : Tag) -> Tag {
 ///|
 pub fn[E : @ui.IntoElement] Tag::child(self : Tag, child : E) -> Tag {
   self.children.push(child.into_any())
+  self
+}
+
+///|
+/// 在标签自己的样式之后再追加样式。
+pub fn Tag::refine(self : Tag, f : (@ui.Div) -> @ui.Div) -> Tag {
+  self.refine = Some(f)
   self
 }
 
@@ -213,11 +244,14 @@ pub impl @ui.RenderOnce for Tag with fn render(self, _window, _app) {
     .text_color(self.variant.fg(self.outline))
     .border_color(self.variant.border())
     .rounded(radius)
-    .children(self.children)
   if small {
     tag.px(rem(0.375)).py(rem(0.125)) |> ignore
   } else {
     tag.px(rem(0.625)).py(rem(0.25)) |> ignore
   }
+  if self.refine is Some(f) {
+    f(tag) |> ignore
+  }
+  tag.children(self.children) |> ignore
   tag.into_any()
 }

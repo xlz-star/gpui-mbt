@@ -2,6 +2,8 @@
 package "xlz-star/gpui-mbt/examples/kit_gallery"
 
 import {
+  "moonbitlang/core/ref",
+  "xlz-star/gpui-mbt/kit",
   "xlz-star/gpui-mbt/scene",
   "xlz-star/gpui-mbt/ui",
 }
@@ -9,17 +11,69 @@ import {
 // Values
 pub fn background() -> @scene.Rgba
 
+pub let combobox_demo_height : Float
+
+pub let combobox_demo_width : Float
+
+pub let dialog_demo_height : Float
+
+pub fn dialog_demo_root(@ui.App, @ui.Window) -> @ui.Entity[DialogDemo]
+
+pub let dialog_demo_width : Float
+
 pub let height : Float
+
+pub fn kit_gallery_root(@ui.App, @ui.Window) -> @ui.Entity[KitGallery]
+
+pub let menu_demo_height : Float
+
+pub let menu_demo_width : Float
+
+pub let select_demo_height : Float
+
+pub let select_demo_width : Float
+
+pub let tabs_slider_demo_height : Float
+
+pub let tabs_slider_demo_width : Float
 
 pub let width : Float
 
 // Errors
 
 // Types and methods
+pub struct ComboboxDemo {
+  // private fields
+}
+pub fn ComboboxDemo::new(@ui.Context[Self]) -> Self
+
+pub struct DemoListDelegate {
+  titles : Array[Array[String]]
+  mut confirmed : @kit.IndexPath?
+  mut right_clicked : @kit.IndexPath?
+  loading : Bool
+  mut matched : Array[Array[String]]
+  mut last_event : String
+}
+
+pub struct DialogDemo {
+  mut last : String
+  mut opened : Int32
+  name : @ui.Entity[@ui.TextInput]
+  mut name_error : Bool
+  saving : @ref.Ref[Bool]
+  entrance : @ref.Ref[@kit.DialogEntrance]
+}
+pub fn DialogDemo::new(@ui.Context[Self]) -> Self
+pub fn DialogDemo::refresh_theme(Self, @ui.Context[Self]) -> Unit
+pub impl @ui.Render for DialogDemo
+
 pub struct KitGallery {
   mut clicks : Int32
   mut align : Int32
   mut marks : Array[Int32]
+  mut view : Int32
+  toggles : Array[Bool]
   checks : Array[Bool]
   mut indeterminate : Bool
   mut plan : Int32
@@ -29,13 +83,79 @@ pub struct KitGallery {
   mut progress : Float
   tabs : Array[Int32]
   mut open : Array[Int32]
+  mut open_multi : Array[Int32]
   mut alert_visible : Bool
   input : @ui.Entity[@ui.TextInput]
   scroll : @ui.ScrollHandle
+  mut page : Int32
+  tabs_page : @ui.Entity[TabsSliderDemo]
+  overlay_page : @ui.Entity[OverlayDemo]
+  dialog_page : @ui.Entity[DialogDemo]
+  menu_page : @ui.Entity[MenuDemo]
+  select_page : @ui.Entity[SelectDemo]
+  combobox_page : @ui.Entity[ComboboxDemo]
+  table_page : @ui.Entity[TableDemo]
 }
+pub fn KitGallery::content_overflow(Self) -> Float
 pub fn KitGallery::new(@ui.Context[Self]) -> Self
 pub fn KitGallery::set_dark(Self, Bool, @ui.Context[Self]) -> Unit
+pub fn KitGallery::set_page(Self, Int32, @ui.Context[Self]) -> Unit
 pub impl @ui.Render for KitGallery
+
+pub struct MenuDemo {
+  mut last : String
+  mut lines : Bool
+  mut wrap : Bool
+  mut sort : Int32
+  mut panels : Array[@ui.Entity[@kit.PopupMenu]]
+  bar : @ui.Entity[@kit.AppMenuBar]
+  editor : @ui.FocusHandle
+}
+pub fn MenuDemo::last_action(Self) -> String
+pub fn MenuDemo::menu_bar(Self) -> @ui.Entity[@kit.AppMenuBar]
+pub fn MenuDemo::new(@ui.Context[Self]) -> Self
+pub fn MenuDemo::panel(Self, Int32) -> @ui.Entity[@kit.PopupMenu]?
+pub impl @ui.Render for MenuDemo
+
+pub struct OverlayDemo {
+  mut controlled : Bool
+  changes : Array[Bool]
+  alerts : Array[Bool]
+}
+pub fn OverlayDemo::new(@ui.Context[Self]) -> Self
+pub impl @ui.Render for OverlayDemo
+
+pub struct SelectDemo {
+  // private fields
+}
+pub fn SelectDemo::new(@ui.Context[Self]) -> Self
+
+pub struct TableDemo {
+  // private fields
+}
+pub fn TableDemo::new(@ui.Context[Self]) -> Self
+pub impl @ui.Render for TableDemo
+
+pub struct TabsSliderDemo {
+  selected : Array[Int32]
+  size_selected : Array[Int32]
+  docs : Array[String]
+  mut doc_selected : Int32
+  mut many_selected : Int32
+  many_scroll : @kit.TabScroll
+  mut capped_selected : Int32
+  mut volume : Double
+  mut range_start : Double
+  mut range_end : Double
+  mut remaining : Double
+  mut vertical : Double
+  mut vertical_start : Double
+  mut vertical_end : Double
+  mut frequency : Double
+  mut committed : Double
+}
+pub fn TabsSliderDemo::new(@ui.Context[Self]) -> Self
+pub impl @ui.Render for TabsSliderDemo
 
 // Type aliases
 

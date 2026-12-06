@@ -1,12 +1,11 @@
 ///|
-test "按动作反查绑定：上下文离焦点越近越优先、同等时后登记的优先，和按键分发一致" {
+test "按动作反查绑定：后登记的优先（GPUI 的 highest_precedence），只报告当前上下文里生效的" {
   let app = @ui.App::new()
   let copy = @ui.action("test::Copy")
   app.bind_keys([
     @ui.KeyBinding::new("cmd-c", copy),
-    @ui.KeyBinding::new("ctrl-c", copy, context="Menu"),
     @ui.KeyBinding::new("alt-c", copy, context="Editor"),
-    @ui.KeyBinding::new("cmd-shift-c", copy),
+    @ui.KeyBinding::new("ctrl-c", copy, context="Menu"),
   ])
   let window = @ui.Window::new(app)
   let menu = app.focus_handle()
@@ -20,20 +19,21 @@ test "按动作反查绑定：上下文离焦点越近越优先、同等时后�
   }
   let keys = (binding : @ui.KeyBinding?) => binding.map(b => b.keystroke)
   window.draw(root().into_any(), 200.0, 200.0, 1.0)
-  // 没有焦点：只有根节点，不带上下文的里取后登记的
+  // 没有焦点：只有根节点，上下文都不生效，剩下不带上下文的
   assert_eq(
     keys(window.binding_for_action(copy)),
-    Some(@ui.Keystroke::parse("cmd-shift-c")),
+    Some(@ui.Keystroke::parse("cmd-c")),
   )
   menu.focus(window)
   window.draw(root().into_any(), 200.0, 200.0, 1.0)
-  // Menu 比外层的 Editor 更靠近焦点
+  // Menu 在焦点路径上，ctrl-c 是最后登记的
   assert_eq(
     keys(window.binding_for_action(copy)),
     Some(@ui.Keystroke::parse("ctrl-c")),
   )
   outside.focus(window)
   window.draw(root().into_any(), 200.0, 200.0, 1.0)
+  // Menu 不在焦点路径上：ctrl-c 不生效，轮到 alt-c
   assert_eq(
     keys(window.binding_for_action(copy)),
     Some(@ui.Keystroke::parse("alt-c")),

@@ -37,6 +37,7 @@ pub fn Path::circle(Self, Float, Float, Float) -> Self
 pub fn Path::close(Self) -> Self
 pub fn Path::cubic_to(Self, Float, Float, Float, Float, Float, Float) -> Self
 pub fn Path::from_svg(String) -> Self
+pub fn Path::geometry_bounds(Self, PathStyle) -> @scene.Bounds?
 pub fn Path::is_empty(Self) -> Bool
 pub fn Path::line_to(Self, Float, Float) -> Self
 pub fn Path::move_to(Self, Float, Float) -> Self
@@ -54,7 +55,7 @@ pub fn PathStyle::stroke(Float, cap? : LineCap, join? : LineJoin) -> Self
 
 type VectorCache
 pub fn VectorCache::new() -> Self
-pub fn VectorCache::paint_path(Self, Path, PathStyle, @scene.Scene, @scene.Atlas, Float, Float, Float, @scene.Rgba, content_mask? : @scene.ContentMask) -> Unit
+pub fn VectorCache::paint_path(Self, Path, PathStyle, @scene.Scene, @scene.Atlas, Float, Float, Float, @scene.Background, content_mask? : @scene.ContentMask) -> Unit
 pub fn VectorCache::paint_svg(Self, String, @scene.Scene, @scene.Atlas, @scene.Bounds, @scene.Rgba, content_mask? : @scene.ContentMask) -> Unit
 
 // Type aliases

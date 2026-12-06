@@ -1,5 +1,7 @@
 ///|
-/// 纵向滚动位置。由调用方持有并跨帧保留，交给 `Div::overflow_y_scroll`。
+/// 滚动位置。由调用方持有并跨帧保留，交给 `Div::overflow_y_scroll`、
+/// `Div::overflow_x_scroll` 或 `Div::overflow_scroll`。纵向的方法不带后缀
+/// （`offset`、`scroll_to`），横向的带 `_x` 后缀（`offset_x`、`scroll_to_x`）。
 struct ScrollHandle {
   /// 内容向上滚过的距离（逻辑像素），范围 [0, max_offset]。
   mut offset : Float
@@ -7,6 +9,12 @@ struct ScrollHandle {
   mut max_offset : Float
   /// 拖动滚动条时，按下点在滑块里的纵向位置；没在拖动时为 `None`。
   mut drag : Float?
+  /// 内容向左滚过的距离（逻辑像素），范围 [0, max_offset_x]。
+  mut offset_x : Float
+  /// 上一帧布局得到的横向最大滚动距离：内容宽度减去可视宽度。
+  mut max_offset_x : Float
+  /// 拖动横向滚动条时，按下点在滑块里的横向位置；没在拖动时为 `None`。
+  mut drag_x : Float?
   /// 虚拟列表用（见 `uniform_list`）：上一帧可视区域顶边在行内容里的位置减去
   /// 滚动偏移。还没画过时为 `None`，按负的上边框加上内边距算
   mut rows_view_top : Float?
@@ -14,7 +22,15 @@ struct ScrollHandle {
 
 ///|
 pub fn ScrollHandle::new() -> ScrollHandle {
-  { offset: 0.0, max_offset: 0.0, drag: None, rows_view_top: None, }
+  {
+    offset: 0.0,
+    max_offset: 0.0,
+    drag: None,
+    offset_x: 0.0,
+    max_offset_x: 0.0,
+    drag_x: None,
+    rows_view_top: None,
+  }
 }
 
 ///|
@@ -42,6 +58,35 @@ pub fn ScrollHandle::scroll_to(self : ScrollHandle, offset : Float) -> Unit {
 ///|
 pub fn ScrollHandle::scroll_by(self : ScrollHandle, delta : Float) -> Unit {
   self.scroll_to(self.offset + delta)
+}
+
+///|
+/// 正在拖动横向滚动条。
+pub fn ScrollHandle::is_dragging_x(self : ScrollHandle) -> Bool {
+  self.drag_x is Some(_)
+}
+
+///|
+/// 内容向左滚过的距离。
+pub fn ScrollHandle::offset_x(self : ScrollHandle) -> Float {
+  self.offset_x
+}
+
+///|
+/// 上一帧布局得到的横向最大滚动距离：内容宽度减去可视宽度；不能横向滚动时为 0。
+pub fn ScrollHandle::max_offset_x(self : ScrollHandle) -> Float {
+  self.max_offset_x
+}
+
+///|
+/// 横向滚动到 `offset`；超出范围的部分在下一帧布局后收回到 [0, max_offset_x]。
+pub fn ScrollHandle::scroll_to_x(self : ScrollHandle, offset : Float) -> Unit {
+  self.offset_x = offset.max(0.0)
+}
+
+///|
+pub fn ScrollHandle::scroll_by_x(self : ScrollHandle, delta : Float) -> Unit {
+  self.scroll_to_x(self.offset_x + delta)
 }
 
 ///|
@@ -103,15 +148,15 @@ priv struct Interactivity {
   scroll_wheel : Array[(ScrollWheelEvent, Window, App) -> Unit]
   click : Array[(ClickEvent, Window, App) -> Unit]
   mouse_down_out : Array[(MouseDownEvent, Window, App) -> Unit]
-  drag : Array[(DragEvent, Window, App) -> Unit]
-  drop : Array[(DropEvent, Window, App) -> Unit]
+  /// 拖放的设置（`on_drag`、`on_drop` 等），见 `drag_drop.mbt`；没有拖放监听者的
+  /// 元素是 `None`
+  mut dnd : DragDrop?
   key_down : Array[(KeyDownEvent, Window, App) -> Unit]
   actions : Array[(Action, (Window, App) -> Unit)]
   capture_actions : Array[(Action, (Window, App) -> Unit)]
-  mut key_context : String?
+  mut key_context : KeyContext?
   mut focus : FocusHandle?
   mut hover : StyleRefinement?
-  mut drag_over : StyleRefinement?
   mut active : StyleRefinement?
   mut focus_style : StyleRefinement?
   /// 组名：组里的元素可以按这个元素的悬停、按下状态改外观，见 `Div::group`
@@ -120,6 +165,16 @@ priv struct Interactivity {
   mut group_active : (String, StyleRefinement)?
   /// 焦点陷阱的设置，见 `Div::focus_trap`
   mut focus_trap : FocusTrap?
+  /// 焦点变化的监听者，见 `Div::on_focus`
+  focus_listeners : Array[FocusNodeListener]
+  /// 元素要有自己的焦点句柄（没有 `track_focus` 时按元素编号自动建一个），见
+  /// `Div::tab_index`
+  mut focusable : Bool
+  /// 自动建的焦点句柄在 Tab 顺序里的位置；`tab_group` 的元素也用它当组的位置
+  mut tab_index : Int32?
+  mut tab_stop : Bool
+  /// 元素是一个 Tab 组，见 `Div::tab_group`
+  mut tab_group : Bool
 }
 
 ///|
@@ -137,8 +192,7 @@ fn Interactivity::new() -> Interactivity {
     scroll_wheel: [],
     click: [],
     mouse_down_out: [],
-    drag: [],
-    drop: [],
+    dnd: None,
     key_down: [],
     actions: [],
     capture_actions: [],
@@ -146,22 +200,28 @@ fn Interactivity::new() -> Interactivity {
     focus: None,
     hover: None,
     active: None,
-    drag_over: None,
     focus_style: None,
     group: None,
     group_hover: None,
     group_active: None,
     focus_trap: None,
+    focus_listeners: [],
+    focusable: false,
+    tab_index: None,
+    tab_stop: false,
+    tab_group: false,
   }
 }
 
 ///|
-/// 通用容器：flex / 块级布局、背景、边框、圆角、阴影、裁剪、纵向滚动，
+/// 通用容器：flex / 块级布局、背景、边框、圆角、阴影、裁剪、纵向和横向滚动，
 /// 以及鼠标、键盘交互。样式用链式方法设置，每个方法都修改自身并返回自身。
 struct Div {
   style : Style
   children : Array[AnyElement]
   mut scroll : ScrollHandle?
+  /// 不画滚动条滑块（内容超出时也不画），见 `Div::hide_scrollbars`
+  mut scrollbars_hidden : Bool
   interactivity : Interactivity
   /// 本帧的布局节点
   mut layout_id : LayoutId
@@ -173,6 +233,7 @@ pub fn div() -> Div {
     style: Style::new(),
     children: [],
     scroll: None,
+    scrollbars_hidden: false,
     interactivity: Interactivity::new(),
     layout_id: LayoutId(-1),
   }
@@ -227,9 +288,7 @@ fn Div::needs_hitbox(self : Div) -> Bool {
   !ia.scroll_wheel.is_empty() ||
   !ia.click.is_empty() ||
   !ia.mouse_down_out.is_empty() ||
-  !ia.drag.is_empty() ||
-  !ia.drop.is_empty() ||
-  ia.drag_over is Some(_) ||
+  ia.dnd is Some(_) ||
   ia.group is Some(_)
 }
 
@@ -288,7 +347,8 @@ fn with_optional_mask(
 ///|
 pub impl Element for Div with fn request_layout(self, window) {
   let ia = self.interactivity
-  if (!ia.click.is_empty() || !ia.drag.is_empty()) && ia.id is None {
+  if (!ia.click.is_empty() || ia.dnd is Some({ source: Some(_), .. })) &&
+    ia.id is None {
     // 按下和松开可能分属两帧，需要跨帧稳定的编号把它们对上
     abort("on_click、on_drag 需要先用 id() 给元素一个编号")
   }
@@ -309,25 +369,43 @@ pub impl Element for Div with fn request_layout(self, window) {
 }
 
 ///|
-/// 滚动内容高度 = 最低的子元素底边 + 底部内边距和边框（布局位置相对本元素顶边）。
-/// 顺带更新滚动范围，返回本帧的滚动偏移。
+/// 滚动内容范围：横向是最右的子元素右边加上右侧内边距和边框，纵向是最低的子元素
+/// 底边加上底部内边距和边框（布局位置相对本元素左上角）。只更新能滚动的轴
+/// （`overflow_x` / `overflow_y` 是 `Scroll`），另一个轴的范围和偏移保持为 0。
+/// 顺带更新滚动范围，返回本帧的滚动偏移 `(横向, 纵向)`。
 fn Div::update_scroll(
   self : Div,
   bounds : @scene.Bounds,
   window : Window,
-) -> Float {
-  guard self.scroll is Some(scroll) else { return 0.0 }
+) -> (Float, Float) {
+  guard self.scroll is Some(scroll) else { return (0.0, 0.0) }
+  let style = self.style
+  let mut content_right : Float = 0.0
   let mut content_bottom : Float = 0.0
   for child in self.children {
     let layout = window.layout(child.layout_id)
+    content_right = content_right.max(layout.x + layout.width)
     content_bottom = content_bottom.max(layout.y + layout.height)
   }
-  let content_height = content_bottom +
-    self.style.padding.bottom +
-    self.style.border_widths.bottom
-  scroll.max_offset = (content_height - bounds.height).max(0.0)
+  scroll.max_offset_x = if style.overflow_x is Scroll {
+    let content_width = content_right +
+      style.padding.right +
+      style.border_widths.right
+    (content_width - bounds.width).max(0.0)
+  } else {
+    0.0
+  }
+  scroll.offset_x = scroll.offset_x.min(scroll.max_offset_x)
+  scroll.max_offset = if style.overflow_y is Scroll {
+    let content_height = content_bottom +
+      style.padding.bottom +
+      style.border_widths.bottom
+    (content_height - bounds.height).max(0.0)
+  } else {
+    0.0
+  }
   scroll.offset = scroll.offset.min(scroll.max_offset)
-  scroll.offset
+  (scroll.offset_x, scroll.offset)
 }
 
 ///|
@@ -335,6 +413,14 @@ pub impl Element for Div with fn prepaint(self, bounds, window) {
   let ia = self.interactivity
   window.with_element_id(ia.id, () => {
     ia.global_id = window.global_element_id()
+    // 要有焦点句柄又没有 `track_focus`：有编号的元素按编号跨帧保存一个（与 GPUI
+    // 把句柄放在元素状态里相同），没有编号的没处存，不可获得焦点
+    if ia.focus is None && ia.focusable && ia.id is Some(_) {
+      let handle = window.use_focus_handle("focus")
+      handle.tab_stop = ia.tab_stop
+      handle.tab_index = ia.tab_index.unwrap_or(0)
+      ia.focus = Some(handle)
+    }
     with_element_transform(window, self.style.transform, bounds, () => {
       // 先于子元素登记：子元素的命中区域在上层
       ia.hitbox = if self.needs_hitbox() {
@@ -344,20 +430,53 @@ pub impl Element for Div with fn prepaint(self, bounds, window) {
       } else {
         None
       }
-      let offset = self.update_scroll(bounds, window)
+      let (offset_x, offset_y) = self.update_scroll(bounds, window)
       // 预绘制阶段也乘上不透明度：缓存视图在这时就要知道绘制时的不透明度
       with_opacity_if(window, self.style.opacity, () => {
         with_optional_mask(window, self.clip_mask(bounds), () => {
           // 子元素预绘制时看得到本元素的边框盒，见 `Window::parent_bounds`
           window.parent_bounds.push(bounds)
-          for child in self.children {
-            child.prepaint_at(bounds.x, bounds.y - offset, window)
-          }
+          with_text_style_if(window, self.style.text, () => {
+            for child in self.children {
+              child.prepaint_at(
+                bounds.x - offset_x,
+                bounds.y - offset_y,
+                window,
+              )
+            }
+          })
           window.parent_bounds.pop() |> ignore
         })
       })
     })
   })
+}
+
+///|
+/// 元素带文字样式覆盖时，在它的子元素预绘制、绘制期间把覆盖后的样式压进栈，和
+/// 布局阶段一样，所以 `Window::text_style` 在每个阶段都是继承到的样式（GPUI 的
+/// 文字样式栈）；推迟绘制的元素把它记下来，推迟预绘制、绘制时还原。没有覆盖的
+/// 元素不动栈。
+fn with_text_style_if(
+  window : Window,
+  refinement : TextRefinement,
+  f : () -> Unit,
+) -> Unit {
+  if refinement.color is None &&
+    refinement.font_size is None &&
+    refinement.line_height is None &&
+    refinement.weight is None &&
+    refinement.family is None &&
+    refinement.italic is None &&
+    refinement.underline is None &&
+    refinement.strikethrough is None &&
+    refinement.nowrap is None &&
+    refinement.ellipsis is None &&
+    refinement.align is None {
+    f()
+  } else {
+    window.with_text_style(refinement, f)
+  }
 }
 
 ///|
@@ -439,7 +558,8 @@ fn Div::paint_contents(
 ) -> Unit {
   let style = self.style
   let ia = self.interactivity
-  let file_drag = window.is_file_dragging()
+  // 拖动期间悬停样式和 `on_hover` 都不生效（与 GPUI 相同）
+  let dragging = window.app.has_active_drag()
   let hovered = match ia.hitbox {
     Some(hitbox) => window.is_hovered(hitbox)
     None => false
@@ -448,9 +568,9 @@ fn Div::paint_contents(
     Some(handle) => handle.is_focused(window)
     None => false
   }
-  let pressed = hovered && window.is_pressed(ia.global_id)
-  // 状态样式按 焦点 < 组悬停 < 悬停 < 文件拖过 < 组按下 < 按下 的顺序叠加；拖文件
-  // 时鼠标不算在悬停，悬停样式让给 `drag_over`
+  let pressed = hovered && window.is_activated(ia.global_id)
+  // 状态样式按 焦点 < 组悬停 < 悬停 < 组拖过 < 拖过 < 组按下 < 按下 的顺序叠加；
+  // 拖动期间鼠标不算在悬停，悬停样式让给 `drag_over`
   let refined : Refined = {
     background: style.background,
     border_color: style.border_color,
@@ -458,13 +578,12 @@ fn Div::paint_contents(
   }
   refined.apply(ia.focus_style, focused)
   if ia.group_hover is Some((group, refinement)) {
-    refined.apply(
-      Some(refinement),
-      window.is_group_hovered(group) && !file_drag,
-    )
+    refined.apply(Some(refinement), window.is_group_hovered(group) && !dragging)
   }
-  refined.apply(ia.hover, hovered && !file_drag)
-  refined.apply(ia.drag_over, hovered && file_drag)
+  refined.apply(ia.hover, hovered && !dragging)
+  if dragging && ia.dnd is Some(dnd) {
+    dnd.apply_drag_over(refined, hovered, window)
+  }
   if ia.group_active is Some((group, refinement)) {
     refined.apply(Some(refinement), window.is_group_active(group))
   }
@@ -488,21 +607,29 @@ fn Div::paint_contents(
     )
   }
   if ia.hitbox is Some(hitbox) {
-    self.register_mouse_listeners(hitbox, window)
+    self.register_mouse_listeners(hitbox, bounds, window)
   }
   let has_node = self.needs_dispatch_node()
   if has_node {
     window.push_dispatch_node(
-      ia.focus.map(handle => handle.id),
+      ia.focus,
       ia.key_context,
       ia.key_down,
       ia.actions,
       ia.capture_actions,
+      ia.focus_listeners,
       trap?=ia.focus_trap,
     )
   }
-  if ia.focus is Some(handle) && handle.tab_stop {
-    window.register_tab_stop(handle.id)
+  // Tab 顺序：Tab 组把里面的元素收成一组，组按自己的 `tab_index` 排进外层。容器
+  // 自己的句柄登记在组里面：聚焦容器再按 Tab 才会进到这个组的第一站，而不是跳到
+  // 整个窗口的第一站。不是停靠点的句柄也登记，Tab 从它所在的位置往后找
+  let tab_group = if ia.tab_group { ia.tab_index } else { None }
+  if tab_group is Some(index) {
+    window.tab_stops.begin_group(index)
+  }
+  if ia.focus is Some(handle) {
+    window.tab_stops.insert(handle.id, handle.tab_index, handle.tab_stop)
   }
   let clip = self.clip_mask(bounds)
   // 状态样式改了文字颜色时，或者本元素自己设了颜色时，压进绘制阶段的颜色栈：
@@ -518,10 +645,15 @@ fn Div::paint_contents(
     window.push_group(name, hitbox, ia.global_id)
   }
   with_optional_mask(window, clip, () => {
-    for child in self.children {
-      child.paint(window)
-    }
+    with_text_style_if(window, style.text, () => {
+      for child in self.children {
+        child.paint(window)
+      }
+    })
   })
+  if tab_group is Some(_) {
+    window.tab_stops.end_group()
+  }
   if ia.group is Some(name) && ia.hitbox is Some(_) {
     window.pop_group(name)
   }
@@ -529,22 +661,39 @@ fn Div::paint_contents(
     window.paint_text_colors.pop() |> ignore
   }
   if self.scroll is Some(scroll) &&
+    !self.scrollbars_hidden &&
     clip is Some(clip) &&
-    ia.hitbox is Some(hitbox) &&
-    scrollbar_track(clip.bounds) is Some(track) &&
-    scrollbar_thumb(track, bounds.height, scroll) is Some(thumb) {
-    window.paint_quad(
-      thumb,
-      background=@scene.rgba(
-        if scroll.is_dragging() {
-          0x0000007AU
-        } else {
-          0x00000047U
-        },
-      ),
-      corner_radii=@scene.Corners::all(scrollbar_width / 2.0),
-    )
-    register_scrollbar_drag(scroll, track, thumb, hitbox, window)
+    ia.hitbox is Some(hitbox) {
+    if scrollbar_track(clip.bounds) is Some(track) &&
+      scrollbar_thumb(track, bounds.height, scroll) is Some(thumb) {
+      window.paint_quad(
+        thumb,
+        background=@scene.rgba(
+          if scroll.is_dragging() {
+            0x0000007AU
+          } else {
+            0x00000047U
+          },
+        ),
+        corner_radii=@scene.Corners::all(scrollbar_width / 2.0),
+      )
+      register_scrollbar_drag(scroll, track, thumb, hitbox, window)
+    }
+    if scrollbar_track_x(clip.bounds) is Some(track) &&
+      scrollbar_thumb_x(track, bounds.width, scroll) is Some(thumb) {
+      window.paint_quad(
+        thumb,
+        background=@scene.rgba(
+          if scroll.is_dragging_x() {
+            0x0000007AU
+          } else {
+            0x00000047U
+          },
+        ),
+        corner_radii=@scene.Corners::all(scrollbar_width / 2.0),
+      )
+      register_scrollbar_drag_x(scroll, track, thumb, hitbox, window)
+    }
   }
   if has_node {
     window.pop_dispatch_node()
@@ -556,11 +705,27 @@ fn Div::paint_contents(
 fn Div::register_mouse_listeners(
   self : Div,
   hitbox : HitboxId,
+  bounds : @scene.Bounds,
   window : Window,
 ) -> Unit {
   let ia = self.interactivity
   // 按下和滚动的状态变了时，只让本元素所在的视图重画
   let view = window.current_view
+  // 可获得焦点的元素在按下时获得焦点，除非有人阻止了默认动作（`Window::
+  // prevent_default`）。它最先登记，冒泡时（后登记的先收到）排在本元素自己的
+  // `on_mouse_down` 之后，所以元素可以在自己的按下回调里阻止自己获得焦点；获得焦点后
+  // 阻止默认动作，外层也可获得焦点的元素就不再抢
+  if ia.focus is Some(handle) {
+    window.on_mouse_event((event, phase, window, _) => {
+      if phase is Bubble &&
+        event is Down(_) &&
+        !window.default_prevented() &&
+        window.is_hovered(hitbox) {
+        handle.focus(window)
+        window.prevent_default()
+      }
+    })
+  }
   for entry in ia.mouse_down {
     let (button, handler) = entry
     window.on_mouse_event((event, phase, window, app) => {
@@ -592,10 +757,12 @@ fn Div::register_mouse_listeners(
   }
   for handler in ia.hover_listeners {
     // 以本帧绘制时的悬停状态为起点，之后每次移动比较一次，变了才调用
-    let was_hovered = Ref(window.is_hovered(hitbox))
+    let was_hovered = Ref(
+      !window.app.has_active_drag() && window.is_hovered(hitbox),
+    )
     window.on_mouse_event((event, phase, window, app) => {
       if phase is Bubble && event is Move(_) {
-        let hovered = window.is_hovered(hitbox)
+        let hovered = !app.has_active_drag() && window.is_hovered(hitbox)
         if hovered != was_hovered.val {
           was_hovered.val = hovered
           handler(hovered, window, app)
@@ -618,16 +785,8 @@ fn Div::register_mouse_listeners(
       }
     })
   }
-  if !ia.drag.is_empty() {
-    register_drag(ia, hitbox, window)
-  }
-  if !ia.drop.is_empty() {
-    let handlers = ia.drop
-    window.on_file_drop(hitbox, (event, window, app) => {
-      for handler in handlers {
-        handler(event, window, app)
-      }
-    })
+  if ia.dnd is Some(dnd) {
+    dnd.register(hitbox, bounds, ia.cursor, ia.global_id, window)
   }
   // 点击：按下时记住本元素，松开时还在本元素上才算一次点击
   if !ia.click.is_empty() {
@@ -636,7 +795,13 @@ fn Div::register_mouse_listeners(
     window.on_mouse_event((event, phase, window, app) => {
       guard phase is Bubble && window.is_hovered(hitbox) else { return }
       match event {
-        Down(e) if e.button is Left => window.press(global_id, view)
+        Down(e) if e.button is Left => {
+          // 点击按本元素按下算；按下样式在默认动作被阻止时不生效
+          window.press(global_id, view)
+          if !window.default_prevented() {
+            window.activate(global_id, view)
+          }
+        }
         Up(e) if e.button is Left && window.is_pressed(global_id) =>
           for handler in handlers {
             handler(
@@ -654,70 +819,41 @@ fn Div::register_mouse_listeners(
       if phase is Bubble &&
         event is Down(e) &&
         e.button is Left &&
+        !window.default_prevented() &&
         window.is_hovered(hitbox) {
-        window.press(global_id, view)
+        window.activate(global_id, view)
       }
     })
   }
-  // 可获得焦点的元素在按下时获得焦点；嵌套时只给最内层
-  if ia.focus is Some(handle) {
-    window.on_mouse_event((event, phase, window, _) => {
-      if phase is Bubble &&
-        event is Down(_) &&
-        !window.focus_taken &&
-        window.is_hovered(hitbox) {
-        window.focus_taken = true
-        handle.focus(window)
-      }
-    })
-  }
-  // 滚轮：最内层还能滚动的容器消费事件
+  // 滚轮：最内层还能滚动的容器消费事件。每个轴只响应滚轮自己的分量：横向滚动
+  // 的容器看 `delta_x`，纵向滚动的看 `delta_y`；竖着的滚轮不会拨动只能横向
+  // 滚动的容器，事件继续传给外层。只朝一个方向滚的容器还要这个方向占优才响应
+  // （GPUI 的 `lock_scroll_axis`）：斜着的事件竖向分量大时，横向容器让开，
+  // 外层的纵向容器照样滚，不会被横向的零头拦下
   if self.scroll is Some(scroll) {
+    let scroll_x = self.style.overflow_x is Scroll
+    let scroll_y = self.style.overflow_y is Scroll
     window.on_mouse_event((event, phase, window, _) => {
       if phase is Bubble && event is ScrollWheel(e) && window.is_hovered(hitbox) {
-        let before = scroll.offset
-        scroll.offset = (before - e.delta_y).max(0.0).min(scroll.max_offset)
-        if scroll.offset != before {
+        let before_x = scroll.offset_x
+        let before_y = scroll.offset
+        let dx = e.delta_x.abs()
+        let dy = e.delta_y.abs()
+        if scroll_x && (scroll_y || dx >= dy) {
+          scroll.offset_x = (before_x - e.delta_x)
+            .max(0.0)
+            .min(scroll.max_offset_x)
+        }
+        if scroll_y && (scroll_x || dy >= dx) {
+          scroll.offset = (before_y - e.delta_y).max(0.0).min(scroll.max_offset)
+        }
+        if scroll.offset_x != before_x || scroll.offset != before_y {
           window.redraw_view(view)
           window.stop_propagation()
         }
       }
     })
   }
-}
-
-///|
-/// 拖动：在元素上按下左键开始（冒泡阶段，内层优先，按下的事件不再往外传），
-/// 之后的移动和松开在捕获阶段交给本元素，不再传给其它元素。
-fn register_drag(
-  ia : Interactivity,
-  hitbox : HitboxId,
-  window : Window,
-) -> Unit {
-  let global_id = ia.global_id
-  let handlers = ia.drag
-  let cursor = ia.cursor
-  let emit = (event : DragEvent, window : Window, app : App) => {
-    window.stop_propagation()
-    for handler in handlers {
-      handler(event, window, app)
-    }
-  }
-  window.on_mouse_event((event, phase, window, app) => {
-    match (phase, event, window.dragging) {
-      (Bubble, Down(e), None) if e.button is Left && window.is_hovered(hitbox) => {
-        window.dragging = Some({ id: global_id, start: e.position, cursor, })
-        emit(Start(e.position), window, app)
-      }
-      (Capture, Move(e), Some(drag)) if drag.id == global_id =>
-        emit(Move(start=drag.start, position=e.position), window, app)
-      (Capture, Up(e), Some(drag)) if e.button is Left && drag.id == global_id => {
-        window.dragging = None
-        emit(End, window, app)
-      }
-      _ => ()
-    }
-  })
 }
 
 ///|
@@ -799,6 +935,81 @@ fn register_scrollbar_drag(
         }
       Up(e) if e.button is Left && scroll.drag is Some(_) => {
         scroll.drag = None
+        window.redraw_view(view)
+        window.stop_propagation()
+      }
+      _ => ()
+    }
+  })
+}
+
+///|
+/// 横向滑块可以移动的横条：裁剪区域底部，左右各留出 `scrollbar_inset`。
+fn scrollbar_track_x(clip : @scene.Bounds) -> @scene.Bounds? {
+  let track = @scene.Bounds::new(
+    clip.x + scrollbar_inset,
+    clip.y + clip.height - scrollbar_inset - scrollbar_width,
+    clip.width - scrollbar_inset * 2.0,
+    scrollbar_width,
+  )
+  if track.width < scrollbar_min_thumb {
+    None
+  } else {
+    Some(track)
+  }
+}
+
+///|
+/// 横向滑块位置：长度按可视宽度占内容宽度的比例，位置按横向滚动偏移；内容没有
+/// 超出可视区域时为 `None`。
+fn scrollbar_thumb_x(
+  track : @scene.Bounds,
+  visible_width : Float,
+  scroll : ScrollHandle,
+) -> @scene.Bounds? {
+  guard scroll.max_offset_x > 0.0 else { return None }
+  let ratio = visible_width / (visible_width + scroll.max_offset_x)
+  let width = (track.width * ratio).max(scrollbar_min_thumb).min(track.width)
+  let travel = track.width - width
+  let x = track.x + travel * scroll.offset_x / scroll.max_offset_x
+  Some(@scene.Bounds::new(x, track.y, width, track.height))
+}
+
+///|
+/// 横向滚动条的拖动，同 `register_scrollbar_drag`。
+fn register_scrollbar_drag_x(
+  scroll : ScrollHandle,
+  track : @scene.Bounds,
+  thumb : @scene.Bounds,
+  hitbox : HitboxId,
+  window : Window,
+) -> Unit {
+  let view = window.current_view
+  window.on_mouse_event((event, phase, window, _) => {
+    guard phase is Capture else { return }
+    match event {
+      Down(e) if e.button is Left &&
+        window.is_hovered(hitbox) &&
+        thumb.contains(e.position.x, e.position.y) => {
+        scroll.drag_x = Some(e.position.x - thumb.x)
+        window.redraw_view(view)
+        window.stop_propagation()
+      }
+      Move(e) =>
+        if scroll.drag_x is Some(grab) {
+          let travel = track.width - thumb.width
+          if travel > 0.0 {
+            let left = (e.position.x - grab - track.x).max(0.0).min(travel)
+            let offset = left / travel * scroll.max_offset_x
+            if offset != scroll.offset_x {
+              scroll.offset_x = offset
+              window.redraw_view(view)
+            }
+          }
+          window.stop_propagation()
+        }
+      Up(e) if e.button is Left && scroll.drag_x is Some(_) => {
+        scroll.drag_x = None
         window.redraw_view(view)
         window.stop_propagation()
       }

@@ -52,8 +52,6 @@ struct Workspace {
   mut panel_open : Bool
   mut panel_width : Float
   mut panel_tab : PanelTab
-  /// 开始拖动边缘时的宽度
-  mut drag_from : Float
   /// 打开了新线程菜单的项目
   mut thread_menu : Int32?
   /// 下一帧把输入焦点交给当前线程（新开的线程）
@@ -161,7 +159,6 @@ pub fn Workspace::new(
     panel_open: false,
     panel_width: 480.0,
     panel_tab: Changes,
-    drag_from: 0.0,
     thread_menu: None,
     focus_active: false,
     prefs,
@@ -548,6 +545,24 @@ pub impl @ui.Render for Workspace with fn render(self, window, cx) {
         this.hover_hit = false
       }),
     )
+    // 拖分隔线：宽度跟着鼠标走（侧栏从左边量起，右侧面板从右边量起）
+    .on_drag_move(
+      splitter_drag,
+      cx.listener((this, e : @ui.DragMoveEvent[SplitterEdge], _, cx) => {
+        let x = e.event.position.x
+        match e.drag {
+          Sidebar =>
+            this.sidebar_width = (x - e.bounds.x)
+              .max(sidebar_min)
+              .min(sidebar_max)
+          Panel =>
+            this.panel_width = (e.bounds.x + e.bounds.width - x)
+              .max(panel_min)
+              .min(panel_max)
+        }
+        cx.notify()
+      }),
+    )
     .on_action(
       new_thread_action,
       cx.handler((this, window, cx) => this.perform(NewThread, window, cx)),
@@ -632,25 +647,7 @@ pub impl @ui.Render for Workspace with fn render(self, window, cx) {
     |> ignore
   }
   if self.sidebar_open {
-    root
-    .child(self.sidebar(cx))
-    .child(
-      splitter(
-        "sidebar-resize",
-        cx.listener((this, event, _, cx) => {
-          match event {
-            Start(_) => this.drag_from = this.sidebar_width
-            Move(start~, position~) => {
-              this.sidebar_width = (this.drag_from + position.x - start.x)
-                .max(sidebar_min)
-                .min(sidebar_max)
-              cx.notify()
-            }
-            End => ()
-          }
-        }),
-      ),
-    )
+    root.child(self.sidebar(cx)).child(splitter("sidebar-resize", Sidebar))
     |> ignore
   }
   root.child(
@@ -665,23 +662,7 @@ pub impl @ui.Render for Workspace with fn render(self, window, cx) {
   |> ignore
   if self.panel_open {
     root
-    .child(
-      splitter(
-        "panel-resize",
-        cx.listener((this, event, _, cx) => {
-          match event {
-            Start(_) => this.drag_from = this.panel_width
-            Move(start~, position~) => {
-              this.panel_width = (this.drag_from - (position.x - start.x))
-                .max(panel_min)
-                .min(panel_max)
-              cx.notify()
-            }
-            End => ()
-          }
-        }),
-      ),
-    )
+    .child(splitter("panel-resize", Panel))
     .child(self.panel(thread.chat, state, cx))
     |> ignore
   }
@@ -979,12 +960,19 @@ fn detail(label : String, value : String) -> @ui.Div {
 }
 
 ///|
+/// 拖的是哪条分隔线：拖动的载荷。
+priv enum SplitterEdge {
+  Sidebar
+  Panel
+}
+
+///|
+let splitter_drag : @ui.DragType[SplitterEdge] = @ui.DragType::new()
+
+///|
 /// 竖直分隔线：1 px 的线，两侧各 3 px 也能拖。拖动的区域置顶绘制，盖在两边
-/// 的内容上。
-fn splitter(
-  id : String,
-  on_drag : (@ui.DragEvent, @ui.Window, @ui.App) -> Unit,
-) -> @ui.Div {
+/// 的内容上；拖动时工作区的 `on_drag_move` 按鼠标位置改宽度。
+fn splitter(id : String, edge : SplitterEdge) -> @ui.Div {
   @ui.div()
   .flex_none()
   .w(1.0)
@@ -1000,7 +988,7 @@ fn splitter(
       .left(-3.0)
       .w(7.0)
       .cursor(ResizeColumn)
-      .on_drag(on_drag),
+      .on_drag(splitter_drag, edge, (_, _, _, app) => @ui.Empty::view(app)),
     ),
   )
 }

@@ -1,5 +1,5 @@
 // 开关，移植自 gpui-kit 的 `switch.rs`（Apache-2.0）：圆角轨道里的滑块按
-// 弹簧滑到另一端。状态由调用方保存，点击或按空格时调用 `on_click(下一个状态)`。
+// 弹簧滑到另一端。状态由调用方保存，点击或按回车、空格时调用 `on_click(下一个状态)`。
 
 ///|
 /// 标签在开关的哪一边。
@@ -20,7 +20,10 @@ pub struct Switch {
   priv mut color : @scene.Rgba?
   priv mut focus_ring : Bool
   priv mut tab_stop : Bool
+  priv mut tab_index : Int32
   priv mut tooltip : String?
+  priv mut tooltip_show_delay : Double?
+  priv mut refine : ((@ui.Div) -> @ui.Div)?
   priv mut on_click : ((Bool, @ui.Window, @ui.App) -> Unit)?
 }
 
@@ -37,7 +40,10 @@ pub fn Switch::new(id : String) -> Switch {
     color: None,
     focus_ring: true,
     tab_stop: true,
+    tab_index: 0,
     tooltip: None,
+    tooltip_show_delay: None,
+    refine: None,
     on_click: None,
   }
 }
@@ -102,12 +108,28 @@ pub fn Switch::tab_stop(self : Switch, tab_stop : Bool) -> Switch {
 }
 
 ///|
+/// 在 Tab 顺序里的位置：小的靠前，负数在 0 之前，相同的按绘制顺序，默认 0。
+pub fn Switch::tab_index(self : Switch, tab_index : Int32) -> Switch {
+  self.tab_index = tab_index
+  self
+}
+
+///|
+/// 提示文字，挂在轨道上（标签不触发）。
 pub fn Switch::tooltip(self : Switch, tooltip : String) -> Switch {
   self.tooltip = Some(tooltip)
   self
 }
 
 ///|
+/// 鼠标停多久才显示提示，毫秒；默认用提示气泡的默认延迟。
+pub fn Switch::tooltip_show_delay(self : Switch, delay : Double) -> Switch {
+  self.tooltip_show_delay = Some(delay)
+  self
+}
+
+///|
+/// 点击或按回车、空格时调用，参数是下一个状态。
 pub fn Switch::on_click(
   self : Switch,
   handler : (Bool, @ui.Window, @ui.App) -> Unit,
@@ -117,12 +139,30 @@ pub fn Switch::on_click(
 }
 
 ///|
+/// 同 `on_click`：值是受控的，调用方自己写下请求的值再重画；禁用时不调用。
+/// 两个名字共用一个回调，后设的盖掉先设的。
+pub fn Switch::on_change(
+  self : Switch,
+  handler : (Bool, @ui.Window, @ui.App) -> Unit,
+) -> Switch {
+  self.on_click = Some(handler)
+  self
+}
+
+///|
+/// 在整行（轨道加标签）自己的样式之后再追加样式。
+pub fn Switch::refine(self : Switch, f : (@ui.Div) -> @ui.Div) -> Switch {
+  self.refine = Some(f)
+  self
+}
+
+///|
 pub impl @ui.IntoElement for Switch with fn into_any(self) {
   @ui.component(self)
 }
 
 ///|
-pub impl @ui.RenderOnce for Switch with fn render(self, window, _app) {
+pub impl @ui.RenderOnce for Switch with fn render(self, window, app) {
   let theme = Theme::global()
   let c = theme.colors
   let checked = self.checked
@@ -161,7 +201,9 @@ pub impl @ui.RenderOnce for Switch with fn render(self, window, _app) {
     },
     theme.motion.spring_move,
   )
+  // 滑块停在起点边，往终点边滑
   let track = h_flex()
+    .flex_row_dir(app)
     .w(width)
     .h(height)
     .flex_none()
@@ -176,7 +218,7 @@ pub impl @ui.RenderOnce for Switch with fn render(self, window, _app) {
       .flex_none()
       .rounded(radius)
       .bg(theme.tokens.switch_thumb)
-      .translate(thumb_x, 0.0),
+      .inset_s(thumb_x, app),
     )
   let root = h_flex()
     .id(self.id)
@@ -199,13 +241,24 @@ pub impl @ui.RenderOnce for Switch with fn render(self, window, _app) {
     }
     None => None
   }
-  match (label, self.label_side) {
-    (Some(label), Left) => root.child(label).child(track) |> ignore
-    (Some(label), Right) => root.child(track).child(label) |> ignore
-    (None, _) => root.child(track) |> ignore
+  // `label_side` 是逻辑上的：右边是开关之后，从右往左时那是开关的左边
+  let rtl = @ui.LayoutDirection::global(app).is_rtl()
+  root.child(track) |> ignore
+  if label is Some(label) {
+    root.child(label) |> ignore
+    if (self.label_side is Left) != rtl {
+      root.flex_row_reverse() |> ignore
+    }
   }
-  if !self.disabled {
-    let focus = window.use_focus_handle(self.id).tab_stop(self.tab_stop)
+  if self.disabled {
+    // 禁用的开关不显示手形光标，也挡住点击，不让它落到后面的元素上
+    root.cursor(Arrow).on_click((_, window, _) => window.stop_propagation())
+    |> ignore
+  } else {
+    let focus = window
+      .use_focus_handle(self.id)
+      .tab_stop(self.tab_stop)
+      .tab_index(self.tab_index)
     root.track_focus(focus).key_context("KitToggle") |> ignore
     if self.on_click is Some(handler) {
       root
@@ -217,8 +270,21 @@ pub impl @ui.RenderOnce for Switch with fn render(self, window, _app) {
       focus_ring(track, radius~, border=1.0) |> ignore
     }
   }
+  // 提示挂在轨道上
   match self.tooltip {
-    Some(text) => with_tooltip(root, self.id, text, window).into_any()
-    None => root.into_any()
+    Some(text) =>
+      with_tooltip_content(
+        track,
+        self.id + "#track",
+        Tooltip::new(text),
+        window,
+        show_delay?=self.tooltip_show_delay,
+      )
+      |> ignore
+    None => ()
   }
+  if self.refine is Some(f) {
+    f(root) |> ignore
+  }
+  root.into_any()
 }

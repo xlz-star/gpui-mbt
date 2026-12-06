@@ -88,8 +88,8 @@ fn describe_clipboard(app : @ui.App) -> String {
 pub impl @ui.Render for Demo with fn render(self, window, cx) {
   let accent = @scene.rgb(0x2563EBU)
   let muted = @scene.rgb(0x64748BU)
-  let zone_text = if window.dragged_files() is Some(paths) {
-    "松开以放下 \{paths.length()} 个文件"
+  let zone_text = if @ui.external_paths.value() is Some(dragged) {
+    "松开以放下 \{dragged.paths.length()} 个文件"
   } else if self.dropped.is_empty() {
     "把文件拖到这里"
   } else {
@@ -126,13 +126,20 @@ pub impl @ui.Render for Demo with fn render(self, window, cx) {
     .bg(@scene.rgb(0xFFFFFFU))
     .text_size(14.0)
     .text_color(muted)
-    .drag_over(s => s.bg(@scene.rgb(0xDBEAFEU)).border_color(accent))
+    .drag_over(@ui.external_paths, (s, _, _, _) => {
+      s.bg(@scene.rgb(0xDBEAFEU)).border_color(accent)
+    })
     .on_drop(
-      cx.listener((this, e : @ui.DropEvent, _, cx) => {
+      @ui.external_paths,
+      cx.listener((this, e : @ui.ExternalPaths, window, cx) => {
         this.dropped = e.paths
         let list = e.paths.join(",")
+        let at = match window.mouse_position() {
+          Some(p) => "(\{p.x}, \{p.y})"
+          None => "未知"
+        }
         this.record(
-          "放下 \{e.paths.length()} 个文件，位置 (\{e.position.x}, \{e.position.y})：\{list}",
+          "放下 \{e.paths.length()} 个文件，位置 \{at}：\{list}",
         )
         cx.notify()
       }),

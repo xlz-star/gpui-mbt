@@ -56,7 +56,7 @@ impl @ui.Render for Counter with fn render(self, _window, cx) {
 - **系统集成**：
   - 子进程，输出在后台线程逐行读取，交回主线程处理。
   - 系统剪贴板（文字、图片、文件）、系统通知、Dock 角标。
-- **组件库**：`kit` 包移植自 [gpui-kit](https://github.com/longbridge/gpui-kit) 的主题和基础组件，有浅色、深色两套主题（可以跟随系统）。组件包括按钮、复选框、单选组、开关、滑块、标签栏、弹出框、提示气泡、折叠面板、提示条、角标、标签、进度条等，都支持键盘操作。
+- **组件库**：`kit` 包移植自 [gpui-kit](https://github.com/longbridge/gpui-kit) 的主题和组件，有浅色、深色两套主题（可以跟随系统），支持从右往左的布局。组件包括按钮、开关按钮、复选框、单选组、开关、滑块、标签栏、弹出框、提示气泡、对话框、菜单（下拉、右键、菜单栏）、下拉选择、组合框、列表、数据表格、折叠面板、提示条、角标、标签、进度条等，都支持键盘操作。
 - **可测试**：不开窗口也能完整地布局、绘制、分发事件，离屏渲染出像素。
 
 目前只支持 macOS。
@@ -791,7 +791,7 @@ impl @ui.Render for Editor with fn render(self, window, cx) {
 
 - **动作（`Action`）**：一个有名字的命令，用 `@ui.action("editor::save")` 定义。
 - **按键绑定**：用 `app.bind_keys` 把按键映射到动作，可以用 `context` 限定生效的范围。
-- **按键上下文**：元素用 `.key_context("Editor")` 声明。只有焦点在这个元素里面时，带这个上下文的绑定才生效。
+- **按键上下文**：元素用 `.key_context("Editor")` 声明，可以写多个标识符和 `key=value` 键值对，用空白隔开（`"Editor mode=full"`）。绑定的 `context` 是一个谓词，焦点路径上各层元素的上下文满足它，绑定才生效。
 - **处理动作**：元素用 `.on_action(action, cx.handler(...))` 处理动作。`cx.handler` 和 `cx.listener` 一样，只是回调没有事件参数。
 
 按键描述的写法是 `修饰键-键名`，例如 `cmd-shift-z`：
@@ -802,9 +802,11 @@ impl @ui.Render for Editor with fn render(self, window, cx) {
 
 按下一个键以后，按下面的顺序分发：
 
-1. **找绑定。** 找出匹配这个键、并且上下文在**焦点路径**（从获得焦点的元素到根元素的那一串元素）上的绑定。上下文所在的元素离焦点越近，绑定越优先；同等时后登记的优先；没写上下文的绑定优先级最低。
+1. **找绑定。** 找出匹配这个键、并且 `context` 谓词在**焦点路径**（从获得焦点的元素到根元素的那一串元素）上满足的绑定。谓词生效的层数（从外往里数，第几层带上下文的元素）越深，绑定越优先；同等时后登记的优先；没写上下文的绑定算在最深处，所以优先级最高。
 2. **分发动作。** 依次把这些动作交给焦点路径上第一个用 `on_action` 登记了它的元素，有元素处理就停下。在这之前，`capture_action` 从外向内先调用一遍，回调里调用 `window.stop_propagation()` 就把动作拦下了。agent_chat 就是用它在输入框处理粘贴之前，先检查剪贴板里有没有图片。
 3. **兜底。** 如果没有元素处理，`on_key_down` 从焦点向外冒泡；然后 Tab / Shift+Tab 在可停靠的焦点之间切换；最后，可打印的字符交给获得焦点的输入框。
+
+绑定的 `context` 写法和 GPUI 一样：`Editor`（上下文里有这个标识符）、`mode == full`、`mode != full`（键值对）、`!Input`（取反）、`Select && !Input`、`Pane || Editor`、`Pane > Editor`（`Pane` 在 `Editor` 外面）和括号。优先级从高到低是 `!`、`==` `!=`、`&&`、`||`、`>`。写法不对时 `KeyBinding::new` 中止并给出原因，`KeyBinding::load` 返回错误。
 
 焦点由 `FocusHandle` 表示：
 
@@ -1025,7 +1027,7 @@ fn sparkline(values : Array[Float], color : @scene.Rgba) -> @ui.Canvas {
 **画布**：`@ui.canvas` 在布局给定的 `bounds` 里自己画，可以用 `window` 上的这些方法：
 
 - `paint_quad`（矩形，可带边框和圆角）、`paint_shadow`；
-- `paint_path`（填充或描边）、`paint_svg`、`paint_image`；
+- `paint_path`（填充或描边；填充色可以是纯色或渐变，渐变相对路径的包围盒）、`paint_svg`、`paint_image`；
 - `paint_text`、`paint_underline`（可以画波浪线）；
 - `with_content_mask`（裁剪）、`with_opacity`（不透明度）。
 
@@ -1254,6 +1256,50 @@ impl @ui.Render for Menu with fn render(self, _window, cx) {
 ```
 
 `on_mouse_down_out` 里的 `stop_propagation()` 很重要：没有它的话，点击打开菜单的按钮时，菜单会先被关掉，然后又被这次点击重新打开。
+
+**按锚点定位**：弹出层的位置不想自己算（放在哪一侧、放不下翻到对侧、不超出窗口）时，把 `@ui.Positioner` 放进 `deferred`。它的锚点默认是父元素的范围（连边框一起），弹出层按自己内容的尺寸排布，不会被窄锚点挤窄：
+
+```moonbit
+///|
+/// 放在按钮下方、左对齐；下方放不下翻到上方，再放不下就沿窗口边收回来。
+let popup = @ui.Positioner::side()
+  .placement(Bottom) // 偏好的一侧，默认上方
+  .align(Start) // 沿这一侧：Start / Center / End
+  .offset(6.0) // 和锚点之间的间距
+  .margin(8.0) // 离窗口边至少 8 像素，默认 4
+  .occlude() // 可交互的弹出层挡住下面的鼠标；提示不要挡
+  .on_position(pos => {
+    // pos.side() 是最终放在锚点的哪一侧，滑入方向和箭头朝向都看它；
+    // pos.arrow(6.0, radius=8.0) 给出箭头的位置
+    ignore(pos)
+  })
+  .child(menu)
+anchor.child(@ui.deferred(popup))
+```
+
+- `Positioner::anchored(锚角)`：弹出层的某个角贴在锚点的对边上，不翻侧，只收进窗口；`FitMode::SwitchAnchor` 放不下时换到对侧的锚角（GPUI 的 `anchored()`）。
+- `Positioner::corner(锚角, 位置)`：弹出层的某个角贴在给定的点上，右键菜单用。
+- `match_anchor_width()`：弹出层和锚点同宽（下拉框）；`anchor_bounds(..)` / `boundary(..)`：另指定锚点、限制在某个范围内。
+- 从右到左的界面里，`Start` / `End` 跟着应用的布局方向对调。
+- 弹出层的位置按设备像素取整；放在缓存视图、`Window::with_transform`、缩放里都照常工作，点击落在最终位置上。
+- `Window::viewport_size()` 是窗口的逻辑尺寸。
+
+**焦点陷阱**：对话框、侧边栏这类浮层里，希望 Tab / Shift-Tab 只在里面循环，用 `Div::focus_trap`：
+
+```moonbit
+///|
+/// 对话框：打开时焦点移到“确定”上，Tab 只在里面转，关闭后焦点回到打开它的按钮。
+@ui.div()
+.flex_col()
+.focus_trap(self.dialog_focus, initial_focus=self.ok_focus)
+.child(@ui.div().track_focus(self.name_focus) /* 其它可聚焦的元素 */)
+.child(@ui.div().track_focus(self.ok_focus))
+```
+
+- 容器的句柄要跨帧保持不变（存在视图里，或用 `Window::use_focus_handle(id)`）；里面的元素用 `FocusHandle::tab_stop(true)` 登记成停靠点，Tab 才会停在上面。
+- 陷阱出现的那一帧，焦点移进去：`initial_focus` 优先，否则第一个停靠点；焦点已经在里面时不动（`auto_focus=false` 可关闭）。
+- 陷阱消失时，焦点在里面的话还给出现时的那个元素（`restore_focus=false` 可关闭）。
+- 嵌套时焦点所在的最内层陷阱接管 Tab；里面 `deferred` 的下拉菜单也算在里面。
 
 ### 11. 子进程与后台任务
 
@@ -1535,7 +1581,9 @@ test "提示条两秒后消失" {
 
 ### 15. 组件库：kit
 
-`kit` 包移植自 [gpui-kit](https://github.com/longbridge/gpui-kit)（Longbridge 的 GPUI 组件库，shadcn/ui 风格）的主题和基础组件，外观、配色和各状态下的颜色都与它一致。组件都是 `RenderOnce`：在 `render` 里按当前状态构建，选中、开关、数值这些状态存在调用方的视图里，回调里改完再 `notify`，和前面手写的组件一样。
+`kit` 包移植自 [gpui-kit](https://github.com/longbridge/gpui-kit)（Longbridge 的 GPUI 组件库，shadcn/ui 风格）的主题和组件，外观、配色、动画、键盘操作和各状态下的颜色都与它一致，gpui-kit 里这些组件的测试也一并移植成了 MoonBit 测试。简单的组件是 `RenderOnce`：在 `render` 里按当前状态构建，选中、开关、数值这些状态存在调用方的视图里，回调里改完再 `notify`，和前面手写的组件一样；下拉选择、列表、表格、菜单这类有内部状态的组件和 gpui-kit 一样，由一个状态实体（`SelectState`、`ListState`、`TableState`、`PopupMenu`）加每帧构建的元素组成。
+
+`moon run examples/kit_window --target native` 打开展示页，标题栏中间的标签栏切换八页演示：基础组件、标签与滑块、弹层与提示、对话框、菜单、下拉选择、组合框、表格。
 
 ![组件库展示页：按钮、表单控件、角标和标签、提示条、标签栏、折叠面板](https://raw.githubusercontent.com/xlz-star/gpui-mbt/main/docs/images/kit.png)
 
@@ -1643,32 +1691,82 @@ fn main {
 
 用法要点：
 
-- **启动时调用一次 `@kit.setup(app)`**，登记组件的按键：按钮的回车和空格，复选框、单选框、开关的空格，滑块、单选组、标签栏的方向键。不调用时组件照常显示、响应鼠标，只是不能用键盘操作。
+- **启动时调用一次 `@kit.setup(app)`**，登记各组件的按键：按钮、复选框、单选框、开关的回车和空格，单选组、滑块、标签栏的方向键，菜单、下拉选择、列表、表格、对话框、弹出框的导航、确认和 Esc。不调用时组件照常显示、响应鼠标，只是不能用键盘操作。
 - **有交互的组件都要给 `id`**，同一个父元素下不能重复。焦点、提示气泡的计时、弹出框的开关、开关滑块的动画都按它跨帧保存。
 - **焦点环只在用键盘切到控件时画**（与 CSS 的 `:focus-visible` 相同），鼠标点击不画。焦点环画在控件外面 3 像素，裁剪内容的祖先会把它切掉，要给它留出空间。
+- **对话框要有根层**：把应用的根视图包进 `Root` 再交给窗口（`window.set_root(app.new_entity(_ => @kit.Root::from_view(view)))`），之后用 `@kit.open_dialog`、`@kit.open_alert_dialog` 打开。对话框画在根层上，打开时焦点移到里面的第一个控件，Tab 只在最上面一层里循环，Esc 关闭最上面一层，关闭后焦点回到打开它的控件。
+- **弹层**（弹出框、菜单、下拉选择、提示气泡）画在所有元素上面，按触发元素定位，碰到窗口边缘时翻到另一侧并收进窗口。菜单项的快捷键提示按焦点处实际生效的按键绑定显示。
+- **布局方向是全局的**：`@ui.LayoutDirection::set_global(Rtl, app)` 把整个应用改成从右往左，组件的排列、方向键、子菜单和弹层的方向、表格的固定列跟着镜像；`@platform.run` 启动时按系统最优先的语言设置（阿拉伯语、希伯来语等），应用自己设置过的不覆盖。
 - **主题一个应用一套**：`Theme::global()` 读当前主题，`Theme::change(Dark, app)` 切换，`Theme::follow_system(window)` 跟随系统外观；改字号、圆角等非颜色字段后调用 `Theme::refresh(app)` 重画。
 - **改颜色用 `Theme::update`**：主题把颜色存了两份，`theme.colors` 是纯色，`theme.tokens` 是组件画底色用的令牌（`ThemeToken`：代表色加可以是渐变的背景）。`Theme::update(app, theme => { theme.colors.primary = ... })` 改完让两份重新一致并重画；在 `colors` 上改过的颜色会换掉对应令牌里的渐变，只在令牌上改的把代表色写回 `colors`。
-- **自定义主题**：`ThemeConfig::new(名字, 模式, 颜色表)` 后 `apply_config`。颜色表的键和值的写法与 gpui-kit 的主题文件相同（`"primary.background": "blue-600"`、`"#3b82f6"`、`"neutral-200/60"`），没给的颜色按 gpui-kit 的规则从基础色推出来，例如按钮的主色取 `primary`、悬停色取它加深后的颜色。底色类的键还可以写渐变，如 `"primary.background": "linear-gradient(90deg, blue-500, violet-500)"`（角度写 `135deg` 或 `to right`，色标可以带百分比）：主要按钮、开关、进度条这些按令牌画底色的组件就画出渐变，而 `theme.colors.primary` 仍是纯色（渐变起点色标的颜色），文字、边框用它。
-- **尺寸**：`rem(n)` 按主题的基准字号（默认 16）换算；组件的 `xsmall()`、`small()`、`large()` 对应 gpui-kit 的四档尺寸。`Button::refine`、`Skeleton::refine` 可以在组件自己的样式之后再追加样式（如 `w_full`）。
+- **自定义主题**：`ThemeConfig::new(名字, 模式, 颜色表)` 后 `apply_config`。颜色表的键和值的写法与 gpui-kit 的主题文件相同（`"primary.background": "blue-600"`、`"#3b82f6"`、`"neutral-200/60"`），没给的颜色按 gpui-kit 的规则从基础色推出来，例如按钮的主色取 `primary`、悬停色取它加深后的颜色。底色类的键还可以写渐变，如 `"primary.background": "linear-gradient(90deg, blue-500, violet-500)"`（角度写 `135deg` 或 `to right`，色标可以带百分比）：主要按钮、开关、进度条、Folder 标签这些按令牌画底色的组件就画出渐变，而 `theme.colors.primary` 仍是纯色（渐变起点色标的颜色），文字、边框用它。
+- **尺寸**：`rem(n)` 按主题的基准字号（默认 16）换算；组件的 `xsmall()`、`small()`、`large()` 对应 gpui-kit 的四档尺寸。多数组件有 `refine`，在组件自己的样式之后再追加样式（如 `w_full`）。
 - **输入框**用 `@ui.TextInput`（输入法、撤销、选词都在它里面），`@kit.input_style()` 给出当前主题下的外观；切换主题后要重新 `set_style`。
+
+对话框和下拉菜单的写法：
+
+```moonbit
+///|
+let rename : @ui.Action = @ui.action("files::Rename")
+
+///|
+let delete : @ui.Action = @ui.action("files::Delete")
+
+///|
+/// “更多”按钮点开下拉菜单；“删除”先弹出警示对话框确认。
+fn file_actions() -> @ui.Div {
+  @kit.h_flex()
+  .gap(8.0)
+  .child(
+    @kit.Button::new("more")
+    .label("更多")
+    .outline()
+    .dropdown_menu((menu, _, _) => {
+      menu.menu("重命名", rename).separator().menu("删除", delete)
+    }),
+  )
+  .child(
+    @kit.Button::new("delete")
+    .label("删除")
+    .danger()
+    .on_click((window, _) => {
+      @kit.open_alert_dialog(window, (alert, _, _) => {
+        alert
+        .title("删除这个文件？")
+        .description("删除后不能恢复。")
+        .on_ok((_, _, _) => {
+          // 在这里真正删除；返回 true 关闭对话框
+          true
+        })
+      })
+      |> ignore
+    }),
+  )
+}
+```
+
+菜单项触发的是动作：用 `on_action(delete, ...)` 在焦点所在的视图上处理，和按键绑定走同一条路径。
 
 | 组件 | 说明 |
 |---|---|
-| `Button` | 10 种样式（默认、主要、次要、危险、警告、成功、信息、幽灵、链接、文字），描边，四档尺寸，图标按钮，禁用、选中、加载中，下拉箭头，提示文字 |
-| `ButtonGroup` | 几个按钮连成一组，单选或多选，组上的样式和尺寸覆盖各个按钮 |
-| `Checkbox` | 选中、半选、禁用，标签下面可以加说明 |
-| `Radio`、`RadioGroup` | 单选组里方向键换选中项并跳过禁用项，只有选中的一项参与 Tab |
-| `Switch` | 开关，滑块按弹簧动画移动 |
-| `Slider` | 横向单值滑块：点击、拖动，或方向键按步长调整 |
-| `TabBar`、`Tab` | Tab、Outline、Pill、Segmented、Underline 五种样式，方向键切换 |
-| `Popover` | 点触发元素打开，内容画在所有元素上面，点外面或再点触发元素关闭 |
-| `with_tooltip` | 鼠标停留 0.5 秒后显示提示；按钮、复选框、开关可以直接用 `.tooltip(...)` |
-| `Accordion` | 折叠面板，展开、收起有动画 |
-| `Alert` | 提示条：信息、成功、警告、错误，可以带标题和关闭按钮，也有横幅样式 |
-| `Badge`、`Tag`、`Kbd`、`Separator` | 角标（数字、圆点、图标），标签（含 Tailwind 色系），快捷键提示（macOS 符号），分隔线（实线、虚线、带文字） |
+| `Button`、`ButtonGroup`、`Toggle`、`ToggleGroup`、`DropdownButton` | 10 种样式，描边，四档尺寸，图标按钮，禁用、选中、加载中、展开状态，下拉箭头和下拉菜单，提示文字（可带快捷键、富内容、位置和延迟）；按钮组单选或多选；开关按钮和开关按钮组；分体下拉按钮 |
+| `Checkbox`、`Radio`、`RadioGroup`、`Switch` | 选中、半选、禁用，标签和说明；单选组横排或竖排，方向键换选中项并跳过禁用项；开关滑块按弹簧动画移动 |
+| `Slider` | 横向、竖向，单值或范围，对数刻度，点击、拖动、方向键、翻页键调整，松开或按键后“提交” |
+| `TabBar`、`Tab` | Tab、Outline、Pill、Segmented、Underline、Folder 六种样式，选中标记用弹簧滑到新标签；前缀后缀、可关闭、最大宽度；放不下时横向滚动，右边的菜单按钮列出全部标签；每个标签的右键菜单 |
+| `Popover`、`Tooltip`、`with_tooltip` | 弹出框：八种锚点、箭头、受控、嵌套、右键打开，入场和退场动画，焦点移进内容、关闭后还回去；提示气泡：停留后显示，从一个移到另一个时不再等待并滑过去，可带快捷键和 Markdown |
+| `Dialog`、`AlertDialog`、`Root` | 对话框：标题、说明、正文、底栏，宽度，背景点击和键盘开关，四种入场方式，可以叠加；警示对话框：确认、危险操作、异步确认 |
+| `PopupMenu`、`DropdownMenu`、`ContextMenu`、`AppMenuBar` | 菜单项、图标、勾选、禁用、危险色、分组标题、分隔线、链接、自定义元素、子菜单，键盘导航，快捷键提示，可滚动；按钮下拉菜单、右键菜单（Shift+F10 也能打开）、应用菜单栏 |
+| `Select`、`Combobox`、`List` | 下拉选择：搜索并高亮匹配、分组、一万项的虚拟滚动、自定义行、可清除；组合框：单选、多选、标签式触发框、底部区域；列表：分区头尾、键盘和鼠标选中、搜索、加载中 |
+| `DataTable`、`Table` | 数据表格：固定列、排序和多列排序、拖动调宽和换位、双击适应宽度、行 / 列 / 单元格选择、冻结行、横竖两个方向的虚拟滚动、自定义滚动条、加载中和加载更多、分组表头、右键菜单；`Table` 是按内容排的静态表格 |
+| `Accordion` | 单开或多开，带边框或不带，每项可以有图标、禁用，展开按弹簧动画 |
+| `Alert`、`Label`、`Badge`、`Tag`、`Kbd`、`Separator` | 提示条（五种语气、四档尺寸、横幅、Markdown 正文、可关闭）；标签文字（次要文字、遮罩、高亮匹配）；角标；标签（含 Tailwind 色系和自定义颜色）；快捷键提示（按 macOS、Windows、Linux 的写法，也能按动作查出当前绑定）；分隔线（实线、虚线、横竖、带文字） |
 | `Progress`、`Skeleton`、`Spinner` | 进度条（含不确定进度），骨架屏，加载转圈 |
 
-和 gpui-kit 相比，目前只移植了上面这些基础组件，没有对话框、菜单、下拉选择、表格、日期选择等。另外几处简化：弹出框和提示气泡固定放在触发元素的一侧，碰到窗口边缘不会翻转；标签栏的选中标记直接切换，没有滑动动画；滑块只有横向单值。
+和 gpui-kit 的差别：
+
+- 弹出框和右键菜单碰到窗口边缘时默认翻到另一侧；gpui-kit 只把它平移进窗口，要和它一样时用 `Popover::flip(false)`、`ContextMenu::fit(Snap)`。
+- 没有无障碍树，组件上的角色、标签和选中状态只是存着，没有交给系统的读屏。
+- 还没有移植的组件：Sheet、Sidebar、Notification、Dock、Resizable、Tree、Form、Input（gpui-kit 的完整输入框，这里用 `@ui.TextInput`）、日期和时间选择、Command、Pagination、Breadcrumb、Avatar、Stepper、Carousel、Chart、Color Picker、Description List、Hover Card、Rating、Setting、Title Bar、Toolbar、Status Bar 等。
 
 ## 性能
 
@@ -1693,8 +1791,8 @@ fn main {
 
 | 包 | 内容 |
 |---|---|
-| `ui` | `App`、实体、上下文和效果队列；元素（`div`、`text`、`styled_text`、`svg`、`canvas`、`img`、`view`、`component`、`deferred`、`cached_view`、`motion_reveal`）；样式和变换、组悬停、动画（过渡、弹簧、关键帧、进出场、减少动态效果）、虚拟列表、定时器；输入事件、拖动、焦点（含 `:focus-visible`）、按 id 跨帧保存的状态、动作和按键绑定；系统外观；`TextInput`；`Window` |
-| `kit` | 组件库：gpui-kit 的主题（配色令牌、浅色和深色、跟随系统）和基础组件，见[教程第 15 节](#15-组件库kit) |
+| `ui` | `App`、实体、上下文和效果队列；元素（`div`、`text`、`styled_text`、`svg`、`canvas`、`img`、`view`、`component`、`deferred`、`cached_view`、`motion_reveal`）；样式（含渐变背景、横向滚动、文字对齐和不折行）和变换、组悬停、动画（过渡、弹簧、关键帧、进出场、减少动态效果）、虚拟列表、定时器；输入事件、带类型的拖放、焦点（含 `:focus-visible`、焦点事件、焦点陷阱）、按 id 跨帧保存的状态、动作和按键绑定（上下文谓词、`NoAction`、向外传递）；弹层定位 `Positioner`；全局布局方向和逻辑样式；系统外观；`TextInput`；`Window` |
+| `kit` | 组件库：gpui-kit 的主题（配色令牌、浅色和深色、跟随系统）和组件，见[教程第 15 节](#15-组件库kit) |
 | `scene` | 几何、颜色、仿射变换、图元（矩形、阴影、单色和彩色精灵、图片）、按绘制顺序合批、字形图集和图片登记 |
 | `text` | 字体加载、塑形、富文本、折行、排版缓存、光标和偏移的换算、区间范围、下划线和删除线、字形光栅化 |
 | `markdown` | 可追加的 Markdown 文档（用 `moonbitstack/moonmd` 解析），渲染成元素树 |
@@ -1718,8 +1816,8 @@ fn main {
 | `todo` | 待办：输入框（支持拼音输入法）、列表、按钮 | `moon run examples/todo --target native` |
 | `platform_input` | 拖放文件、剪贴板图片、通知、Dock 角标、窗口前台状态 | `moon run examples/platform_input --target native` |
 | `motion_window` | 动画演示：弹簧、过渡、进出场、关键帧、依次播放、错开延迟、展开、变换 | `moon run examples/motion_window --target native` |
-| `kit_window` | 组件库展示页：全部组件，右上角切换浅色、深色主题 | `moon run examples/kit_window --target native` |
-| `snapshot` | 离屏渲染一个视图并写成 BMP；`motion` 用假时钟画出动画进行到某一毫秒的样子；`kit`、`kit-dark` 是组件库展示页，`kit-interact` 经由真实输入打开弹出框、显示提示气泡和焦点环 | `moon run examples/snapshot --target native -- out.bmp 2 todo` |
+| `kit_window` | 组件库展示页：八页演示，标题栏中间的标签栏切换，右上角切换浅色、深色主题 | `moon run examples/kit_window --target native` |
+| `snapshot` | 离屏渲染一个视图并写成 BMP；`motion` 用假时钟画出动画进行到某一毫秒的样子；`kit`、`kit-dark`（加 `-rtl` 从右往左）是组件库展示页，`kit/7` 截第 7 页的整页，`kit-interact` 经由真实输入打开弹出框、显示提示气泡和焦点环 | `moon run examples/snapshot --target native -- out.bmp 2 todo` |
 | `agent_chat` | 完整的应用：和 ACP agent 对话的桌面客户端，详见下文 | `moon run examples/agent_chat --target native -- [目录...]` |
 | `frame_bench`、`text_bench`、`highlight_bench` | 每帧重建、文字排版和语法高亮的基准测试 | `moon run examples/frame_bench --target native --release` |
 
@@ -1756,7 +1854,7 @@ moon info && moon fmt                               # 更新 .mbti 接口文件�
 目前的范围和限制：
 
 - 只支持 macOS。Windows 和 Linux 上，窗口库和 wgpu 都还不稳定。
-- 暂不做多窗口、菜单栏、托盘、无障碍（AccessKit 的平台适配）、Web 后端，也不做完整的代码编辑器。
+- 暂不做多窗口、系统菜单栏、托盘、无障碍（AccessKit 的平台适配）、Web 后端，也不做完整的代码编辑器。
 - 后台线程只能运行 C 代码，要等 MoonBit 官方的多线程方案。
 - `vendor/` 下带着三个库的补丁版，上游发新版本时要重新比对补丁，见[内置的补丁版依赖](#内置的补丁版依赖)。
 

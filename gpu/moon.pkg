@@ -11,5 +11,6 @@ supported_targets = "native"
 import {
   "xlz-star/gpui-mbt/image",
   "xlz-star/gpui-mbt/text",
+  "xlz-star/gpui-mbt/vector",
   "moonbitlang/core/math",
 } for "test"

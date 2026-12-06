@@ -449,6 +449,25 @@ let alone_shape : GroupShape = {
 }
 
 ///|
+/// 把按钮组给的“左/右”角和边换成物理的左右（gpui-kit 的 `logical_corners_edges`）：
+/// 组里第一个按钮从起点边排起，从右到左时它在右边，所以它的“左”角和边是右边的。
+fn GroupShape::logical(self : GroupShape, app : @ui.App) -> GroupShape {
+  if !@ui.LayoutDirection::global(app).is_rtl() {
+    return self
+  }
+  {
+    top_left: self.top_right,
+    top_right: self.top_left,
+    bottom_right: self.bottom_left,
+    bottom_left: self.bottom_right,
+    edge_left: self.edge_right,
+    edge_top: self.edge_top,
+    edge_right: self.edge_left,
+    edge_bottom: self.edge_bottom,
+  }
+}
+
+///|
 /// 按钮：标签、图标或任意子元素，十种样式、四档尺寸，可描边、可选中、可
 /// 禁用、可显示加载中。获得焦点后按回车或空格等同点击（需要先调用 `setup`）。
 ///
@@ -471,8 +490,24 @@ pub struct Button {
   priv mut dropdown_caret : Bool
   priv mut focus_ring : Bool
   priv mut tab_stop : Bool
+  priv mut tab_index : Int32
   priv mut tooltip : String?
+  /// 提示里显示快捷键的动作和按键上下文
+  priv mut tooltip_action : (@ui.Action, String?)?
+  priv mut tooltip_placement : @ui.Placement?
+  priv mut tooltip_show_delay : Double?
+  priv mut tooltip_builder : ((@ui.Window, @ui.App) -> @ui.AnyElement)?
   priv mut shape : GroupShape
+  /// 触发的弹出内容（弹出框、菜单、下拉）正开着：和选中画成一样，但含义不同
+  priv mut open : Bool
+  /// 分体按钮（`DropdownButton`）两半共用的悬停组：悬停任何一半，另一半也露出淡的底色
+  priv mut hover_group : String?
+  /// 悬停组一直露出着（比如它的菜单开着）
+  priv mut hover_group_held : Bool
+  priv mut on_hover : ((Bool, @ui.Window, @ui.App) -> Unit)?
+  priv mut loading_icon : @icons.IconName?
+  priv mut focus_handle : @ui.FocusHandle?
+  priv mut on_click_event : ((@ui.ClickEvent, @ui.Window, @ui.App) -> Unit)?
   priv mut on_click : ((@ui.Window, @ui.App) -> Unit)?
   priv mut refine : ((@ui.Div) -> @ui.Div)?
 }
@@ -492,11 +527,23 @@ pub fn Button::new(id : String) -> Button {
     compact: false,
     disabled: false,
     selected: false,
+    open: false,
+    hover_group: None,
+    hover_group_held: false,
+    on_hover: None,
+    loading_icon: None,
+    focus_handle: None,
+    on_click_event: None,
     loading: false,
     dropdown_caret: false,
     focus_ring: true,
     tab_stop: true,
+    tab_index: 0,
     tooltip: None,
+    tooltip_action: None,
+    tooltip_placement: None,
+    tooltip_show_delay: None,
+    tooltip_builder: None,
     shape: alone_shape,
     on_click: None,
     refine: None,
@@ -666,9 +713,60 @@ pub fn Button::tab_stop(self : Button, tab_stop : Bool) -> Button {
 }
 
 ///|
-/// 鼠标停留一会儿后显示的提示文字。
+/// 在 Tab 顺序里的位置：小的靠前，负数在 0 之前，相同的按绘制顺序，默认 0。
+pub fn Button::tab_index(self : Button, tab_index : Int32) -> Button {
+  self.tab_index = tab_index
+  self
+}
+
+///|
+/// 鼠标停留一会儿后显示的提示文字。换掉之前用 `tooltip_with_action` 设的动作。
 pub fn Button::tooltip(self : Button, tooltip : String) -> Button {
   self.tooltip = Some(tooltip)
+  self.tooltip_action = None
+  self
+}
+
+///|
+/// 提示文字，右边显示动作 `action` 现在绑定的快捷键，没有绑定时不显示。`context`
+/// 是按键上下文，不给时按焦点现在的位置找，见 `Kbd::binding_for_action`。
+pub fn Button::tooltip_with_action(
+  self : Button,
+  tooltip : String,
+  action : @ui.Action,
+  context? : String,
+) -> Button {
+  self.tooltip = Some(tooltip)
+  self.tooltip_action = Some((action, context))
+  self
+}
+
+///|
+/// 提示偏好放在按钮的哪一侧，放不下时翻到对侧；不给时自动。对 `tooltip`、
+/// `tooltip_with_action` 和 `tooltip_builder` 都有效。
+pub fn Button::tooltip_placement(
+  self : Button,
+  placement : @ui.Placement,
+) -> Button {
+  self.tooltip_placement = Some(placement)
+  self
+}
+
+///|
+/// 这个按钮的提示显示延迟（毫秒），不给时用 `TooltipDefaults::show_delay`。
+pub fn Button::tooltip_show_delay(self : Button, delay : Double) -> Button {
+  self.tooltip_show_delay = Some(delay)
+  self
+}
+
+///|
+/// 自定义的提示内容，显示时调用 `builder` 构造（一般是一个 `Tooltip`）。给了它
+/// 就不再用 `tooltip` 的文字。
+pub fn Button::tooltip_builder(
+  self : Button,
+  builder : (@ui.Window, @ui.App) -> @ui.AnyElement,
+) -> Button {
+  self.tooltip_builder = Some(builder)
   self
 }
 
@@ -680,6 +778,76 @@ pub fn Button::on_click(
 ) -> Button {
   self.on_click = Some(handler)
   self
+}
+
+///|
+/// 点击时调用，带上点击事件（位置和修饰键，比如按住 ⌘ 点）。回车、空格触发时事件的
+/// 位置是原点、没有修饰键。和 `on_click` 可以同时设，先调用 `on_click`。
+pub fn Button::on_click_event(
+  self : Button,
+  handler : (@ui.ClickEvent, @ui.Window, @ui.App) -> Unit,
+) -> Button {
+  self.on_click_event = Some(handler)
+  self
+}
+
+///|
+/// 鼠标进入、离开时调用，参数是鼠标现在是不是在按钮上。禁用、加载中不调用。
+pub fn Button::on_hover(
+  self : Button,
+  handler : (Bool, @ui.Window, @ui.App) -> Unit,
+) -> Button {
+  self.on_hover = Some(handler)
+  self
+}
+
+///|
+/// 加载中（没有图标时）显示的转圈图标，默认是 Lucide 的 `loader`。
+pub fn Button::loading_icon(self : Button, icon : @icons.IconName) -> Button {
+  self.loading_icon = Some(icon)
+  self
+}
+
+///|
+/// 用调用方自己的焦点句柄，不用按钮自己记着的那个：应用可以聚焦这个按钮、把焦点
+/// 还给它。焦点环、回车和空格激活都跟着这个句柄走。
+pub fn Button::track_focus(self : Button, handle : @ui.FocusHandle) -> Button {
+  self.focus_handle = Some(handle)
+  self
+}
+
+///|
+/// 它触发的弹出内容（弹出框、菜单、下拉）正开着：画成选中的样子，但和 `selected`
+/// 是两回事。
+pub fn Button::open(self : Button, open : Bool) -> Button {
+  self.open = open
+  self
+}
+
+///|
+/// 放进工具栏：幽灵样式加紧凑（gpui-kit 的 `prepare_for_toolbar`）。
+pub fn Button::prepare_for_toolbar(self : Button) -> Button {
+  self.ghost().compact()
+}
+
+///|
+pub impl Selectable for Button with fn selected(self, selected) {
+  Button::selected(self, selected)
+}
+
+///|
+pub impl Selectable for Button with fn is_selected(self) {
+  self.selected
+}
+
+///|
+pub impl Selectable for Button with fn open(self, open) {
+  Button::open(self, open)
+}
+
+///|
+pub impl Selectable for Button with fn is_open(self) {
+  self.open
 }
 
 ///|
@@ -696,13 +864,14 @@ pub impl @ui.IntoElement for Button with fn into_any(self) {
 }
 
 ///|
-pub impl @ui.RenderOnce for Button with fn render(self, window, _app) {
+pub impl @ui.RenderOnce for Button with fn render(self, window, app) {
   let theme = Theme::global()
   let variant = self.variant
   let outline = self.outline
   let disabled = self.disabled
   let interactive = !(disabled || self.loading)
-  let selected = self.selected
+  // 画成选中的样子：调用方设了选中，或者它触发的弹出内容正开着
+  let selected = self.selected || self.open
   let normal = variant.normal(outline)
   let radius : Float = match self.rounded {
     Square => 0.0
@@ -711,7 +880,7 @@ pub impl @ui.RenderOnce for Button with fn render(self, window, _app) {
     Large => theme.radius * 2.0
     Px(r) => r
   }
-  let shape = self.shape
+  let shape = self.shape.logical(app)
   let corners : @scene.Corners = {
     top_left: if shape.top_left {
       radius
@@ -737,6 +906,7 @@ pub impl @ui.RenderOnce for Button with fn render(self, window, _app) {
   let icon_only = self.label is None && self.children.is_empty()
   let text_size = self.size.button_text_size()
   let root = h_flex()
+    .flex_row_dir(app)
     .id(self.id)
     .flex_none()
     .justify_center()
@@ -826,6 +996,15 @@ pub impl @ui.RenderOnce for Button with fn render(self, window, _app) {
   if interactive && !selected {
     let hovered = variant.hovered(outline)
     let active = variant.active(outline)
+    // 同一个悬停组里的另一半被悬停时，这一半露出半透明的悬停底色（先登记，自己被悬停时的
+    // 样式盖过它）
+    if self.hover_group is Some(group) {
+      let idle_bg = hovered.bg.opacity(0.5)
+      if self.hover_group_held {
+        root.bg(idle_bg) |> ignore
+      }
+      root.group_hover(group, s => s.bg(idle_bg)) |> ignore
+    }
     root
     .hover(s => {
       s.bg(hovered.bg).border_color(hovered.border).text_color(hovered.fg)
@@ -844,7 +1023,12 @@ pub impl @ui.RenderOnce for Button with fn render(self, window, _app) {
     Some(name) => root.child(@icons.icon(name).size(icon_size)) |> ignore
     None =>
       if self.loading {
-        root.child(Spinner::new().with_size(Px(icon_size))) |> ignore
+        // 加载中没有图标时，图标的位置是转圈
+        let spinner = Spinner::new().with_size(Px(icon_size))
+        if self.loading_icon is Some(name) {
+          spinner.icon(name) |> ignore
+        }
+        root.child(spinner) |> ignore
       }
   }
   if self.label is Some(label) {
@@ -865,13 +1049,45 @@ pub impl @ui.RenderOnce for Button with fn render(self, window, _app) {
   if self.loading && !disabled {
     root.opacity(0.8) |> ignore
   }
-  if interactive {
-    let focus = window.use_focus_handle(self.id).tab_stop(self.tab_stop)
+  // 加载中的按钮和参考实现一样还能拿到焦点（Tab 能到），只是不响应点击和回车、空格
+  if !disabled {
+    let focus = match self.focus_handle {
+      Some(handle) => handle.tab_stop(self.tab_stop).tab_index(self.tab_index)
+      None =>
+        window
+        .use_focus_handle(self.id)
+        .tab_stop(self.tab_stop)
+        .tab_index(self.tab_index)
+    }
     root.track_focus(focus).key_context("KitButton") |> ignore
-    if self.on_click is Some(handler) {
-      root
-      .on_click((_, window, app) => handler(window, app))
-      .on_action(press, handler)
+    if interactive && self.on_hover is Some(handler) {
+      root.on_hover(handler) |> ignore
+    }
+    if interactive &&
+      (self.on_click is Some(_) || self.on_click_event is Some(_)) {
+      let on_click = self.on_click
+      let on_click_event = self.on_click_event
+      root.on_click((event, window, app) => {
+        if on_click is Some(handler) {
+          handler(window, app)
+        }
+        if on_click_event is Some(handler) {
+          handler(event, window, app)
+        }
+      })
+      |> ignore
+      root.on_action(press, (window, app) => {
+        if on_click is Some(handler) {
+          handler(window, app)
+        }
+        if on_click_event is Some(handler) {
+          handler(
+            { position: { x: 0.0, y: 0.0, }, modifiers: @ui.Modifiers::none(), },
+            window,
+            app,
+          )
+        }
+      })
       |> ignore
     }
     if self.focus_ring && focus.is_focus_visible(window) {
@@ -891,13 +1107,39 @@ pub impl @ui.RenderOnce for Button with fn render(self, window, _app) {
       )
       |> ignore
     }
-  } else {
+  }
+  if !interactive {
     // 禁用、加载中的按钮挡住点击，不让它落到后面的元素上
     root.on_click((_, window, _) => window.stop_propagation()) |> ignore
   }
-  let root = match self.tooltip {
-    Some(text) => with_tooltip(root, self.id, text, window)
-    None => root
+  let root = match self.tooltip_builder {
+    Some(build) =>
+      with_managed_tooltip(
+        root,
+        self.id,
+        window,
+        build,
+        placement?=self.tooltip_placement,
+        show_delay?=self.tooltip_show_delay,
+      )
+    None =>
+      match self.tooltip {
+        Some(text) => {
+          let tooltip = Tooltip::new(text)
+          if self.tooltip_action is Some((action, context)) {
+            tooltip.action(action, context?) |> ignore
+          }
+          with_tooltip_content(
+            root,
+            self.id,
+            tooltip,
+            window,
+            placement?=self.tooltip_placement,
+            show_delay?=self.tooltip_show_delay,
+          )
+        }
+        None => root
+      }
   }
   match self.refine {
     Some(f) => f(root).into_any()
@@ -923,6 +1165,7 @@ pub struct ButtonGroup {
   priv mut multiple : Bool
   priv mut vertical : Bool
   priv mut on_click : ((Array[Int32], @ui.Window, @ui.App) -> Unit)?
+  priv mut refine : ((@ui.Div) -> @ui.Div)?
 }
 
 ///|
@@ -938,6 +1181,7 @@ pub fn ButtonGroup::new(id : String) -> ButtonGroup {
     multiple: false,
     vertical: false,
     on_click: None,
+    refine: None,
   }
 }
 
@@ -974,6 +1218,81 @@ pub fn ButtonGroup::with_size(self : ButtonGroup, size : Size) -> ButtonGroup {
 ///|
 pub fn ButtonGroup::small(self : ButtonGroup) -> ButtonGroup {
   self.with_size(Small)
+}
+
+///|
+pub fn ButtonGroup::xsmall(self : ButtonGroup) -> ButtonGroup {
+  self.with_size(XSmall)
+}
+
+///|
+pub fn ButtonGroup::large(self : ButtonGroup) -> ButtonGroup {
+  self.with_size(Large)
+}
+
+///|
+/// 排列方向，默认横排。
+pub fn ButtonGroup::layout(
+  self : ButtonGroup,
+  layout : @ui.Axis,
+) -> ButtonGroup {
+  self.vertical = layout is Vertical
+  self
+}
+
+///|
+pub fn ButtonGroup::primary(self : ButtonGroup) -> ButtonGroup {
+  self.with_variant(Primary)
+}
+
+///|
+pub fn ButtonGroup::secondary(self : ButtonGroup) -> ButtonGroup {
+  self.with_variant(Secondary)
+}
+
+///|
+pub fn ButtonGroup::danger(self : ButtonGroup) -> ButtonGroup {
+  self.with_variant(Danger)
+}
+
+///|
+pub fn ButtonGroup::warning(self : ButtonGroup) -> ButtonGroup {
+  self.with_variant(Warning)
+}
+
+///|
+pub fn ButtonGroup::success(self : ButtonGroup) -> ButtonGroup {
+  self.with_variant(Success)
+}
+
+///|
+pub fn ButtonGroup::info(self : ButtonGroup) -> ButtonGroup {
+  self.with_variant(Info)
+}
+
+///|
+pub fn ButtonGroup::ghost(self : ButtonGroup) -> ButtonGroup {
+  self.with_variant(Ghost)
+}
+
+///|
+pub fn ButtonGroup::link(self : ButtonGroup) -> ButtonGroup {
+  self.with_variant(Link)
+}
+
+///|
+pub fn ButtonGroup::text(self : ButtonGroup) -> ButtonGroup {
+  self.with_variant(Text)
+}
+
+///|
+/// 在按钮组自己的样式之后再追加样式。
+pub fn ButtonGroup::refine(
+  self : ButtonGroup,
+  f : (@ui.Div) -> @ui.Div,
+) -> ButtonGroup {
+  self.refine = Some(f)
+  self
 }
 
 ///|
@@ -1056,14 +1375,14 @@ pub impl @ui.IntoElement for ButtonGroup with fn into_any(self) {
 }
 
 ///|
-pub impl @ui.RenderOnce for ButtonGroup with fn render(self, _window, _app) {
+pub impl @ui.RenderOnce for ButtonGroup with fn render(self, _window, app) {
   let vertical = self.vertical
   let count = self.buttons.length()
   let root = @ui.div().id(self.id).flex()
   if vertical {
     root.flex_col().justify_center() |> ignore
   } else {
-    root.flex_row().items_center() |> ignore
+    root.flex_row_dir(app).items_center() |> ignore
   }
   for i, button in self.buttons {
     if count > 1 {
@@ -1114,6 +1433,9 @@ pub impl @ui.RenderOnce for ButtonGroup with fn render(self, _window, _app) {
       })
     }
     root.child(button) |> ignore
+  }
+  if self.refine is Some(f) {
+    f(root) |> ignore
   }
   root.into_any()
 }
