@@ -233,3 +233,28 @@ test "poll_background 不等待，任务完成后才交付；回调里提交的�
   assert_eq(log, [1, 2])
   assert_eq(app.poll_background(), 0)
 }
+
+///|
+test "after：到点后由 poll_background 按时间顺序调用，取消的不调用，回调里新建的留到下一次" {
+  let app = @ui.App::new()
+  let now = Ref(0.0)
+  app.set_clock(() => now.val)
+  let log : Array[String] = []
+  app.after(100.0, _ => log.push("a")) |> ignore
+  let cancelled = app.after(50.0, _ => log.push("b"))
+  app.after(80.0, app => {
+    log.push("c")
+    app.after(0.0, _ => log.push("d")) |> ignore
+  })
+  |> ignore
+  cancelled.cancel()
+  assert_eq(app.next_timer_at(), Some(80.0))
+  now.val = 79.0
+  assert_eq(app.poll_background(), 0)
+  now.val = 100.0
+  assert_eq(app.poll_background(), 2)
+  assert_eq(log, ["c", "a"])
+  assert_eq(app.poll_background(), 1)
+  assert_eq(log, ["c", "a", "d"])
+  assert_eq(app.next_timer_at(), None)
+}

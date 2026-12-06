@@ -73,13 +73,16 @@ struct Window {
   /// 获得焦点的文字输入元素登记的输入处理器（焦点编号, 处理器）
   mut input_handler : (Int32, InputHandler)?
   mut next_input_handler : (Int32, InputHandler)?
+  /// 正在预绘制或绘制的元素所在的视图（实体编号），不在任何视图里时是 -1。
+  /// 命中区域、按下和滚动按它记，这些状态变了只让这个视图重画
+  mut current_view : Int32
   // ---- 跨帧保留的交互状态 ----
   mut mouse_position : Point?
   /// 鼠标下的命中区域，最上层在前
   mut hovered : Array[Int32]
   mut modifiers : Modifiers
-  /// 按下了左键、还没松开的元素（全局元素编号）
-  pressed : @hashset.HashSet[String]
+  /// 按下了左键、还没松开的元素（全局元素编号）和它所在的视图
+  pressed : @hashmap.HashMap[String, Int32]
   /// 正在拖动的元素，见 `Div::on_drag`
   mut dragging : Dragging?
   mut focused : Int32?
@@ -139,10 +142,11 @@ pub fn Window::new(app : App) -> Window {
     next_rendered_views: @hashset.HashSet([]),
     input_handler: None,
     next_input_handler: None,
+    current_view: -1,
     mouse_position: None,
     hovered: [],
     modifiers: Modifiers::none(),
-    pressed: @hashset.HashSet([]),
+    pressed: @hashmap.HashMap([]),
     dragging: None,
     focused: None,
     propagate: true,
@@ -309,15 +313,12 @@ fn Window::draw_frame(
     [child],
   )
   self.commit_layout()
-  self.compute_layout(viewport, width, height)
+  self.compute_layout(viewport, width, Some(height))
   root.prepaint_at(0.0, 0.0, self)
   self.prepaint_deferred()
   // 命中区域已登记完，绘制阶段据此判断悬停
   let hovered = self.hit_test(self.mouse_position)
-  if self.caches.stale_hover(self.hovered, hovered) {
-    // 重放的悬停样式过时了，下一帧全部重画
-    self.refresh()
-  }
+  self.redraw_stale_hover(hovered)
   self.hovered = hovered
   root.paint(self)
   self.paint_deferred()

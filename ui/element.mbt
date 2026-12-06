@@ -112,6 +112,8 @@ pub(open) trait RenderOnce {
 /// 在布局阶段才展开的元素：视图和组件都通过它接入元素树。
 priv struct Lazy {
   build : (Window) -> AnyElement
+  /// 视图的实体编号；组件是 -1
+  view : Int32
   mut child : AnyElement?
 }
 
@@ -125,16 +127,18 @@ impl Element for Lazy with fn request_layout(self, window) {
 ///|
 impl Element for Lazy with fn prepaint(self, bounds, window) {
   if self.child is Some(child) {
-    // 子元素的布局节点就是本元素的节点，位置相同
-    child.bounds = bounds
-    child.element.prepaint(bounds, window)
+    window.in_view(self.view, () => {
+      // 子元素的布局节点就是本元素的节点，位置相同
+      child.bounds = bounds
+      child.element.prepaint(bounds, window)
+    })
   }
 }
 
 ///|
 impl Element for Lazy with fn paint(self, _bounds, window) {
   if self.child is Some(child) {
-    child.paint(window)
+    window.in_view(self.view, () => child.paint(window))
   }
 }
 
@@ -146,6 +150,7 @@ pub fn[V : Render] view(entity : Entity[V]) -> AnyElement {
       window.record_view(entity.id)
       entity.update(window.app, (state, cx) => Render::render(state, window, cx))
     },
+    view: entity.id,
     child: None,
   })
 }
@@ -160,6 +165,7 @@ pub impl[V : Render] IntoElement for Entity[V] with fn into_any(self) {
 pub fn[C : RenderOnce] component(component : C) -> AnyElement {
   AnyElement::new(Lazy::{
     build: window => RenderOnce::render(component, window, window.app),
+    view: -1,
     child: None,
   })
 }

@@ -76,7 +76,8 @@ fn App::deliver_background(
 
 ///|
 /// 把已经完成的后台任务交给回调，把消息流里已有的消息交给 `listen` 登记的
-/// 回调，返回交付了几项。不等待；平台层在事件循环空闲前调用。
+/// 回调，调用到点的定时器，返回交付了几项。不等待；平台层在事件循环空闲前
+/// 调用。
 pub fn App::poll_background(self : App) -> Int32 {
   let mut delivered = 0
   if self.background is Some(executor) {
@@ -86,12 +87,12 @@ pub fn App::poll_background(self : App) -> Int32 {
       }
     }
   }
-  delivered + self.poll_streams()
+  delivered + self.poll_streams() + self.fire_timers()
 }
 
 ///|
-/// 等所有后台任务完成并交付，回调里新提交的任务也会等。会阻塞调用线程：
-/// 离屏渲染和测试用，窗口程序里用 `poll_background`。
+/// 等所有后台任务完成并交付，回调里新提交的任务也会等（不等消息流和定时器）。
+/// 会阻塞调用线程：离屏渲染和测试用，窗口程序里用 `poll_background`。
 pub fn App::wait_background(self : App) -> Unit {
   guard self.background is Some(executor) else { return }
   while executor.wait_next() is Some((id, job)) {

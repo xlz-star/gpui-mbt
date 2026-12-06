@@ -94,6 +94,8 @@ pub let input_word_right : Action
 
 pub fn linear(Float) -> Float
 
+pub fn[E : IntoElement] list(ListState, Style, (Int32) -> E) -> AnyElement
+
 pub fn pulsating_between(Float, Float) -> (Float) -> Float
 
 pub fn quadratic(Float) -> Float
@@ -142,12 +144,14 @@ pub fn AnyElement::request_layout(Self, Window) -> LayoutId
 pub impl IntoElement for AnyElement
 
 type App
+pub fn App::after(Self, Double, (Self) -> Unit) -> Timer
 pub fn App::bind_keys(Self, Array[KeyBinding]) -> Unit
 pub fn[E] App::emit(Self, EventEmitter[E], E) -> Unit
 pub fn App::focus_handle(Self) -> FocusHandle
 pub fn App::listen(Self, @background.Stream, (Bytes, Self) -> Unit, on_finished? : (Int32, Self) -> Unit) -> Unit
 pub fn App::new() -> Self
 pub fn[T] App::new_entity(Self, (Context[T]) -> T) -> Entity[T]
+pub fn App::next_timer_at(Self) -> Double?
 pub fn App::now(Self) -> Double
 pub fn[T] App::observe(Self, Entity[T], (Entity[T], Self) -> Unit) -> Subscription
 pub fn App::poll_background(Self) -> Int32
@@ -199,6 +203,7 @@ pub(all) struct ClickEvent {
 }
 
 type Context[T]
+pub fn[T] Context::after(Self[T], Double, (T, Self[T]) -> Unit) -> Timer
 pub fn[T] Context::app(Self[T]) -> App
 pub fn[T, E] Context::emit(Self[T], EventEmitter[E], E) -> Unit
 pub fn[T] Context::entity(Self[T]) -> Entity[T]
@@ -458,6 +463,21 @@ pub(all) enum Length {
   Fraction(Float)
 }
 
+pub(all) enum ListAlignment {
+  Top
+  Bottom
+}
+
+type ListState
+pub fn ListState::count(Self) -> Int32
+pub fn ListState::is_following_tail(Self) -> Bool
+pub fn ListState::new(Int32, alignment? : ListAlignment) -> Self
+pub fn ListState::reset(Self, Int32) -> Unit
+pub fn ListState::scroll_by(Self, Float) -> Bool
+pub fn ListState::scroll_to_end(Self) -> Unit
+pub fn ListState::scroll_to_item(Self, Int32) -> Unit
+pub fn ListState::set_count(Self, Int32) -> Unit
+
 #derive(Eq, Hash, @debug.Debug)
 pub(all) struct Modifiers {
   control : Bool
@@ -679,6 +699,12 @@ pub(all) struct TextRefinement {
   mut truncate : Bool?
 }
 pub fn TextRefinement::new() -> Self
+
+pub struct Timer {
+  // private fields
+}
+pub fn Timer::cancel(Self) -> Unit
+pub fn Timer::is_pending(Self) -> Bool
 
 type WeakEntity[T]
 pub fn[T] WeakEntity::upgrade(Self[T]) -> Entity[T]?

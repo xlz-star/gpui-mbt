@@ -80,7 +80,7 @@ impl Element for UniformList with fn prepaint(self, bounds, window) {
     self.item_height,
   )
   if start < end && (start < self.rendered.0 || end > self.rendered.1) {
-    window.refresh()
+    window.redraw_view(window.current_view)
   }
 }
 

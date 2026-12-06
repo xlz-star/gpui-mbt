@@ -12,6 +12,8 @@ priv struct Hitbox {
   /// 挡住它下面的命中区域
   occlude : Bool
   cursor : CursorStyle?
+  /// 登记它的元素所在的视图，悬停状态变了时重画；-1 表示不在任何视图里
+  view : Int32
 }
 
 ///|
@@ -82,8 +84,9 @@ pub fn Window::on_invalidate(self : Window, f : () -> Unit) -> Unit {
 }
 
 ///|
-/// 标记窗口需要重绘，而且下一帧全部重画、不沿用缓存视图。悬停、按下、焦点、
-/// 滚动等可能改变任何元素外观的变化都用它。
+/// 标记窗口需要重绘，而且下一帧全部重画、不沿用缓存视图。焦点变化、图片加载
+/// 完成等不知道影响了哪些视图的变化用它；悬停、按下和滚动只让所在的视图重画
+/// （`Window::redraw_view`）。
 pub fn Window::refresh(self : Window) -> Unit {
   self.caches.refresh_all = true
   self.request_redraw()
@@ -121,6 +124,39 @@ fn Window::invalidate_view(self : Window, id : Int32) -> Unit {
   }
 }
 
+///|
+/// 视图 `view`（`current_view` 记下的）里的元素外观变了：重绘，缓存视图里只有
+/// 包含它的重画。不在任何视图里、或者上一帧没渲染过它时全部重画。
+fn Window::redraw_view(self : Window, view : Int32) -> Unit {
+  if view >= 0 && self.rendered_views.contains(view) {
+    self.invalidate_view(view)
+  } else {
+    self.refresh()
+  }
+}
+
+///|
+/// 在视图 `view` 里预绘制或绘制：期间登记的命中区域、按下和滚动都算这个视图
+/// 的。`view` 为 -1（组件）时沿用外层的视图。
+fn Window::in_view(self : Window, view : Int32, f : () -> Unit) -> Unit {
+  guard view >= 0 else { return f() }
+  let outer = self.current_view
+  self.current_view = view
+  f()
+  self.current_view = outer
+}
+
+///|
+/// 本帧编号为 `id` 的命中区域所在的视图；找不到时是 -1。
+fn Window::hitbox_view(self : Window, id : Int32) -> Int32 {
+  for hitbox in self.hitboxes {
+    if hitbox.id == id {
+      return hitbox.view
+    }
+  }
+  -1
+}
+
 // ---- 元素编号 ----
 
 ///|
@@ -148,8 +184,10 @@ pub fn Window::global_element_id(self : Window) -> String {
 }
 
 ///|
-fn Window::press(self : Window, global_id : String) -> Unit {
-  self.pressed.insert(global_id)
+/// 元素（全局元素编号）进入按下状态，所在的视图（`view`）重画按下样式。
+fn Window::press(self : Window, global_id : String, view : Int32) -> Unit {
+  self.pressed.set(global_id, view)
+  self.redraw_view(view)
 }
 
 ///|
@@ -175,6 +213,7 @@ pub fn Window::insert_hitbox(
     bounds: bounds.intersect(self.content_mask().bounds),
     occlude,
     cursor,
+    view: self.current_view,
   })
   HitboxId(id)
 }
@@ -216,12 +255,21 @@ fn Window::hit_test(self : Window, position : Point?) -> Array[Int32] {
 }
 
 ///|
-/// 鼠标移动或移出后重新命中测试；悬停的区域变了就重绘。
+/// 鼠标移动或移出后重新命中测试；悬停状态变了的命中区域，所在的视图重画。
 fn Window::update_hover(self : Window) -> Unit {
   let hovered = self.hit_test(self.mouse_position)
   if hovered != self.hovered {
+    for id in hovered {
+      if !self.hovered.contains(id) {
+        self.redraw_view(self.hitbox_view(id))
+      }
+    }
+    for id in self.hovered {
+      if !hovered.contains(id) {
+        self.redraw_view(self.hitbox_view(id))
+      }
+    }
     self.hovered = hovered
-    self.refresh()
   }
 }
 
@@ -292,20 +340,16 @@ pub fn Window::dispatch_mouse_event(self : Window, event : MouseEvent) -> Unit {
     for i = listeners.length() - 1; i >= 0 && self.propagate; i = i - 1 {
       listeners[i](event, Bubble, self, self.app)
     }
-    match event {
-      // 有元素进入或离开按下状态，需要重绘按下样式
-      Down(_) => if !self.pressed.is_empty() { self.refresh() }
-      Up(e) => {
-        // 被拖动的元素这一帧没画出来时，松开后也要结束拖动
-        if e.button is Left {
-          self.dragging = None
-        }
-        if !self.pressed.is_empty() {
-          self.pressed.clear()
-          self.refresh()
-        }
+    // 松开时按下的元素都离开按下状态，所在的视图重画（按下时在 `press` 里重画）
+    if event is Up(e) {
+      // 被拖动的元素这一帧没画出来时，松开后也要结束拖动
+      if e.button is Left {
+        self.dragging = None
       }
-      _ => ()
+      for _, view in self.pressed {
+        self.redraw_view(view)
+      }
+      self.pressed.clear()
     }
   })
 }

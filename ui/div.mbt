@@ -460,6 +460,8 @@ fn Div::register_mouse_listeners(
   window : Window,
 ) -> Unit {
   let ia = self.interactivity
+  // 按下和滚动的状态变了时，只让本元素所在的视图重画
+  let view = window.current_view
   for entry in ia.mouse_down {
     let (button, handler) = entry
     window.on_mouse_event((event, phase, window, app) => {
@@ -514,7 +516,7 @@ fn Div::register_mouse_listeners(
     window.on_mouse_event((event, phase, window, app) => {
       guard phase is Bubble && window.is_hovered(hitbox) else { return }
       match event {
-        Down(e) if e.button is Left => window.press(global_id)
+        Down(e) if e.button is Left => window.press(global_id, view)
         Up(e) if e.button is Left && window.is_pressed(global_id) =>
           for handler in handlers {
             handler(
@@ -533,7 +535,7 @@ fn Div::register_mouse_listeners(
         event is Down(e) &&
         e.button is Left &&
         window.is_hovered(hitbox) {
-        window.press(global_id)
+        window.press(global_id, view)
       }
     })
   }
@@ -556,7 +558,7 @@ fn Div::register_mouse_listeners(
         let before = scroll.offset
         scroll.offset = (before - e.delta_y).max(0.0).min(scroll.max_offset)
         if scroll.offset != before {
-          window.refresh()
+          window.redraw_view(view)
           window.stop_propagation()
         }
       }
@@ -651,6 +653,7 @@ fn register_scrollbar_drag(
   hitbox : HitboxId,
   window : Window,
 ) -> Unit {
+  let view = window.current_view
   window.on_mouse_event((event, phase, window, _) => {
     guard phase is Capture else { return }
     match event {
@@ -658,7 +661,7 @@ fn register_scrollbar_drag(
         window.is_hovered(hitbox) &&
         thumb.contains(e.position.x, e.position.y) => {
         scroll.drag = Some(e.position.y - thumb.y)
-        window.refresh()
+        window.redraw_view(view)
         window.stop_propagation()
       }
       Move(e) =>
@@ -669,14 +672,14 @@ fn register_scrollbar_drag(
             let offset = top / travel * scroll.max_offset
             if offset != scroll.offset {
               scroll.offset = offset
-              window.refresh()
+              window.redraw_view(view)
             }
           }
           window.stop_propagation()
         }
       Up(e) if e.button is Left && scroll.drag is Some(_) => {
         scroll.drag = None
-        window.refresh()
+        window.redraw_view(view)
         window.stop_propagation()
       }
       _ => ()

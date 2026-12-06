@@ -1190,7 +1190,7 @@ impl Element for TextInputElement with fn paint(self, bounds, window) {
           max=this.max_scroll_y,
         )
         if this.scroll_y != before {
-          window.refresh()
+          input.notify(app)
           window.stop_propagation()
         }
       }

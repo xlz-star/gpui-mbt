@@ -310,16 +310,25 @@ fn LatencyTrace::report(self : LatencyTrace) -> Unit {
 }
 
 ///|
-/// 按窗口请求的下一帧时间设置事件循环的唤醒时间；已经到点时直接标脏重绘。
+/// 按窗口请求的下一帧时间和最早的定时器设置事件循环的唤醒时间；下一帧已经
+/// 到点时直接标脏重绘。
 fn Host::schedule(
-  _self : Host,
+  self : Host,
   event_loop : @macos.ActiveEventLoop,
   window : @ui.Window,
 ) -> Unit {
-  match window.next_frame_at() {
-    Some(at) if !window.advance_time() =>
-      event_loop.set_control_flow(WaitUntil(at.ceil().to_int64()))
-    _ => event_loop.set_control_flow(Wait)
+  let frame = match window.next_frame_at() {
+    Some(at) if !window.advance_time() => Some(at)
+    _ => None
+  }
+  let wake = match (frame, self.app.next_timer_at()) {
+    (Some(a), Some(b)) => Some(a.min(b))
+    (Some(a), None) => Some(a)
+    (None, b) => b
+  }
+  match wake {
+    Some(at) => event_loop.set_control_flow(WaitUntil(at.ceil().to_int64()))
+    None => event_loop.set_control_flow(Wait)
   }
 }
 

@@ -261,7 +261,7 @@ test "缓存视图：外层的不透明度变了时重画" {
 }
 
 ///|
-test "缓存视图：上层盖住了重放的悬停区域时，下一帧全部重画" {
+test "缓存视图：上层盖住了重放的悬停区域时，所在的视图下一帧重画" {
   let app = @ui.App::new()
   let window = @ui.Window::new(app)
   let (cached, renders) = panel(app, (shade, _) => {
@@ -321,4 +321,59 @@ test "缓存视图嵌套：外层重画时里面的照样沿用，外层沿用�
   inner.notify(app)
   render(window)
   assert_eq((outer_renders.val, inner_renders.val), (4, 2))
+}
+
+///|
+test "缓存视图：悬停、按下、滚动只让所在的视图重画，旁边的缓存视图沿用" {
+  let app = @ui.App::new()
+  let window = @ui.Window::new(app)
+  let scroll = @ui.ScrollHandle::new()
+  let (a, a_renders) = panel(app, (shade, _) => {
+    @ui.div()
+    .id("a")
+    .size_full()
+    .bg(color(shade))
+    .hover(s => s.bg(color(9)))
+    .active(s => s.bg(color(8)))
+    .on_click((_, _, _) => ())
+  })
+  let (b, b_renders) = panel(app, (_, _) => {
+    @ui.div()
+    .size_full()
+    .flex_col()
+    .overflow_y_scroll(scroll)
+    .child(@ui.div().h(300.0).flex_none().bg(color(5)))
+  })
+  host(app, window, () => {
+    @ui.div()
+    .flex_row()
+    .child(@ui.cached_view(a, box100()))
+    .child(@ui.cached_view(b, box100()))
+  })
+  |> ignore
+  render(window)
+  // 悬停：只有 a 重画；在 a 里移动、悬停没变时不重绘
+  move_to(window, 50.0, 50.0)
+  render(window)
+  assert_eq((a_renders.val, b_renders.val), (2, 1))
+  assert_eq(quad_of(window, color(9)).bounds.width, 100.0)
+  move_to(window, 60.0, 50.0)
+  assert_false(window.is_dirty())
+  // 按下、松开：只有 a 重画
+  press_at(window, 60.0, 50.0)
+  render(window)
+  assert_eq((a_renders.val, b_renders.val), (3, 1))
+  assert_eq(quad_of(window, color(8)).bounds.width, 100.0)
+  release_at(window, 60.0, 50.0)
+  render(window)
+  assert_eq((a_renders.val, b_renders.val), (4, 1))
+  // 移到 b 上：离开 a、进入 b，两个都重画
+  move_to(window, 150.0, 50.0)
+  render(window)
+  assert_eq((a_renders.val, b_renders.val), (5, 2))
+  // 在 b 里滚动：只有 b 重画
+  wheel_at(window, 150.0, 50.0, -40.0)
+  render(window)
+  assert_eq((a_renders.val, b_renders.val), (5, 3))
+  assert_eq(bounds_of(window, color(5)).y, -40.0)
 }

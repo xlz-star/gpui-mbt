@@ -193,12 +193,13 @@ fn Window::commit_layout(self : Window) -> Unit {
 }
 
 ///|
-/// 以 `root` 为根、在 `width` x `height` 的确定空间里计算布局。
+/// 以 `root` 为根、在宽 `width` 的空间里计算布局；`height` 为 `None` 时高度不限
+/// （列表的项按内容定高）。
 fn Window::compute_layout(
   self : Window,
   root : LayoutId,
   width : Float,
-  height : Float,
+  height : Float?,
 ) -> Unit {
   let state = self.layout_state
   let measures = state.measures
@@ -207,7 +208,10 @@ fn Window::compute_layout(
       state.nodes[root.0].id,
       {
         width: AvailDefinite(width.to_double()),
-        height: AvailDefinite(height.to_double()),
+        height: match height {
+          Some(h) => AvailDefinite(h.to_double())
+          None => AvailMaxContent
+        },
       },
       (known, available, node, _context, _style) => {
         match measures.get(node) {

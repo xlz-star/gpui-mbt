@@ -80,7 +80,7 @@ priv struct ViewCaches {
   mut entries : @hashmap.HashMap[Int32, ViewCacheEntry]
   /// 本帧画到的缓存视图；帧末替换 `entries`，某一帧没画到的就此丢弃
   mut next_entries : @hashmap.HashMap[Int32, ViewCacheEntry]
-  /// 本帧重放的命中区域，见 `ViewCaches::stale_hover`
+  /// 本帧重放的命中区域，见 `Window::redraw_stale_hover`
   replayed_hitboxes : Array[Int32]
   // ---- 本帧的记录，录制时按位置截取 ----
   views : Array[Int32]
@@ -177,16 +177,14 @@ fn ViewCaches::still_valid(self : ViewCaches, record : PhaseRecord) -> Bool {
 }
 
 ///|
-/// 重放的命中区域本帧的悬停状态和上一帧不同（布局变了，上层的东西挪开或盖
-/// 上来）时，重放的悬停样式已经过时。
-fn ViewCaches::stale_hover(
-  self : ViewCaches,
-  before : Array[Int32],
-  after : Array[Int32],
-) -> Bool {
-  self.replayed_hitboxes
-  .iter()
-  .any(id => before.contains(id) != after.contains(id))
+/// 重放的命中区域本帧的悬停状态（`hovered`）和上一帧不同（布局变了，上层的
+/// 东西挪开或盖上来）时，重放的悬停样式已经过时：所在的视图下一帧重画。
+fn Window::redraw_stale_hover(self : Window, hovered : Array[Int32]) -> Unit {
+  for id in self.caches.replayed_hitboxes {
+    if self.hovered.contains(id) != hovered.contains(id) {
+      self.redraw_view(self.hitbox_view(id))
+    }
+  }
 }
 
 ///|
@@ -335,7 +333,7 @@ impl Element for CachedView with fn prepaint(self, bounds, window) {
     [id],
   )
   window.commit_layout()
-  window.compute_layout(root, bounds.width, bounds.height)
+  window.compute_layout(root, bounds.width, Some(bounds.height))
   child.prepaint_at(bounds.x, bounds.y, window)
   window.layout_state = outer
   self.rendered = Some((child, key, layout, window.record_phase(mark)))
@@ -396,10 +394,10 @@ impl Element for CachedView with fn paint(self, _bounds, window) {
 /// 一般用 `size_full()` 撑满。
 ///
 /// 下面这些都没变时，直接重放上一帧录下的输出（图元、命中区域、鼠标和键盘
-/// 监听等）：视图和它里面渲染过的视图都没有 `notify`；窗口没有 `refresh`
-/// （悬停、按下、焦点、滚动和改尺寸都会触发）；里面请求的定时重绘还没到时间；
-/// 位置和尺寸、裁剪区域、继承的文字样式、不透明度、缩放和元素编号路径都和
-/// 上一帧相同。
+/// 监听等）：视图和它里面渲染过的视图都没有 `notify`，里面的悬停、按下和滚动
+/// 状态也没变（这些只让所在的视图重画）；窗口没有 `refresh`（焦点变化和改尺寸
+/// 会触发）；里面请求的定时重绘还没到时间；位置和尺寸、裁剪区域、继承的文字
+/// 样式、不透明度、缩放和元素编号路径都和上一帧相同。
 ///
 /// 没播完的动画每帧都请求重绘，所在的缓存视图因此每帧重画：动画不要放在
 /// 大块的缓存视图里。

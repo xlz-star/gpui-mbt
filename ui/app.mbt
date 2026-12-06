@@ -54,6 +54,8 @@ struct App {
   ]
   /// 正在收听的消息流，按登记顺序，见 `App::listen`
   streams : Array[StreamListener]
+  /// 还没到点的定时器，见 `timer.mbt`
+  timers : Array[PendingTimer]
 }
 
 ///|
@@ -77,6 +79,7 @@ pub fn App::new() -> App {
     background: None,
     background_callbacks: @hashmap.HashMap([]),
     streams: [],
+    timers: [],
   }
   app.bind_keys(text_input_bindings())
   app

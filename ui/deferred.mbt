@@ -11,6 +11,8 @@ priv struct DeferredDraw {
   layout : LayoutState
   /// 原位置的元素编号路径
   element_ids : Array[String]
+  /// 原位置所在的视图，见 `Window::current_view`
+  view : Int32
   /// 原位置的键盘分发节点，推迟绘制的内容挂在它下面
   mut dispatch_parent : Int32
 }
@@ -52,6 +54,7 @@ pub impl Element for Deferred with fn prepaint(self, bounds, window) {
     bounds,
     layout: window.layout_state,
     element_ids: window.element_ids.copy(),
+    view: window.current_view,
     dispatch_parent: 0,
   })
 }
@@ -80,10 +83,12 @@ fn Window::prepaint_deferred(self : Window) -> Unit {
     let draw = self.deferred_draws[i]
     self.layout_state = draw.layout
     self.enter_element_path(draw.element_ids)
+    self.current_view = draw.view
     draw.child.bounds = draw.bounds
     draw.child.element.prepaint(draw.bounds, self)
   }
   self.element_ids.clear()
+  self.current_view = -1
   self.layout_state = layout
 }
 
@@ -93,9 +98,11 @@ fn Window::paint_deferred(self : Window) -> Unit {
   for i = 0; i < self.deferred_draws.length(); i = i + 1 {
     let draw = self.deferred_draws[i]
     self.enter_element_path(draw.element_ids)
+    self.current_view = draw.view
     self.dispatch_current = draw.dispatch_parent
     draw.child.paint(self)
   }
   self.element_ids.clear()
+  self.current_view = -1
   self.dispatch_current = 0
 }

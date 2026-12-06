@@ -349,13 +349,14 @@ pub impl Element for StyledText with fn paint(self, bounds, window) {
     }
     found
   }
+  let view = window.current_view
   window.on_mouse_event((event, phase, window, app) => {
     guard phase is Bubble else { return }
     match event {
       Down(e) if e.button is Left => {
         let i = hovered_range(window)
         if i >= 0 {
-          window.press("\{global_id}#\{i}")
+          window.press("\{global_id}#\{i}", view)
         }
       }
       Up(e) if e.button is Left => {
