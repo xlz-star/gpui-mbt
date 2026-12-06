@@ -28,6 +28,7 @@ priv struct DispatchNode {
   context : String?
   key_down : Array[(KeyDownEvent, Window, App) -> Unit]
   actions : Array[(Action, (Window, App) -> Unit)]
+  capture_actions : Array[(Action, (Window, App) -> Unit)]
 }
 
 ///|
@@ -54,6 +55,7 @@ fn Window::begin_interaction_frame(self : Window) -> Unit {
     context: None,
     key_down: [],
     actions: [],
+    capture_actions: [],
   })
   self.dispatch_current = 0
   self.tab_stops.clear()
@@ -528,6 +530,7 @@ fn Window::push_dispatch_node(
   context : String?,
   key_down : Array[(KeyDownEvent, Window, App) -> Unit],
   actions : Array[(Action, (Window, App) -> Unit)],
+  capture_actions : Array[(Action, (Window, App) -> Unit)],
 ) -> Unit {
   self.dispatch_nodes.push({
     parent: self.dispatch_current,
@@ -535,6 +538,7 @@ fn Window::push_dispatch_node(
     context,
     key_down,
     actions,
+    capture_actions,
   })
   self.dispatch_current = self.dispatch_nodes.length() - 1
 }
@@ -613,11 +617,24 @@ fn has_context(context : String?, wanted : String) -> Bool {
 }
 
 ///|
+/// 在焦点路径（从焦点到根）上分发动作：先从外向内调用 `capture_action`，有人
+/// 停止传递就算处理掉；再从内向外交给第一个用 `on_action` 注册了它的元素。
 fn Window::dispatch_action_on_path(
   self : Window,
   action : Action,
   path : Array[Int32],
 ) -> Bool {
+  self.propagate = true
+  for i = path.length() - 1; i >= 0; i = i - 1 {
+    for entry in self.dispatch_nodes[path[i]].capture_actions {
+      if entry.0 == action {
+        (entry.1)(self, self.app)
+        if !self.propagate {
+          return true
+        }
+      }
+    }
+  }
   for node in path {
     for entry in self.dispatch_nodes[node].actions {
       if entry.0 == action {

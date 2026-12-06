@@ -94,6 +94,7 @@ priv struct Interactivity {
   drop : Array[(DropEvent, Window, App) -> Unit]
   key_down : Array[(KeyDownEvent, Window, App) -> Unit]
   actions : Array[(Action, (Window, App) -> Unit)]
+  capture_actions : Array[(Action, (Window, App) -> Unit)]
   mut key_context : String?
   mut focus : FocusHandle?
   mut hover : StyleRefinement?
@@ -120,6 +121,7 @@ fn Interactivity::new() -> Interactivity {
     drop: [],
     key_down: [],
     actions: [],
+    capture_actions: [],
     key_context: None,
     focus: None,
     hover: None,
@@ -212,7 +214,8 @@ fn Div::needs_dispatch_node(self : Div) -> Bool {
   ia.focus is Some(_) ||
   ia.key_context is Some(_) ||
   !ia.key_down.is_empty() ||
-  !ia.actions.is_empty()
+  !ia.actions.is_empty() ||
+  !ia.capture_actions.is_empty()
 }
 
 ///|
@@ -432,6 +435,7 @@ fn Div::paint_contents(
       ia.key_context,
       ia.key_down,
       ia.actions,
+      ia.capture_actions,
     )
   }
   if ia.focus is Some(handle) && handle.tab_stop {

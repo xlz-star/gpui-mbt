@@ -186,13 +186,24 @@ pub fn App::read_clipboard_files(self : App) -> Array[String] {
 }
 
 ///|
-/// 发一条系统通知。窗口在前台时通常不用发，见 `Window::is_active`。
+/// 发一条系统通知。应用在前台时通常不用发，见 `App::active_window`。
 pub fn App::show_notification(
   self : App,
   title : String,
   body : String,
 ) -> Unit {
   (self.notifier)(title, body)
+}
+
+///|
+/// 在前台（拥有键盘焦点）的窗口；应用不在前台时为 `None`。
+pub fn App::active_window(self : App) -> Window? {
+  for window in self.windows {
+    if window.is_active() {
+      return Some(window)
+    }
+  }
+  None
 }
 
 ///|

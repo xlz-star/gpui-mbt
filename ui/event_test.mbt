@@ -295,6 +295,41 @@ test "按键绑定：上下文越靠近焦点越优先；上下文不在焦点�
 }
 
 ///|
+test "capture_action：从外向内先于 on_action 调用，停止传递后焦点元素收不到" {
+  let app = @ui.App::new()
+  let window = @ui.Window::new(app)
+  let paste = @ui.action("test::paste")
+  app.bind_keys([@ui.KeyBinding::new("cmd-v", paste)])
+  let log = []
+  let mut intercept = false
+  let focus = app.focus_handle()
+  frame(
+    window,
+    @ui.div()
+    .capture_action(paste, (window, _) => {
+      log.push("outer capture")
+      if intercept {
+        window.stop_propagation()
+      }
+    })
+    .on_action(paste, (_, _) => log.push("outer"))
+    .child(
+      @ui.div()
+      .capture_action(paste, (_, _) => log.push("inner capture"))
+      .track_focus(focus)
+      .on_action(paste, (_, _) => log.push("inner")),
+    ),
+  )
+  focus.focus(window)
+  assert_true(key(window, "cmd-v"))
+  assert_eq(log, ["outer capture", "inner capture", "inner"])
+  log.clear()
+  intercept = true
+  assert_true(key(window, "cmd-v"))
+  assert_eq(log, ["outer capture"])
+}
+
+///|
 test "on_key_down：从焦点元素向外冒泡，停止传递后外层收不到" {
   let app = @ui.App::new()
   let window = @ui.Window::new(app)

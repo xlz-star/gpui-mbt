@@ -178,3 +178,17 @@ pub fn Div::on_action(
   self.interactivity.actions.push((action, handler))
   self
 }
+
+///|
+/// 焦点位于本元素内时，在 `on_action` 之前拦截动作 `action`：从外向内调用，
+/// 处理里调用 `window.stop_propagation()` 才算处理掉，内层和 `on_action` 都
+/// 收不到；不停止时照常交给焦点元素。例如输入框外层在粘贴时先看剪贴板里有没有
+/// 图片。
+pub fn Div::capture_action(
+  self : Div,
+  action : Action,
+  handler : (Window, App) -> Unit,
+) -> Div {
+  self.interactivity.capture_actions.push((action, handler))
+  self
+}
