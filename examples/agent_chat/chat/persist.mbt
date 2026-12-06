@@ -21,10 +21,19 @@ priv struct SavedThread {
   project : String
   cwd : String
   session : String
+  /// 自动标题（第一条消息的第一行）
   title : String
   /// 开在 worktree 里时：worktree 的根目录、分支、起点 commit
   worktree : (String, String, String)?
   turns : Array[SavedTurn]
+  /// 用户改的标题，优先于自动标题
+  custom_title : String?
+  pinned : Bool
+  archived : Bool
+  /// 最后活动的时间（墙钟，毫秒）；没有记录时是 0
+  last_active : Double
+  /// 后台结束了一轮（或来了审批请求）而用户还没看过
+  unread : Bool
 }
 
 ///|
@@ -34,6 +43,10 @@ priv struct SavedState {
   threads : Array[SavedThread]
   /// 当前线程的编号
   active : String?
+  /// 侧栏的分组方式
+  group : GroupMode
+  /// 侧栏底部的“已归档”是否展开
+  archive_open : Bool
 }
 
 ///|
@@ -70,6 +83,21 @@ fn SavedThread::to_json(self : SavedThread) -> Json {
       "base": Json::string(base),
     }
   }
+  if self.custom_title is Some(title) {
+    obj["custom_title"] = Json::string(title)
+  }
+  if self.pinned {
+    obj["pinned"] = Json::boolean(true)
+  }
+  if self.archived {
+    obj["archived"] = Json::boolean(true)
+  }
+  if self.last_active > 0.0 {
+    obj["last_active"] = Json::number(self.last_active)
+  }
+  if self.unread {
+    obj["unread"] = Json::boolean(true)
+  }
   Json::object(obj)
 }
 
@@ -84,6 +112,8 @@ fn SavedState::to_json(self : SavedState) -> Json {
       }),
     ),
     "threads": Json::array(self.threads.map(thread => thread.to_json())),
+    "group": Json::string(self.group.name()),
+    "archive_open": Json::boolean(self.archive_open),
   }
   if self.active is Some(active) {
     obj["active"] = Json::string(active)
@@ -121,6 +151,11 @@ fn parse_thread(json : Json) -> SavedThread? {
       before: get_string(turn, "before"),
       after: get_string(turn, "after"),
     }),
+    custom_title: get_string(json, "custom_title"),
+    pinned: field(json, "pinned") is Some(True),
+    archived: field(json, "archived") is Some(True),
+    last_active: get_number(json, "last_active").unwrap_or(0.0),
+    unread: field(json, "unread") is Some(True),
   })
 }
 
@@ -133,6 +168,8 @@ fn parse_state(json : Json) -> SavedState {
     }),
     threads: get_array(json, "threads").filter_map(parse_thread),
     active: get_string(json, "active"),
+    group: GroupMode::parse(get_string(json, "group")),
+    archive_open: field(json, "archive_open") is Some(True),
   }
 }
 
@@ -207,5 +244,10 @@ fn Chat::saved(self : Chat, project : String) -> SavedThread? {
     title: self.title(),
     worktree,
     turns,
+    custom_title: None,
+    pinned: false,
+    archived: false,
+    last_active: 0.0,
+    unread: false,
   })
 }
