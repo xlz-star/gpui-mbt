@@ -225,3 +225,27 @@ pub(all) enum DragEvent {
   /// 松开左键
   End
 }
+
+///|
+/// 从系统拖进窗口的文件，由平台层通过 `Window::dispatch_file_drop` 送入。
+/// 命名和 GPUI 的 `FileDropEvent` 一致。
+#derive(Eq, Debug)
+pub(all) enum FileDropEvent {
+  /// 拖着文件进入窗口：被拖的全部路径和当前位置
+  Entered(paths~ : Array[String], position~ : Point)
+  /// 文件在窗口里移动
+  Pending(position~ : Point)
+  /// 在窗口里松手：放下的全部路径和位置
+  Submit(paths~ : Array[String], position~ : Point)
+  /// 拖着文件离开窗口，或拖放被取消
+  Exited
+}
+
+///|
+/// 文件放到元素上，见 `Div::on_drop`。
+#derive(Eq, Debug)
+pub(all) struct DropEvent {
+  /// 放下的文件（目录）的绝对路径
+  paths : Array[String]
+  position : Point
+}

@@ -91,11 +91,13 @@ priv struct Interactivity {
   click : Array[(ClickEvent, Window, App) -> Unit]
   mouse_down_out : Array[(MouseDownEvent, Window, App) -> Unit]
   drag : Array[(DragEvent, Window, App) -> Unit]
+  drop : Array[(DropEvent, Window, App) -> Unit]
   key_down : Array[(KeyDownEvent, Window, App) -> Unit]
   actions : Array[(Action, (Window, App) -> Unit)]
   mut key_context : String?
   mut focus : FocusHandle?
   mut hover : StyleRefinement?
+  mut drag_over : StyleRefinement?
   mut active : StyleRefinement?
   mut focus_style : StyleRefinement?
 }
@@ -115,12 +117,14 @@ fn Interactivity::new() -> Interactivity {
     click: [],
     mouse_down_out: [],
     drag: [],
+    drop: [],
     key_down: [],
     actions: [],
     key_context: None,
     focus: None,
     hover: None,
     active: None,
+    drag_over: None,
     focus_style: None,
   }
 }
@@ -196,7 +200,9 @@ fn Div::needs_hitbox(self : Div) -> Bool {
   !ia.scroll_wheel.is_empty() ||
   !ia.click.is_empty() ||
   !ia.mouse_down_out.is_empty() ||
-  !ia.drag.is_empty()
+  !ia.drag.is_empty() ||
+  !ia.drop.is_empty() ||
+  ia.drag_over is Some(_)
 }
 
 ///|
@@ -364,6 +370,7 @@ fn Div::paint_contents(
 ) -> Unit {
   let style = self.style
   let ia = self.interactivity
+  let file_drag = window.is_file_dragging()
   let hovered = match ia.hitbox {
     Some(hitbox) => window.is_hovered(hitbox)
     None => false
@@ -373,7 +380,8 @@ fn Div::paint_contents(
     None => false
   }
   let pressed = hovered && window.is_pressed(ia.global_id)
-  // 状态样式按 焦点 < 悬停 < 按下 的顺序叠加
+  // 状态样式按 焦点 < 悬停 < 文件拖过 < 按下 的顺序叠加；拖文件时鼠标不算在
+  // 悬停，悬停样式让给 `drag_over`
   let (background, border_color) = refine(
     style.background,
     style.border_color,
@@ -384,7 +392,13 @@ fn Div::paint_contents(
     background,
     border_color,
     ia.hover,
-    hovered,
+    hovered && !file_drag,
+  )
+  let (background, border_color) = refine(
+    background,
+    border_color,
+    ia.drag_over,
+    hovered && file_drag,
   )
   let (background, border_color) = refine(
     background,
@@ -508,6 +522,14 @@ fn Div::register_mouse_listeners(
   }
   if !ia.drag.is_empty() {
     register_drag(ia, hitbox, window)
+  }
+  if !ia.drop.is_empty() {
+    let handlers = ia.drop
+    window.on_file_drop(hitbox, (event, window, app) => {
+      for handler in handlers {
+        handler(event, window, app)
+      }
+    })
   }
   // 点击：按下时记住本元素，松开时还在本元素上才算一次点击
   if !ia.click.is_empty() {
