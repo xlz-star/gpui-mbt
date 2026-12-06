@@ -51,8 +51,10 @@ See [docs/TODO.md](docs/TODO.md) for the roadmap.
 - `ui`: `App`, entities, contexts and the effect queue; elements (`div`,
   `text`, `styled_text`, `svg`, `canvas`, `img`, `view`, `component`,
   `deferred`), cached views (`cached_view` replays the previous frame when
-  nothing changed), styles and opacity, animations (`with_animation`, easing
-  functions), virtual lists (`uniform_list`), input events, dragging, focus,
+  nothing changed; hover, press and scroll only redraw the view they belong
+  to), styles and opacity, animations (`with_animation`, easing functions),
+  virtual lists (`uniform_list` for equal rows, `list` for rows measured on
+  the fly), timers (`App::after`), input events, dragging, focus,
   actions and keymaps; `TextInput`, `InputHandler` and the app clipboard;
   `Window`, which lays out and paints an element tree into a `Scene` and
   dispatches events.
@@ -105,7 +107,9 @@ See [docs/TODO.md](docs/TODO.md) for the roadmap.
   folder, optional git worktree per thread, collapsible work log per turn,
   changed-files card and a diff panel (turn / uncommitted / branch changes
   from git snapshots), model / mode / permission pickers, `/` commands and
-  `@` file mentions, queued messages.
+  `@` file mentions, queued messages. Threads are saved to
+  `~/.agent-chat/state.json` and restored on restart (`session/load`);
+  agents of idle background threads exit and resume on demand.
 - `examples/text_bench`: text layout and rasterization benchmark.
 
 ## Run
