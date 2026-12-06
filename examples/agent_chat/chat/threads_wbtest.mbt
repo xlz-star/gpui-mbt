@@ -120,6 +120,7 @@ fn test_chat(app : @ui.App) -> @ui.Entity[Chat] {
     archived: false,
     last_active: 0.0,
     unread: false,
+    side: None,
   }
   // 嵌在 `update` 里：创建输入框时的通知等聊天登记好之后才处理
   app.update(() => {
@@ -240,8 +241,9 @@ fn info(
   archived~ : Bool = false,
   group~ : ThreadGroup = Other,
   last_active~ : Double = 0.0,
+  side~ : Bool = false,
 ) -> ThreadInfo {
-  { project, pinned, archived, group, last_active, }
+  { project, pinned, archived, group, last_active, side, }
 }
 
 ///|

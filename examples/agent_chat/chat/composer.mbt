@@ -153,9 +153,24 @@ fn Chat::command_entries(
   let prefix : Array[MenuEntry] = []
   let rest : Array[MenuEntry] = []
   let skills : Array[MenuEntry] = []
+  // 客户端自己的命令（分叉、旁聊）排在同一档的最前面
+  if !skills_only {
+    for item in self.client_entries() {
+      let level = name_match(item.0, query)
+      if level == 2 {
+        prefix.push(item.1)
+      } else if level == 1 {
+        rest.push(item.1)
+      }
+    }
+  }
   for command in self.commands {
     let skill = command.is_skill()
     guard !skills_only || skill else { continue }
+    // 和客户端命令重名的 agent 命令不列：发送时先被客户端拦下
+    if !skill && is_client_command_name(command.name) {
+      continue
+    }
     let name = if skill {
       command.name.clamped_view(start=6).to_owned()
     } else {
