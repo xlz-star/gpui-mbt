@@ -15,7 +15,10 @@ pub fn icon(IconName) -> @ui.Svg
 #derive(Eq, @debug.Debug)
 pub(all) enum IconName {
   Archive
+  ArrowDownToLine
   ArrowUp
+  Bell
+  Bot
   Brain
   Check
   ChevronDown
@@ -25,10 +28,14 @@ pub(all) enum IconName {
   Circle
   CircleCheck
   CircleExclamationPoint
+  CirclePause
   Clock
+  Command
   Copy
+  CornerDownRight
   Cpu
   Ellipsis
+  ExternalLink
   Eye
   File
   FileDiff
@@ -36,15 +43,26 @@ pub(all) enum IconName {
   Folder
   FolderOpen
   FolderPlus
+  FolderTree
   GitBranch
   GitCommitHorizontal
+  GitFork
+  GitPullRequest
+  Hash
+  Image
   ListTodo
+  ListTree
   LoaderCircle
+  MessageCircleQuestionMark
   MessageSquare
+  MessageSquarePlus
+  OctagonX
   PanelLeft
   PanelRight
   Paperclip
   Pencil
+  Pin
+  PinOff
   Plus
   RefreshCw
   Search
@@ -57,6 +75,7 @@ pub(all) enum IconName {
   Terminal
   Trash
   Undo2
+  Upload
   Wrench
   X
 }
