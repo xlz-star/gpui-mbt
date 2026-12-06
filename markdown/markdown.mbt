@@ -25,6 +25,10 @@ pub struct Markdown {
   priv mut tail : Array[@moonmd.Block]
   /// 出现过链接引用定义：每次都整篇重新解析
   priv mut whole : Bool
+  /// 代码块的高亮结果，按元素编号缓存（见 `render.mbt`）
+  priv codes : Map[String, CodeEntry]
+  /// 按项切分的结果（见 `Markdown::item_count`），追加后重算
+  priv mut pieces : Array[Piece]?
 }
 
 ///|
@@ -35,6 +39,8 @@ pub fn Markdown::new(source : String) -> Markdown {
     tail_start: 0,
     tail: [],
     whole: false,
+    codes: Map([]),
+    pieces: None,
   }
   markdown.append(source)
   markdown
@@ -49,6 +55,7 @@ pub fn Markdown::source(self : Markdown) -> String {
 /// 在末尾追加 `text`（可以在一行的中间断开）。
 pub fn Markdown::append(self : Markdown, text : String) -> Unit {
   guard !text.is_empty() else { return }
+  self.pieces = None
   self.source = self.source + text
   if !self.whole &&
     has_definition(self.source.clamped_view(start=self.tail_start)) {

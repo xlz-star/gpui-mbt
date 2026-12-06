@@ -2,6 +2,7 @@
 package "local/gpui-mbt/markdown"
 
 import {
+  "local/gpui-mbt/highlight",
   "local/gpui-mbt/scene",
   "local/gpui-mbt/ui",
   "moonbitlang/core/debug",
@@ -18,8 +19,10 @@ pub struct Markdown {
 }
 pub fn Markdown::append(Self, String) -> Unit
 pub fn Markdown::blocks(Self) -> Array[@moonmd.Block]
+pub fn Markdown::item_count(Self) -> Int32
 pub fn Markdown::new(String) -> Self
-pub fn Markdown::render(Self, MarkdownStyle, on_link? : (String, @ui.Window, @ui.App) -> Unit) -> @ui.Div
+pub fn Markdown::render(Self, MarkdownStyle, on_link? : (String, @ui.Window, @ui.App) -> Unit, syntax? : @highlight.Theme, base_dir? : String, resolve_image? : (String) -> @ui.ImageSource?, is_file_ref? : (String) -> Bool, on_file_ref? : (String, @ui.Window, @ui.App) -> Unit) -> @ui.Div
+pub fn Markdown::render_item(Self, Int32, MarkdownStyle, on_link? : (String, @ui.Window, @ui.App) -> Unit, syntax? : @highlight.Theme, base_dir? : String, resolve_image? : (String) -> @ui.ImageSource?, is_file_ref? : (String) -> Bool, on_file_ref? : (String, @ui.Window, @ui.App) -> Unit) -> @ui.AnyElement
 pub fn Markdown::source(Self) -> String
 
 #derive(Eq, @debug.Debug)

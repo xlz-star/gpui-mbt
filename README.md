@@ -64,7 +64,14 @@ See [docs/TODO.md](docs/TODO.md) for the roadmap.
 - `markdown`: Markdown documents that can be appended to while streaming
   (parsed with `moonbitstack/moonmd`, only the unsettled tail is re-parsed),
   rendered as an element tree: headings, rich paragraphs, lists, task lists,
-  code blocks with a copy button, quotes, tables.
+  syntax-highlighted code blocks with a copy button, quotes, tables, inline
+  images (local files, or any source the caller resolves), clickable file
+  names in inline code; a whole document can be split into items for a
+  virtualized `list`.
+- `highlight`: syntax highlighting for 121 languages (via
+  `bobzhang/codemirror-lang`): language detection from paths and Markdown
+  fences, a small `Token` set with dark / light themes, and `Highlighter`,
+  which tokenizes lazily up to the lines being shown.
 - `vector`: `Path` builder and a raster cache that turns paths (via
   `moon_zeno`) and SVG icons (via `Milky2018/svg`) into atlas masks drawn as
   tinted sprites.

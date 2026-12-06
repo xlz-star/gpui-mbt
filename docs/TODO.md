@@ -32,6 +32,7 @@ Windows / Linux / Web 留好接口，后续再接。
 | 布局 | `Milky2018/chicle` 0.6.5 | 同一作者在 moon_taffy 之后的版本，API 相同。moon_taffy 0.5.3 在当前工具链上编译不过（`impl` 方法不能再直接当方法调用）。打过补丁的副本放在 `vendor/chicle`，通过 `moon.work` 取代注册表版本（见 M4；尺寸不确定的 flex 容器给子项的可用空间不超过自己的最大尺寸，带 `max_w` 的气泡里文字才会折行并撑高气泡） |
 | 文本 | `Milky2018/moon_cosmic` 0.3.10 | cosmic-text 移植：塑形、换行、BiDi、光栅缓存、编辑器原语。打过补丁的副本放在 `vendor/moon_cosmic`（`Attrs::optical_size` 设置 `opsz` 轴；折行在 UAX #14 断点处切词，见 M2；塑形片段在样式变化处切开，富文本里的粗体、等宽部分才用得上自己的字体和字重） |
 | Markdown | `moonbitstack/moonmd` 0.2.1 | CommonMark 0.31.2 + GFM，没有依赖，按块给出语法树。流式时自己判断哪些块已经定型（只看完整的行，和它的 `Stream` 规则相同），只重新解析末尾：30 KB 的回复每次追加 40 字，累计约 12 ms（每次整篇重新解析约 330 ms）。`moonbit-community/cmark` 也可用；`mizchi/markdown` 依赖十几个包 |
+| 语法高亮 | `bobzhang/codemirror-lang` 0.1.1 | 121 种 CodeMirror 语言模式，`tokenize(语言名, 源码)` 按行给出 UTF-16 区间和样式名；只依赖标准库，全部模式使 native 可执行文件增大约 3.5 MB。`bobzhang/pygments` 体积 13.8 MB，没用。`highlight` 包把样式名收敛成 `Token` 枚举，配上深浅两套配色（GitHub Dark / Light） |
 | 字形簇 | `moonbit-community/unicode-segmentation` | 光标按字形簇移动 |
 | 剪贴板 | `moonbit-community/clipboard` | macOS 走 `pbcopy` / `pbpaste` |
 | 矢量路径 | `Milky2018/moon_zeno` 0.1.6 | zeno 移植：SVG 路径语法、填充 / 描边、变换，光栅化成覆盖率遮罩 |
@@ -305,7 +306,10 @@ P0（这一轮的范围）：
 - [x] 富文本：`styled_text` 一段里按区间覆盖颜色、字重、斜体、字体族、删除线，行内代码带圆角底色，区间可以响应点击（链接）；`text` 包支持分段样式（`TextRun`）和分段颜色，等宽用 SF Mono，斜体字体第一次用到时才加载
   - 中文没有斜体字形（苹方不带斜体），斜体只对拉丁文字生效
 - [x] Markdown 渲染：`markdown` 包，段落、标题、列表（嵌套、有序、任务列表）、代码块（等宽、复制按钮）、引用、表格（按列对齐）、分隔线、脚注；可以不断追加，流式时只重新解析末尾，已定型的块排版命中缓存
-  - 代码块没有语法高亮；图片先显示成链接
+  - 代码块按围栏里的语言着色（`highlight` 包，121 种语言，别名 `ts`、`sh`、`yml`、`mbt` 等；不认识的保持原样），高亮结果按代码块缓存，流式追加时已定型的代码块不重算；配色跟着代码块的底色选深色或浅色。基准（`examples/highlight_bench`，release）：1 万行源码整篇高亮 MoonBit 21 ms、TypeScript 16 ms、Python 9 ms；`Highlighter` 按需只算到要看的行，前 60 行约 0.2 到 0.5 ms，之后命中缓存，跳到第 5000 行约 4 到 8 ms
+  - 图片 `![alt](地址)` 单独占行显示：绝对路径、`file://`、相对 `base_dir` 的本地文件直接显示，`http(s)` 等由调用方的 `resolve_image` 钩子给出图片来源；宽度不超过容器、保持宽高比、不放大（`Img::shrink_to_fit`），一行里的几张图片（徽章）排在一起，图片外面的链接点图片走链接；认不出来、加载中、解码失败时显示 alt 文字的链接。HTML 块里只有 `<img>` 时也显示成图片，只有注释的 HTML 块不显示
+  - 行内代码是文件名时可点开（`is_file_ref` / `on_file_ref`，链接样式、悬停变色、手形光标，`StyledText::hover_color`）；普通链接仍走 `on_link`
+  - 整篇文档放进虚拟列表：`item_count()` + `render_item(i, ...)`，每个顶层的块一项，超过 60 行的代码块切成每 60 行一项。离屏测量（release，760x1000、缩放 2，441 块、含一个 1200 行的代码块）：代码块作为一项时列表每帧约 5.4 ms，切开后约 0.3 到 0.5 ms；整篇不虚拟化时每帧约 10 到 15 ms
 - [x] 多行输入框：`TextInput::new(multiline=true, max_lines=10)`，随内容增高，超过最多行数后在框内滚动；回车由外层的按键绑定决定（聊天里发送），Shift+回车、Option+回车换行，上下键按视觉行移动并记住横向位置，Cmd+上 / 下到全文首尾
   - 按键分发改成按优先级依次试匹配的绑定，优先的动作没人注册时轮到下一个（与 GPUI 一致）；`key_context` 可以写多个上下文，用空格隔开
   - `Div::bottom_full`：底边贴着父元素顶边，弹出层放在锚点上方
