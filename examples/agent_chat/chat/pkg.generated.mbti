@@ -64,7 +64,7 @@ pub struct Turn {
 }
 
 type Workspace
-pub fn Workspace::new(@ui.Context[Self], Array[String], Array[String], prompt? : String, idle_timeout? : Double) -> Self
+pub fn Workspace::new(@ui.Context[Self], Array[String], Array[String], prompt? : String, agent? : String, idle_timeout? : Double) -> Self
 pub impl @ui.Render for Workspace
 
 // Type aliases

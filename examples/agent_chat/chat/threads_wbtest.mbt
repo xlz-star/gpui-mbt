@@ -112,6 +112,7 @@ fn test_chat(app : @ui.App) -> @ui.Entity[Chat] {
     project: "/p",
     cwd: "/p",
     session: "s1",
+    agent: "omp",
     title: "标题",
     worktree: None,
     turns: [],
@@ -127,7 +128,7 @@ fn test_chat(app : @ui.App) -> @ui.Entity[Chat] {
     app.new_entity(cx => {
       Chat::restore(
         cx,
-        ["true"],
+        builtin_agents(["true"])[0],
         saved,
         Preferences::new(),
         idle_timeout=1000.0,

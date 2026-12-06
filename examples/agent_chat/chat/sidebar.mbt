@@ -363,6 +363,9 @@ fn Workspace::thread_row(
   }
   row.child(@icons.icon(icon).size(14.0).text_color(color)).child(title)
   |> ignore
+  if self.multi_agent() {
+    row.child(agent_label(chat.agent_spec.name)) |> ignore
+  }
   if chat.branch() is Some(_) {
     row.child(@icons.icon(GitBranch).size(12.0).text_color(text_subtle))
     |> ignore

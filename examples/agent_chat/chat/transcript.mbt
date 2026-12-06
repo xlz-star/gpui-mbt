@@ -216,12 +216,15 @@ pub fn Transcript::apply(self : Transcript, update : Json) -> Unit {
     "user_message_chunk" => self.append_chunk(User, key("messageId"), update)
     "tool_call" => {
       let entry = self.tool(key("toolCallId"))
-      entry.text = get_string(update, "title").unwrap_or(entry.text)
+      // Codex 的适配器开头给的标题是空串，等后面的更新补上
+      if get_string(update, "title") is Some(title) && !title.is_empty() {
+        entry.text = title
+      }
       entry.status = get_string(update, "status").unwrap_or("pending")
     }
     "tool_call_update" => {
       let entry = self.tool(key("toolCallId"))
-      if get_string(update, "title") is Some(title) {
+      if get_string(update, "title") is Some(title) && !title.is_empty() {
         entry.text = title
       }
       if get_string(update, "status") is Some(status) {

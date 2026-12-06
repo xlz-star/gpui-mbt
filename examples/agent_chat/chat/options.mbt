@@ -17,6 +17,8 @@ priv struct ConfigOption {
   category : String
   mut current : String
   choices : Array[ConfigChoice]
+  /// 用哪个请求去改
+  via : ConfigVia
 }
 
 ///|
@@ -67,6 +69,7 @@ fn parse_config_options(json : Json) -> Array[ConfigOption] {
       category: get_string(item, "category").unwrap_or(""),
       current,
       choices,
+      via: SetOption,
     })
   }
   out
@@ -162,11 +165,25 @@ fn PermissionMode::color(self : PermissionMode) -> @scene.Rgba {
 }
 
 ///|
+/// macOS 上 `/tmp`、`/var`、`/etc` 是指向 `/private` 下的符号链接：agent 报的是
+/// 解析过的路径（`/private/tmp/…`），项目目录却可能是用户给的 `/tmp/…`。去掉
+/// 这层 `/private`，两种写法才比得上。
+fn without_private(path : String) -> String {
+  for prefix in ["/private/tmp", "/private/var", "/private/etc"] {
+    if path == prefix || path.has_prefix(prefix + "/") {
+      return path.clamped_view(start="/private".length()).to_owned()
+    }
+  }
+  path
+}
+
+///|
 /// `path` 在目录 `dir` 里面（含 `dir` 本身）。带 `..` 的路径一律不算，免得
 /// 绕出去。
 fn path_inside(path : String, dir : String) -> Bool {
   guard !path.contains("/../") && !path.has_suffix("/..") else { return false }
-  let dir = dir.trim_end(chars="/").to_owned()
+  let path = without_private(path)
+  let dir = without_private(dir.trim_end(chars="/").to_owned())
   path == dir || path.has_prefix(dir + "/")
 }
 
@@ -279,7 +296,7 @@ fn ToolMeta::merge(self : ToolMeta, tool : Json) -> Unit {
 ///|
 /// 同一个窗口里的线程共用的选择：新线程沿用用户最近选的设置项和权限档位。
 priv struct Preferences {
-  /// 设置项编号 → 值
+  /// “agent 编号/设置项编号” → 值：各 agent 的设置项互不影响
   config : Map[String, String]
   mut permission : PermissionMode
 }

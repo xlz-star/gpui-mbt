@@ -216,8 +216,8 @@ fn Chat::run_client_command(
 // ---- 分叉出来的聊天 ----
 
 ///|
-/// 从 `parent` 的会话分叉出来的聊天：用它的启动命令、工作目录、worktree、权限档位
-/// 和设置，启动 agent 后 `session/fork` 它的会话。`copy` 为真时带上 `parent` 已有的
+/// 从 `parent` 的会话分叉出来的聊天：用它的 agent（同一个编号和启动命令）、工作目录、
+/// worktree、权限档位和设置，启动 agent 后 `session/fork` 它的会话。`copy` 为真时带上 `parent` 已有的
 /// 对话（分叉的线程），否则聊天记录从空开始（旁聊，`side` 记着来历）。给了
 /// `prompt` 时分叉成功后自动发出它。调用方要保证 `parent` 有会话。
 fn Chat::forked(
@@ -230,7 +230,7 @@ fn Chat::forked(
 ) -> Chat {
   let chat = Chat::create(
     cx,
-    parent.command,
+    parent.agent_spec,
     parent.cwd,
     parent.prefs,
     thread_id=new_thread_id(),

@@ -39,8 +39,10 @@ priv enum PanelTab {
 ///|
 /// 主窗口的根视图。每个线程是一个 agent 会话，各自一个子进程。
 struct Workspace {
-  /// agent 的程序和参数
-  command : Array[String]
+  /// 内置的 agent 和检测结果，见 `agents.mbt`
+  agents : Array[AgentSpec]
+  /// 新线程用的 agent 的编号：菜单里最近选的，存在 state.json 里
+  mut agent : String
   projects : Array[Project]
   threads : Array[Thread]
   mut active : Int32
@@ -102,7 +104,8 @@ struct Workspace {
 ///|
 /// 打开项目 `dirs`（绝对路径，至少一个）和上次存下的项目、线程（见
 /// `persist.mbt`）。第一个项目里有存下的线程时切到上次用的那个（agent 这时才
-/// 启动并恢复会话），否则开新线程：启动 agent（`command` 是程序和参数）。给了
+/// 启动并恢复会话），否则开新线程。内置的 agent 见 `agents.mbt`，`command` 是
+/// omp 的启动命令；`agent` 是新线程用的 agent 的编号，没给时用上次选的。给了
 /// `prompt` 时总是开新线程，会话建立后自动发出它。不显示的线程空闲
 /// `idle_timeout` 毫秒后 agent 退出，再用时恢复会话。
 pub fn Workspace::new(
@@ -110,9 +113,14 @@ pub fn Workspace::new(
   command : Array[String],
   dirs : Array[String],
   prompt? : String,
+  agent? : String,
   idle_timeout~ : Double = 600000.0,
 ) -> Workspace {
   let prefs = Preferences::new()
+  let agents = builtin_agents(command)
+  detect_agents(agents, @env.get_env_var("PATH").unwrap_or(""), path => {
+    @fs.path_exists(path)
+  })
   cx.app().bind_keys(workspace_bindings())
   let rename_style : @ui.TextInputStyle = {
     ..bare_input_style(),
@@ -142,7 +150,8 @@ pub fn Workspace::new(
   )
   let files_filter = new_input("过滤文件", bare_input_style(), "")
   let workspace = {
-    command,
+    agents,
+    agent: default_agent_id,
     projects: [],
     threads: [],
     active: 0,
@@ -195,6 +204,26 @@ pub fn Workspace::new(
       workspace.projects[index].collapsed = project.1
     }
   }
+  workspace.agent = pick_default_agent(
+    agents,
+    match saved {
+      Some(state) => state.agent
+      None => None
+    },
+  )
+  // 命令行指定的 agent 给第一个线程用，也记成默认的；不认识的编号开出的线程
+  // 会说明原因
+  let first_agent = match agent {
+    Some(id) =>
+      match find_agent(agents, id) {
+        Some(spec) => {
+          workspace.agent = id
+          spec
+        }
+        None => AgentSpec::unknown(id)
+      }
+    None => workspace.agent_spec()
+  }
   for dir in dirs {
     workspace.add_project(dir, cx) |> ignore
   }
@@ -209,8 +238,11 @@ pub fn Workspace::new(
         continue
       }
       let project = workspace.add_project(saved_thread.project, cx)
+      let spec = find_agent(agents, saved_thread.agent).unwrap_or(
+        AgentSpec::unknown(saved_thread.agent),
+      )
       let chat = cx.new_entity(cx => {
-        Chat::restore(cx, command, saved_thread, prefs, idle_timeout~)
+        Chat::restore(cx, spec, saved_thread, prefs, idle_timeout~)
       })
       let thread = workspace.add_thread(project, chat, cx)
       thread.custom_title = saved_thread.custom_title
@@ -243,7 +275,7 @@ pub fn Workspace::new(
     (Some((index, _)), None) => workspace.active = index
     _ => {
       let chat = cx.new_entity(cx => {
-        Chat::new(cx, command, dirs[0], prefs, prompt?, idle_timeout~)
+        Chat::new(cx, first_agent, dirs[0], prefs, prompt?, idle_timeout~)
       })
       workspace.add_thread(first, chat, cx) |> ignore
       workspace.active = workspace.threads.length() - 1
@@ -376,12 +408,12 @@ fn Workspace::open_thread(
   worktree : Bool,
   cx : @ui.Context[Workspace],
 ) -> Unit {
-  let command = self.command
+  let spec = self.agent_spec()
   let path = self.projects[project].path
   let prefs = self.prefs
   let idle_timeout = self.idle_timeout
   let chat = cx.new_entity(cx => {
-    Chat::new(cx, command, path, prefs, worktree~, idle_timeout~)
+    Chat::new(cx, spec, path, prefs, worktree~, idle_timeout~)
   })
   self.add_thread(project, chat, cx) |> ignore
   self.thread_menu = None
@@ -455,6 +487,7 @@ fn Workspace::save(self : Workspace, cx : @ui.Context[Workspace]) -> Unit {
     active: Some(self.threads[self.active].chat.read(app).thread_id),
     group: self.group_mode,
     archive_open: self.archive_open,
+    agent: Some(self.agent),
   })
 }
 
@@ -681,16 +714,12 @@ fn Workspace::project_row(
     .size(22.0)
     .on_click(
       cx.listener((this, _, window, cx) => {
-        if this.projects[index].repo is None {
-          this.open_thread(index, false, cx)
+        this.thread_menu = if this.thread_menu == Some(index) {
+          None
         } else {
-          this.thread_menu = if this.thread_menu == Some(index) {
-            None
-          } else {
-            Some(index)
-          }
-          cx.notify()
+          Some(index)
         }
+        cx.notify()
         window.stop_propagation()
       }),
     )
@@ -735,82 +764,6 @@ fn Workspace::project_row(
     .child(basename(project.path)),
   )
   .child(wrapper)
-}
-
-///|
-/// 新线程菜单：开在项目目录里，或者开在新的 worktree 里。
-fn Workspace::thread_menu_card(
-  self : Workspace,
-  index : Int32,
-  cx : @ui.Context[Workspace],
-) -> @ui.Div {
-  ignore(self)
-  let item = (
-    id : String,
-    icon : @icons.IconName,
-    label : String,
-    detail : String,
-    worktree : Bool,
-  ) => {
-    @ui.div()
-    .id(id)
-    .flex_row()
-    .items_start()
-    .gap(10.0)
-    .px(10.0)
-    .py(8.0)
-    .rounded(6.0)
-    .cursor_pointer()
-    .hover(s => s.bg(surface_hover))
-    .on_click(
-      cx.listener((this, _, _, cx) => this.open_thread(index, worktree, cx)),
-    )
-    .child(
-      @ui.div()
-      .flex_none()
-      .pt(2.0)
-      .child(@icons.icon(icon).size(14.0).text_color(text_muted)),
-    )
-    .child(
-      @ui.div()
-      .flex_col()
-      .gap(2.0)
-      .child(@ui.div().line_height(18.0).child(label))
-      .child(
-        @ui.div()
-        .text_size(12.0)
-        .line_height(16.0)
-        .text_color(text_subtle)
-        .child(detail),
-      ),
-    )
-  }
-  @ui.div()
-  .absolute()
-  .top(26.0)
-  .right(0.0)
-  .child(
-    menu_card()
-    .w(240.0)
-    .occlude()
-    .on_mouse_down_out(
-      cx.listener((this, _, window, cx) => {
-        this.thread_menu = None
-        cx.notify()
-        window.stop_propagation()
-      }),
-    )
-    .child(item("menu-local", Folder, "新线程", "在项目目录里", false))
-    .child(
-      item(
-        "menu-worktree",
-        GitBranch,
-        "新线程（新 worktree）",
-        "独立的分支和目录",
-        true,
-      ),
-    ),
-  )
 }
 
 ///|
@@ -892,6 +845,7 @@ fn Workspace::top_bar(
     )
     |> ignore
   }
+  bar.child(self.agent_tag(chat)) |> ignore
   bar
   .child(
     @ui.div()

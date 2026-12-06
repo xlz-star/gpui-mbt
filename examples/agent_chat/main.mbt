@@ -1,9 +1,12 @@
 ///|
-/// 和 omp 对话的聊天窗口：omp 以 ACP 模式（`omp --mode acp`）作为子进程运行。
+/// 和 agent 对话的聊天窗口：agent 以 ACP 模式作为子进程运行，每个线程可以挑一个
+/// （omp、Claude Code、Codex、OpenCode，见 `chat/agents.mbt`）。
 ///
-/// 用法：`moon run examples/agent_chat --target native -- [项目目录...] [--prompt 文字]`
+/// 用法：`moon run examples/agent_chat --target native -- [项目目录...] [--prompt 文字] [--agent 编号]`
 /// 每个目录是侧栏里的一个项目，默认是当前目录（从访达打开时是主目录）；第一个
-/// 项目里开第一个线程，给了 `--prompt` 时，会话建立后自动发出这条消息。
+/// 项目里开第一个线程，给了 `--prompt` 时，会话建立后自动发出这条消息，给了
+/// `--agent`（`omp`、`claude`、`codex`、`opencode`）时第一个线程用它，不给时用
+/// 上次选的。
 fn main {
   import_login_path()
   let app = @ui.App::new()
@@ -18,11 +21,17 @@ fn main {
   }
   let dirs = []
   let mut prompt : String? = None
+  let mut agent : String? = None
   let args = @env.args()
   let mut i = 1
   while i < args.length() {
     if args[i] == "--prompt" && i + 1 < args.length() {
       prompt = Some(args[i + 1])
+      i += 2
+      continue
+    }
+    if args[i] == "--agent" && i + 1 < args.length() {
+      agent = Some(args[i + 1])
       i += 2
       continue
     }
@@ -48,7 +57,13 @@ fn main {
   @platform.run(app, options, (window, app) => {
     window.set_root(
       app.new_entity(cx => {
-        @chat.Workspace::new(cx, ["omp", "--mode", "acp"], dirs, prompt?)
+        @chat.Workspace::new(
+          cx,
+          ["omp", "--mode", "acp"],
+          dirs,
+          prompt?,
+          agent?,
+        )
       }),
     )
   })

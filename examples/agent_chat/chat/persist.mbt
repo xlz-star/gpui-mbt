@@ -21,6 +21,8 @@ priv struct SavedThread {
   project : String
   cwd : String
   session : String
+  /// 用的 agent 的编号；旧文件里没有，按 omp
+  agent : String
   /// 自动标题（第一条消息的第一行）
   title : String
   /// 开在 worktree 里时：worktree 的根目录、分支、起点 commit
@@ -50,6 +52,8 @@ priv struct SavedState {
   group : GroupMode
   /// 侧栏底部的“已归档”是否展开
   archive_open : Bool
+  /// 新线程默认用的 agent（上次选的）；旧文件里没有
+  agent : String?
 }
 
 ///|
@@ -76,6 +80,7 @@ fn SavedThread::to_json(self : SavedThread) -> Json {
     "project": Json::string(self.project),
     "cwd": Json::string(self.cwd),
     "session": Json::string(self.session),
+    "agent": Json::string(self.agent),
     "title": Json::string(self.title),
     "turns": Json::array(self.turns.map(turn => turn.to_json())),
   }
@@ -124,6 +129,9 @@ fn SavedState::to_json(self : SavedState) -> Json {
     "group": Json::string(self.group.name()),
     "archive_open": Json::boolean(self.archive_open),
   }
+  if self.agent is Some(agent) {
+    obj["agent"] = Json::string(agent)
+  }
   if self.active is Some(active) {
     obj["active"] = Json::string(active)
   }
@@ -153,6 +161,7 @@ fn parse_thread(json : Json) -> SavedThread? {
     project,
     cwd,
     session,
+    agent: get_string(json, "agent").unwrap_or(default_agent_id),
     title: get_string(json, "title").unwrap_or("新线程"),
     worktree,
     turns: get_array(json, "turns").map(turn => {
@@ -187,6 +196,7 @@ fn parse_state(json : Json) -> SavedState {
     active: get_string(json, "active"),
     group: GroupMode::parse(get_string(json, "group")),
     archive_open: field(json, "archive_open") is Some(True),
+    agent: get_string(json, "agent"),
   }
 }
 
@@ -258,6 +268,7 @@ fn Chat::saved(self : Chat, project : String) -> SavedThread? {
     project,
     cwd: self.cwd,
     session,
+    agent: self.agent_spec.id,
     title: self.title(),
     worktree,
     turns,

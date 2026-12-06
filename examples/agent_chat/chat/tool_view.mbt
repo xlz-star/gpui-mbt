@@ -145,6 +145,10 @@ let output_max_chars : Int32 = 64000
 fn tool_output(tool : Json, command : String?) -> String? {
   let texts = []
   if field(tool, "rawOutput") is Some(raw) {
+    // Claude 的适配器里 `rawOutput` 直接是输出文字
+    if raw is String(text) {
+      texts.push(text)
+    }
     for item in get_array(raw, "content") {
       if get_string(item, "type") == Some("text") &&
         get_string(item, "text") is Some(text) {
@@ -165,7 +169,7 @@ fn tool_output(tool : Json, command : String?) -> String? {
       if command is Some(command) && text == "$ \{command}" {
         continue
       }
-      texts.push(text)
+      texts.push(strip_code_fence(text))
     }
   }
   let output = texts.join("\n").trim_end().to_owned()

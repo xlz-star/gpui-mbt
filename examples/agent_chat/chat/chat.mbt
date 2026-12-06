@@ -136,12 +136,14 @@ priv enum ChatEvent {
 struct Chat {
   /// 线程编号，分支名、临时 index 的文件名里用
   thread_id : String
-  /// agent 的程序和参数
+  /// 用的 agent：存盘和恢复时按它的编号找回，没登录时按它给出提示
+  agent_spec : AgentSpec
+  /// agent 的程序和参数（`agent_spec.command`），不认识的 agent 时为空
   command : Array[String]
   mut child : @process.Child?
   /// 会话的工作目录；开在 worktree 里时建好后才定
   mut cwd : String
-  /// agent 的名字和版本（initialize 的回复里带）
+  /// agent 的名字（加上 initialize 的回复里带的版本）
   mut agent : String
   mut phase : Phase
   mut session : String?
@@ -151,6 +153,13 @@ struct Chat {
   mut permission : Permission?
   /// 会话建立后自动发出的第一条消息
   mut queued : Outgoing?
+  /// agent 在重试连接模型时的说明（Codex 的“Reconnecting... 2/5”），回复里有
+  /// 新内容或者这一轮结束时清掉
+  mut retrying : String?
+  /// agent 报告了系统错误（Codex），这一轮结束时提示
+  mut system_error : Bool
+  /// 启动慢了：状态里提示可能在下载适配器
+  mut slow_start : Bool
   /// agent 标准错误的最后几行，退出时显示
   stderr_tail : Array[String]
   input : @ui.Entity[@ui.TextInput]
@@ -251,13 +260,13 @@ struct Chat {
 }
 
 ///|
-/// 启动 agent（`command` 是程序和参数），在 `cwd`（项目目录，绝对路径）下建立
+/// 启动 agent（`spec` 是要用的 agent），在 `cwd`（项目目录，绝对路径）下建立
 /// 会话；`worktree` 为真时先在新 worktree 里建好工作目录。给了 `prompt` 时，
 /// 会话建立后自动发出它。设置项和权限档位沿用 `prefs` 里的选择。不显示的线程
 /// 空闲 `idle_timeout` 毫秒后 agent 退出。
 fn Chat::new(
   cx : @ui.Context[Chat],
-  command : Array[String],
+  spec : AgentSpec,
   cwd : String,
   prefs : Preferences,
   prompt? : String,
@@ -266,7 +275,7 @@ fn Chat::new(
 ) -> Chat {
   let chat = Chat::create(
     cx,
-    command,
+    spec,
     cwd,
     prefs,
     thread_id=new_thread_id(),
@@ -287,14 +296,14 @@ fn Chat::new(
 /// 恢复存下的线程：先不启动 agent，第一次显示或者发消息时再启动并回放会话。
 fn Chat::restore(
   cx : @ui.Context[Chat],
-  command : Array[String],
+  spec : AgentSpec,
   saved : SavedThread,
   prefs : Preferences,
   idle_timeout~ : Double,
 ) -> Chat {
   let chat = Chat::create(
     cx,
-    command,
+    spec,
     saved.cwd,
     prefs,
     thread_id=saved.id,
@@ -326,7 +335,7 @@ fn Chat::restore(
 /// 线程的初始状态，不启动 agent。
 fn Chat::create(
   cx : @ui.Context[Chat],
-  command : Array[String],
+  spec : AgentSpec,
   cwd : String,
   prefs : Preferences,
   thread_id~ : String,
@@ -336,10 +345,11 @@ fn Chat::create(
 ) -> Chat {
   let chat = {
     thread_id,
-    command,
+    agent_spec: spec,
+    command: spec.command,
     child: None,
     cwd,
-    agent: command[0],
+    agent: spec.name,
     phase,
     session: None,
     next_id: 0,
@@ -347,6 +357,9 @@ fn Chat::create(
     transcript: Transcript::new(),
     permission: None,
     queued: prompt.map(text => { text, attachments: [], }),
+    retrying: None,
+    system_error: false,
+    slow_start: false,
     stderr_tail: [],
     input: cx.new_entity(cx => {
       @ui.TextInput::new(
@@ -428,6 +441,10 @@ fn Chat::create(
 ///|
 /// 在 `cwd` 里启动 agent 子进程，开始初始化。
 fn Chat::start_agent(self : Chat, cx : @ui.Context[Chat]) -> Unit {
+  guard self.agent_spec.available() else {
+    self.fail(self.agent_spec.unavailable())
+    return
+  }
   let command = self.command
   let child = @process.spawn(command[0], command[1:].to_owned(), cwd=self.cwd) catch {
     @process.ProcessError(message) => {
@@ -464,6 +481,25 @@ fn Chat::start_agent(self : Chat, cx : @ui.Context[Chat]) -> Unit {
     },
     "clientInfo": { "name": "gpui-mbt agent_chat", "version": "0.1.0" },
   })
+  // 经 npx 启动的适配器第一次要下载；一直没有结果时说明一下，免得像卡死了
+  self.slow_start = false
+  cx.after(startup_hint_delay, (this, cx) => {
+    if current(this) && this.phase is Starting {
+      this.slow_start = true
+      cx.notify()
+    }
+  })
+  |> ignore
+  cx.after(startup_timeout, (this, cx) => {
+    if current(this) && this.phase is Starting {
+      this.transcript.push(
+        Notice,
+        this.agent_spec.startup_stalled(startup_timeout),
+      )
+      cx.notify()
+    }
+  })
+  |> ignore
 }
 
 // ---- 会话的生命周期 ----
@@ -725,8 +761,10 @@ fn Chat::on_line(self : Chat, line : String, cx : @ui.Context[Chat]) -> Unit {
 fn Chat::on_update(self : Chat, update : Json, cx : @ui.Context[Chat]) -> Unit {
   match get_string(update, "sessionUpdate") {
     Some("config_option_update") => self.config = parse_config_options(update)
+    Some("current_mode_update") => apply_mode_update(self.config, update)
     Some("available_commands_update") => self.commands = parse_commands(update)
     _ if self.replay is Skip => ()
+    Some("session_info_update") => self.on_session_info(update)
     Some("tool_call") | Some("tool_call_update") => {
       if get_string(update, "toolCallId") is Some(id) {
         self.tool_meta(id).merge(update)
@@ -738,6 +776,15 @@ fn Chat::on_update(self : Chat, update : Json, cx : @ui.Context[Chat]) -> Unit {
       }
     }
     _ => ()
+  }
+  // 回复里有了新内容：不用再显示重试的说明
+  if self.retrying is Some(_) &&
+    get_string(update, "sessionUpdate")
+    is (Some("agent_message_chunk")
+    | Some("agent_thought_chunk")
+    | Some("tool_call")
+    | Some("tool_call_update")) {
+    self.retrying = None
   }
   match self.replay {
     Live => self.transcript.apply(update)
@@ -771,41 +818,51 @@ fn Chat::on_response(
   }
   self.pending.remove(number.to_int())
   if field(message, "error") is Some(error) {
-    let text = get_string(error, "message").unwrap_or(error.stringify())
+    let reason = get_string(error, "message").unwrap_or(error.stringify())
+    // 没登录：告诉用户在终端里登录，而不只是一句英文
+    let auth = is_auth_error(get_number(error, "code"), reason)
+    let text = if auth {
+      self.agent_spec.login_notice()
+    } else {
+      "agent 返回错误：\{reason}"
+    }
     match kind {
       // 被插话顶掉的那一轮早就结束了，它的错误不用管
       Prompt(turn) =>
         if turn == self.transcript.turns().length() - 1 {
           self.phase = Ready
+          self.retrying = None
+          self.system_error = false
           self.finish_turn(cx)
-          self.transcript.push(Notice, "agent 返回错误：\{text}")
-          self.alert("出错：\{text}", cx)
+          self.transcript.push(Notice, text)
+          self.alert(
+            if auth {
+              "需要先登录"
+            } else {
+              "出错：\{reason}"
+            },
+            cx,
+          )
         }
       SetConfig(id, previous, quiet) => {
         self.restore_config(id, previous)
         if !quiet {
-          self.transcript.push(Notice, "设置没有生效：\{text}")
+          self.transcript.push(Notice, "设置没有生效：\{reason}")
         }
       }
-      LoadSession | ResumeSession =>
-        self.forget_session("恢复会话失败（\{text}）", cx)
-      ForkSession => self.fail("分叉失败：\{text}")
-      _ => self.fail("agent 返回错误：\{text}")
+      LoadSession | ResumeSession if !auth =>
+        self.forget_session("恢复会话失败（\{reason}）", cx)
+      ForkSession => self.fail("分叉失败：\{reason}")
+      _ => self.fail(text)
     }
     return
   }
   let result = field(message, "result").unwrap_or(Json::null())
   match kind {
     Initialize => {
-      if field(result, "agentInfo") is Some(info) {
-        let name = match get_string(info, "title") {
-          Some(title) => title
-          None => get_string(info, "name").unwrap_or(self.agent)
-        }
-        self.agent = match get_string(info, "version") {
-          Some(version) => "\{name} \{version}"
-          None => name
-        }
+      if field(result, "agentInfo") is Some(info) &&
+        get_string(info, "version") is Some(version) {
+        self.agent = "\{self.agent_spec.name} \{version}"
       }
       let capabilities = field(result, "agentCapabilities").unwrap_or(
         Json::null(),
@@ -840,7 +897,7 @@ fn Chat::on_response(
       }
       self.replay = Live
       self.phase = Ready
-      let config = parse_config_options(result)
+      let config = parse_session_config(result)
       // 恢复的会话用它自己的设置；回复里没带设置时保留原来的
       if kind is (NewSession | ForkSession) {
         self.config = config
@@ -867,6 +924,9 @@ fn Chat::on_response(
     Prompt(_) => {
       self.phase = Ready
       self.finish_turn(cx)
+      let failed = self.system_error
+      self.system_error = false
+      self.retrying = None
       self.last_stop = get_string(result, "stopReason")
       match self.last_stop {
         Some("end_turn") => ()
@@ -877,9 +937,17 @@ fn Chat::on_response(
         Some(reason) => self.transcript.push(Notice, "回复结束：\{reason}")
         None => ()
       }
+      if failed {
+        self.transcript.push(
+          Notice,
+          "\{self.agent_spec.name} 这一轮出错了，没有正常完成",
+        )
+      }
       if !self.queue_paused && !self.queue.is_empty() {
         let next = self.queue.remove(0)
         self.prompt(next.text, cx, attachments=next.attachments)
+      } else if failed {
+        self.alert("\{self.agent_spec.name} 出错了", cx)
       } else if self.last_stop != Some("cancelled") {
         self.alert(self.turn_summary(), cx)
       }
@@ -919,7 +987,7 @@ fn Chat::on_request(
         None => ToolMeta::new()
       }
       meta.merge(tool)
-      (get_string(tool, "title").unwrap_or("工具调用"), meta)
+      (permission_title(tool, meta), meta)
     }
     None => ("工具调用", ToolMeta::new())
   }
@@ -1240,7 +1308,7 @@ fn Chat::choose_config(
   cx : @ui.Context[Chat],
 ) -> Unit {
   self.set_config(id, value, quiet=false)
-  self.prefs.config.set(id, value)
+  self.prefs.config.set(self.pref_key(id), value)
   cx.notify()
 }
 
@@ -1257,15 +1325,8 @@ fn Chat::set_config(
       guard option.current != value else { return }
       let previous = option.current
       option.current = value
-      self.request(
-        SetConfig(id, previous, quiet),
-        "session/set_config_option",
-        {
-          "sessionId": Json::string(session),
-          "configId": Json::string(id),
-          "value": Json::string(value),
-        },
-      )
+      let (name, params) = option.request(session, value)
+      self.request(SetConfig(id, previous, quiet), name, params)
       return
     }
   }
@@ -1290,7 +1351,11 @@ fn Chat::apply_preferences(self : Chat) -> Unit {
     None => self.prefs.config
   }
   for option in self.config {
-    if wanted.get(option.id) is Some(value) &&
+    let key = match self.inherited {
+      Some(_) => option.id
+      None => self.pref_key(option.id)
+    }
+    if wanted.get(key) is Some(value) &&
       option.choices.iter().any(choice => choice.value == value) {
       self.set_config(option.id, value, quiet=true)
     }
@@ -1304,9 +1369,13 @@ fn Chat::apply_preferences(self : Chat) -> Unit {
 fn Chat::status(self : Chat) -> (String, @scene.Rgba) {
   match self.phase {
     Preparing => ("正在创建 worktree…", text_subtle)
-    Starting => ("正在连接…", text_subtle)
+    Starting => (self.agent_spec.starting_text(self.slow_start), text_subtle)
     Ready => ("就绪", success)
-    Prompting => ("回复中…", accent)
+    Prompting =>
+      match self.retrying {
+        Some(note) => ("回复中…（\{note}）", warning)
+        None => ("回复中…", accent)
+      }
     Exited(code) => ("已退出（\{code}）", danger)
     Idle => ("未连接", text_subtle)
     Failed => ("出错", danger)
@@ -1420,7 +1489,7 @@ pub impl @ui.Render for Chat with fn render(self, window, cx) {
     .on_action(edit_cancel, cx.handler((this, _, cx) => this.cancel_edit(cx)))
     .child(transcript)
   if self.permission is Some(permission) {
-    root.child(permission_view(permission, cx)) |> ignore
+    root.child(permission_view(permission, self.cwd, cx)) |> ignore
   }
   root.child(self.composer(cx)).into_any()
 }
@@ -1442,11 +1511,17 @@ fn Chat::empty_state(self : Chat) -> @ui.Div {
 }
 
 ///|
-/// 审批卡：agent 请求权限时显示在输入框上方。
-fn permission_view(permission : Permission, cx : @ui.Context[Chat]) -> @ui.Div {
-  let buttons = @ui.div().flex_row().gap(8.0)
+/// 审批卡：agent 请求权限时显示在输入框上方。选项按 agent 给的名字和类别画：
+/// 允许一次是实心的，“以后都允许”类是描边的，拒绝类是灰的；选项多、名字长
+/// （Codex 的“以后不再询问这类命令”）时换行。标题下面列出要执行的命令、要改的
+/// 文件（相对 `cwd`）。
+fn permission_view(
+  permission : Permission,
+  cwd : String,
+  cx : @ui.Context[Chat],
+) -> @ui.Div {
+  let buttons = @ui.div().flex_row().flex_wrap().gap(8.0)
   for i, option in permission.options {
-    let allow = option.kind.has_prefix("allow")
     let button = @ui.div()
       .id("permission-\{i}")
       .px(12.0)
@@ -1457,28 +1532,76 @@ fn permission_view(permission : Permission, cx : @ui.Context[Chat]) -> @ui.Div {
       .cursor_pointer()
       .on_click(cx.listener((this, _, _, cx) => this.choose(option, cx)))
       .child(option.name)
-    if allow {
-      button.bg(accent).text_color(on_accent).hover(s => s.bg(accent_hover))
-      |> ignore
-    } else {
-      button
-      .bg(surface_hover)
-      .border(1.0)
-      .border_color(border_strong)
-      .hover(s => s.bg(border_strong))
-      |> ignore
+    match option.kind {
+      "allow_once" =>
+        button.bg(accent).text_color(on_accent).hover(s => s.bg(accent_hover))
+        |> ignore
+      kind if kind.has_prefix("allow") =>
+        button
+        .border(1.0)
+        .border_color(accent)
+        .text_color(accent)
+        .hover(s => s.bg(surface_hover))
+        |> ignore
+      _ =>
+        button
+        .bg(surface_hover)
+        .border(1.0)
+        .border_color(border_strong)
+        .hover(s => s.bg(border_strong))
+        |> ignore
     }
     buttons.child(button) |> ignore
   }
-  @ui.div()
-  .flex_none()
-  .w_full()
-  .max_w(content_width)
-  .self_center()
-  .px(24.0)
-  .pb(8.0)
-  .child(
-    @ui.div()
+  let meta = permission.meta
+  let details = @ui.div()
+    .flex_col()
+    .gap(2.0)
+    .text_size(12.0)
+    .line_height(18.0)
+    .text_color(text_muted)
+  if meta.command is Some(command) {
+    details.child(mono_block("$ \{command}").text_color(text_primary)) |> ignore
+  }
+  if meta.diffs.is_empty() {
+    for path in meta.paths {
+      details.child(
+        @ui.div()
+        .flex_row()
+        .items_center()
+        .gap(6.0)
+        .child(@icons.icon(File).size(12.0).text_color(text_subtle))
+        .child(
+          @ui.div()
+          .flex_1()
+          .min_w(0.0)
+          .truncate()
+          .child(display_path(cwd, path)),
+        ),
+      )
+      |> ignore
+    }
+  } else {
+    for diff in meta.diffs {
+      details.child(
+        @ui.div()
+        .flex_row()
+        .items_center()
+        .gap(6.0)
+        .child(@icons.icon(FileDiff).size(12.0).text_color(text_subtle))
+        .child(
+          @ui.div()
+          .flex_1()
+          .min_w(0.0)
+          .truncate()
+          .child(display_path(cwd, diff.path)),
+        )
+        .child(line_stats(diff.added, diff.removed)),
+      )
+      |> ignore
+    }
+  }
+  let card = @ui.div()
     .flex_col()
     .gap(10.0)
     .p(14.0)
@@ -1498,8 +1621,18 @@ fn permission_view(permission : Permission, cx : @ui.Context[Chat]) -> @ui.Div {
       .child("需要审批"),
     )
     .child(@ui.div().text_size(13.0).line_height(20.0).child(permission.title))
-    .child(buttons),
-  )
+  if !meta.diffs.is_empty() || !meta.paths.is_empty() || meta.command is Some(_) {
+    card.child(details) |> ignore
+  }
+  card.child(buttons) |> ignore
+  @ui.div()
+  .flex_none()
+  .w_full()
+  .max_w(content_width)
+  .self_center()
+  .px(24.0)
+  .pb(8.0)
+  .child(card)
 }
 
 ///|
