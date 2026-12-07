@@ -3,6 +3,9 @@
 // 选了某项、点外面、按 Esc 都会关闭，关闭后焦点回到触发元素。每次打开都重新
 // 构造菜单，菜单项可以随状态变化。
 //
+// 根是块级元素（和 gpui-kit 相同）：放在纵向容器里时占满一行，按钮也跟着占满；
+// 要按钮按内容定宽，把它放进 `flex_row()` 的容器里。
+//
 // 和 gpui-kit 的差异：触发元素不是任意元素，而是 `Button`（`Button::dropdown_menu`），
 // 或者用 `DropdownMenu::new` 自己画（拿到“是否打开”）。
 
@@ -181,7 +184,7 @@ pub impl @ui.RenderOnce for DropdownMenu with fn render(self, window, app) {
       menu.update(app, (view, cx) => view.dismiss(window, cx))
     }
   }
-  let root = @ui.div().id("dropdown-menu:" + self.id).flex().flex_none()
+  let root = @ui.div().id("dropdown-menu:" + self.id)
   if !self.disabled {
     root
     .on_mouse_down(Left, (_, window, app) => {

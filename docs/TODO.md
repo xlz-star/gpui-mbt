@@ -412,7 +412,7 @@ Windows / Linux / Web 留好接口，后续再接。
 - 和 gpui-kit 的差别
   - 图标上多了 `flex_none()`（accordion、select、combobox、spinner）：图标定尺寸，结果相同
   - button 的内容容器用 `w_full()`，gpui-kit 是 `size_full()`：换成 `size_full()` 时没有固定高度的“链接”“文字”按钮变高 12 px（见“其余待做”的百分比尺寸）
-  - `Popup`、`DropdownMenu` 的根多了 `.flex().flex_none()`（见“其余待做”）
+  - `Popup`、`DropdownMenu` 的根原先多了 `.flex().flex_none()`，已改回 gpui-kit 的块级 `div().id(id)`（GPUI 的 `div()` 默认 `Display::Block`，gpui-pre 0.3.15 `style.rs:774`）：放在纵向容器里时触发元素占满一行，和 gpui-kit 在 GPUI 下相同；展示页里嵌套弹出框的里层照 gpui-kit 的 story 放进横排。用 Taffy 0.15.0（gpui-pre 0.3.15 锁定的版本）跑同样的树核对过：块级容器放在 flex 行里宽度按内容、放在纵向容器里撑满，两种情况和 `ui` 的结果相同（`ui/layout_test.mbt`）
 
 ### Agent 聊天（`examples/agent_chat`）
 
@@ -579,7 +579,7 @@ P1：已完成。（@ 引用文件、/ 命令菜单、用量显示、Commit / Pu
 - 组件库还没有移植的（gpui-kit 有）：Sheet、Sidebar、Notification、Dock、Resizable、Tree、Form、完整的 Input（代码编辑、搜索、多种输入类型）、日期和时间选择、Command、Pagination、Breadcrumb、Avatar、Stepper、Carousel、Chart、Color Picker、Description List、Hover Card、Rating、Setting、Title Bar、Toolbar、Status Bar 等
 - 框架里 GPUI 有、这里还没有的：多键序列的按键绑定（如 `cmd-k cmd-s`）、绑定来源优先级和 `Unbind`；无障碍树
 - 布局：chicle 的百分比尺寸和 Taffy 对齐。折行的 flex 容器里，子项的百分比高度可能按整个容器而不是所在的行解析（button 内容容器因此没用 `size_full()`）；百分比尺寸放在尺寸按内容定的父节点里时，增量布局和整树重排结果不同（随机差分测试 17 处，改动前就有）
-- kit：`Popup`、`DropdownMenu` 的根按 gpui-kit 改回块级。gpui-kit 是 `div().id(id)`，GPUI 的 `div()` 默认 `Display::Block`（gpui-pre 0.3.15 `style.rs:774`），这里多了 `.flex().flex_none()`
+- 布局：块级容器里没有给 inset 的绝对定位子元素，Taffy 放在静态位置（前一个兄弟之后），`ui` 放在父元素原点：块级交给 chicle 时按纵向 flex 算，chicle 的 flex 按 `justify_content` 定这个位置（`compute_flexbox_absolute.mbt`）。`Positioner` 按父元素边界定位，弹出层不受影响
 
 暂不做（agent 聊天用不到）：多窗口、菜单、托盘；无障碍（AccessKit 平台适配）；Windows / Linux / Web 后端；完整的代码编辑器
 

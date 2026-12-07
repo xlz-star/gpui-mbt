@@ -204,17 +204,20 @@ fn OverlayDemo::popovers(
           "外层", "里面再开一个，点里面不会关掉外层。",
         ),
       )
+      // 弹出框的根是块级容器，会占满这一列；放进横排的容器里，触发元素按内容定宽
       .child(
-        @kit.Popover::new("nested-inner")
-        .anchor(LeftCenter)
-        .trigger(
-          @kit.Button::new("nested-inner-trigger")
-          .label("再打开一个")
-          .small(),
-        )
-        .content((_, _) => {
-          overlay_note("里层", "画在外层的范围之外。")
-        }),
+        overlay_row().child(
+          @kit.Popover::new("nested-inner")
+          .anchor(LeftCenter)
+          .trigger(
+            @kit.Button::new("nested-inner-trigger")
+            .label("再打开一个")
+            .small(),
+          )
+          .content((_, _) => {
+            overlay_note("里层", "画在外层的范围之外。")
+          }),
+        ),
       )
       .into_any()
     }),

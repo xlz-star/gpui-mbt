@@ -379,6 +379,168 @@ test "块级容器的子元素不随容器收缩，超出部分照常排在下�
 }
 
 ///|
+/// 弹出框、下拉菜单的根（gpui-kit 的 `Popup`）：块级容器，里面是触发元素、不占位的
+/// 绝对定位元素（量尺、弹层）。下面两个测试的期望值取自 taffy 0.15.0（GPUI 用的
+/// 版本）对同一棵树的块级布局。
+fn popup_root(trigger : @ui.Div) -> @ui.Div {
+  @ui.div()
+  .bg(color(1))
+  .child(trigger)
+  .child(@ui.div().absolute().w(0.0).h(0.0))
+  .child(@ui.div().absolute().top(0.0).left(0.0).size_full().bg(color(3)))
+  .child(@ui.div().absolute().bg(color(4)).child(@ui.div().w(80.0).h(40.0)))
+}
+
+///|
+/// 按钮：横向 flex，内边距 16 / 8，里面一个 30 × 14 的标签，所以是 62 × 30。
+fn popup_trigger() -> @ui.Div {
+  @ui.div()
+  .flex()
+  .items_center()
+  .justify_center()
+  .px(16.0)
+  .py(8.0)
+  .bg(color(2))
+  .child(@ui.div().w(30.0).h(14.0))
+}
+
+///|
+test "块级容器在 flex 行里：宽度是内容的最宽处，绝对定位的子元素不撑大它" {
+  let window = draw(
+    @ui.div()
+    .size_full()
+    .flex_row()
+    .child(popup_root(popup_trigger()))
+    .child(@ui.div().w(100.0).h(20.0).bg(color(5))),
+  )
+  // 宽度是触发元素的 62；高度是交叉轴，随这一行拉伸到 300
+  assert_eq(bounds_of(window, color(1)), {
+    x: 0.0,
+    y: 0.0,
+    width: 62.0,
+    height: 300.0,
+  })
+  // 触发元素占满根的内容宽度
+  assert_eq(bounds_of(window, color(2)), {
+    x: 0.0,
+    y: 0.0,
+    width: 62.0,
+    height: 30.0,
+  })
+  // 绝对定位的元素按根的边框盒量尺寸，不占位；80 × 40 的弹层不撑大根
+  assert_eq(bounds_of(window, color(3)), {
+    x: 0.0,
+    y: 0.0,
+    width: 62.0,
+    height: 300.0,
+  })
+  let layer = bounds_of(window, color(4))
+  assert_eq((layer.width, layer.height), (80.0, 40.0))
+  assert_eq(bounds_of(window, color(5)), {
+    x: 62.0,
+    y: 0.0,
+    width: 100.0,
+    height: 20.0,
+  })
+  // 不拉伸时高度就是内容的高度；靠终点边排也不改变宽度
+  let window = draw(
+    @ui.div()
+    .size_full()
+    .flex_row()
+    .items_start()
+    .justify_end()
+    .child(popup_root(popup_trigger()))
+    .child(@ui.div().w(300.0).h(20.0).bg(color(5))),
+  )
+  assert_eq(bounds_of(window, color(1)), {
+    x: 38.0,
+    y: 0.0,
+    width: 62.0,
+    height: 30.0,
+  })
+  let layer = bounds_of(window, color(4))
+  assert_eq((layer.width, layer.height), (80.0, 40.0))
+}
+
+///|
+test "块级容器在纵向 flex 里：占满一行，里面的子元素也占满" {
+  let window = draw(
+    @ui.div().size_full().flex_col().child(popup_root(popup_trigger())),
+  )
+  assert_eq(bounds_of(window, color(1)), {
+    x: 0.0,
+    y: 0.0,
+    width: 400.0,
+    height: 30.0,
+  })
+  assert_eq(bounds_of(window, color(2)), {
+    x: 0.0,
+    y: 0.0,
+    width: 400.0,
+    height: 30.0,
+  })
+  let layer = bounds_of(window, color(4))
+  assert_eq((layer.width, layer.height), (80.0, 40.0))
+  // 交叉轴不拉伸：根只有内容宽，居中；子元素照样占满根
+  let window = draw(
+    @ui.div()
+    .size_full()
+    .flex_col()
+    .items_center()
+    .child(popup_root(popup_trigger())),
+  )
+  assert_eq(bounds_of(window, color(1)), {
+    x: 169.0,
+    y: 0.0,
+    width: 62.0,
+    height: 30.0,
+  })
+  assert_eq(bounds_of(window, color(2)), {
+    x: 169.0,
+    y: 0.0,
+    width: 62.0,
+    height: 30.0,
+  })
+  // 父元素是块级容器、宽度按内容定（在 flex 行里）时也一样：根占满父元素
+  let window = draw(
+    @ui.div()
+    .size_full()
+    .flex_row()
+    .items_start()
+    .child(
+      @ui.div()
+      .bg(color(5))
+      .child(popup_root(popup_trigger()))
+      .child(@ui.div().w(100.0).h(20.0).bg(color(6))),
+    ),
+  )
+  assert_eq(bounds_of(window, color(5)), {
+    x: 0.0,
+    y: 0.0,
+    width: 100.0,
+    height: 50.0,
+  })
+  assert_eq(bounds_of(window, color(1)), {
+    x: 0.0,
+    y: 0.0,
+    width: 100.0,
+    height: 30.0,
+  })
+  assert_eq(bounds_of(window, color(2)), {
+    x: 0.0,
+    y: 0.0,
+    width: 100.0,
+    height: 30.0,
+  })
+  assert_eq(bounds_of(window, color(6)), {
+    x: 0.0,
+    y: 30.0,
+    width: 100.0,
+    height: 20.0,
+  })
+}
+
+///|
 test "文字：容器限宽时自动换行，父元素高度随行数增长" {
   let app = fonts()
   let content = "敏捷的棕色狐狸跳过了懒狗 The quick brown fox jumps over the lazy dog"

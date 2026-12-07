@@ -255,6 +255,9 @@ fn PopoverState::sync_open(
 /// 不带外观的触发元素加锚定弹层：触发元素放在一个容器里，弹层用 `Positioner`
 /// 按容器的边框盒定位，`deferred` 画在最上层（优先级 `popup_priority`），挡住
 /// 下面的鼠标。打开状态、交互、外观、动画都由调用方负责。
+///
+/// 容器是块级元素（和 gpui-kit 相同）：放在纵向容器里时占满一行，触发元素也
+/// 跟着占满；要触发元素按内容定宽，把它放进 `flex_row()` 的容器里。
 pub struct Popup {
   priv id : String
   priv trigger : @ui.AnyElement
@@ -343,7 +346,7 @@ pub impl @ui.IntoElement for Popup with fn into_any(self) {
 
 ///|
 pub impl @ui.RenderOnce for Popup with fn render(self, _window, app) {
-  let root = @ui.div().id(self.id).flex().flex_none().child(self.trigger)
+  let root = @ui.div().id(self.id).child(self.trigger)
   if self.content is Some(content) {
     // 从右到左时锚角的左右对调，弹层从触发元素的起始边挂出来
     let positioner = @ui.Positioner::anchored(
