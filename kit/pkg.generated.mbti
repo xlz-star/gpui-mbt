@@ -122,7 +122,7 @@ pub let tooltip_priority : Int32
 
 pub fn v_flex() -> @ui.Div
 
-pub fn v_virtual_list(@ui.Div, VirtualListHandle, Array[Float], (Int32, Int32) -> Array[@ui.AnyElement], on_measure? : (Int32, Array[Float]) -> Bool) -> @ui.AnyElement
+pub fn v_virtual_list(@ui.Div, VirtualListHandle, Array[Float], (Int32, Int32) -> Array[@ui.AnyElement], sizing? : ListSizingBehavior, item_to_measure_index? : Int32) -> @ui.AnyElement
 
 pub fn with_managed_tooltip(@ui.Div, String, @ui.Window, (@ui.Window, @ui.App) -> @ui.AnyElement, placement? : @ui.Placement, show_delay? : Double) -> @ui.Div
 
@@ -1130,6 +1130,11 @@ pub(all) struct ListSettings {
   mut active_highlight : Bool
 }
 pub fn ListSettings::global() -> Self
+
+pub(all) enum ListSizingBehavior {
+  Infer
+  Auto
+}
 
 pub struct ListState[D] {
   // private fields
@@ -2482,6 +2487,7 @@ pub fn VirtualListHandle::max_offset(Self) -> Float
 pub fn VirtualListHandle::new() -> Self
 pub fn VirtualListHandle::offset(Self) -> Float
 pub fn VirtualListHandle::scroll_to(Self, Float) -> Unit
+pub fn VirtualListHandle::scroll_to_bottom(Self) -> Unit
 pub fn VirtualListHandle::scroll_to_item(Self, Int32, ListScrollStrategy) -> Unit
 pub fn VirtualListHandle::viewport_height(Self) -> Float
 

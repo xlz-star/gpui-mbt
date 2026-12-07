@@ -1,15 +1,19 @@
+// 等高行的虚拟列表（与 GPUI 的 `uniform_list` 相同）。
+//
+// 列表在外层布局里只有一个节点：高度按全部行算（测量叶子，行数和行高不变时
+// 不再测量），没有子节点。预绘制时按自己的位置和滚动偏移算出看得见的行，只
+// 构建这些行，各自单独布局（`layout_as_root`，布局树按行号保留在滚动句柄里），
+// 放到“内容顶边 + 行号 x 行高 - 滚动偏移”处，容器的裁剪区域把露出去的部分
+// 裁掉。滚动只改预绘制时的位置，不改任何布局样式：外层的布局树不因滚动重新
+// 计算，滚动后还看得见的行沿用自己的布局，只有新露出来的行要布局。
+
 ///|
-/// 等高行的虚拟列表，见 `uniform_list`。
+/// 等高行的虚拟列表，见 `uniform_list`。行由容器的 `LazyChildren` 在预绘制时
+/// 构建。
 priv struct UniformList {
   container : Div
-  scroll : ScrollHandle
   item_count : Int32
   item_height : Float
-  render : (Int32, Int32) -> Array[AnyElement]
-  /// 本帧构建了哪些行 [start, end)
-  mut rendered : (Int32, Int32)
-  /// 装着行的块，prepaint 时据此找到行的位置
-  mut rows : AnyElement?
 }
 
 ///|
@@ -31,57 +35,34 @@ fn rows_in(
 
 ///|
 impl Element for UniformList with fn request_layout(self, window) {
-  let style = self.container.style
-  let view_top = self.scroll.rows_view_top.unwrap_or(
-    -(style.border_widths.top + style.padding.top),
+  let container = self.container
+  container.check_id()
+  let style = container.style
+  let inset_x = style.padding.left +
+    style.padding.right +
+    style.border_widths.left +
+    style.border_widths.right
+  let height = Float::from_int(self.item_count) * self.item_height
+  // 内容高度是全部行的高度；宽度不看行的内容，由父元素（拉伸）或样式定，
+  // 都没有时撑满确定的可用宽度
+  container.layout_id = window.request_measured_layout(
+    style,
+    (known_width, _, available_width, _) => {
+      let width = match (known_width, available_width) {
+        (Some(w), _) => w
+        (None, Definite(w)) => (w - inset_x).max(0.0)
+        _ => 0.0
+      }
+      (width, height)
+    },
+    key="uniform_list \{self.item_count} \{self.item_height}",
   )
-  let top = self.scroll.offset + view_top
-  // 可视区域不会比窗口高：按窗口高度构建，窗口变大时也不缺行
-  let (_, window_height, _) = window.last_frame
-  let (start, end) = rows_in(
-    top,
-    top + window_height,
-    self.item_count,
-    self.item_height,
-  )
-  self.rendered = (start, end)
-  // 前面跳过的行用上内边距占位，总高度撑出滚动范围
-  let rows = div()
-    .flex_none()
-    .h(Float::from_int(self.item_count) * self.item_height)
-    .pt(Float::from_int(start) * self.item_height)
-  if start < end {
-    for item in (self.render)(start, end) {
-      rows.child(div().flex_none().h(self.item_height).child(item)) |> ignore
-    }
-  }
-  let rows = rows.into_any()
-  self.rows = Some(rows)
-  self.container.child(rows) |> ignore
-  Element::request_layout(self.container, window)
+  container.layout_id
 }
 
 ///|
 impl Element for UniformList with fn prepaint(self, bounds, window) {
   Element::prepaint(self.container, bounds, window)
-  guard self.rows is Some(rows) else { return }
-  let visible = window.content_mask().bounds.intersect(bounds)
-  if visible.is_empty() {
-    return
-  }
-  // 实际可视区域在行内容里的范围。滚动偏移刚被收回、行前面的子元素或外层
-  // 裁剪改变了行的位置时，构建的行可能没盖住它：记下位置，马上补画一帧
-  let top = visible.y - rows.bounds().y
-  self.scroll.rows_view_top = Some(top - self.scroll.offset)
-  let (start, end) = rows_in(
-    top,
-    top + visible.height,
-    self.item_count,
-    self.item_height,
-  )
-  if start < end && (start < self.rendered.0 || end > self.rendered.1) {
-    window.redraw_view(window.current_view)
-  }
 }
 
 ///|
@@ -92,11 +73,12 @@ impl Element for UniformList with fn paint(self, bounds, window) {
 ///|
 /// 把 `container` 变成纵向滚动的虚拟列表（与 GPUI 的 `uniform_list` 相同）：
 /// 一共 `item_count` 行，每行高 `item_height` 逻辑像素，每帧只调用
-/// `render(start, end)` 构建滚到可见范围里的行 [start, end)。滚动位置存在
-/// `scroll` 里。
+/// `render(start, end)` 构建看得见的行 [start, end)。滚动位置存在 `scroll` 里。
 ///
-/// 每行放进一个 `item_height` 高的块里，行之间没有间距（需要的话算进行高）。
-/// 行接在 `container` 已有的子元素后面，`container` 保持默认的块级或纵向 flex。
+/// `container` 里只放行，不能有别的子元素（需要的话放在列表外面）。列表的
+/// 高度按全部行算（可以用 `h`、`max_h`、`flex_1` 等限制），宽度不看行的内容。
+/// 每行单独布局在宽为内容宽度（容器去掉边框和内边距）、高为 `item_height` 的
+/// 块里，行之间没有间距（需要的话算进行高）。
 ///
 /// 例：`div().flex_1() |> uniform_list(scroll, 10000, 32.0, (start, end) => Array::makei(end - start, i => row(start + i)))`
 pub fn[E : IntoElement] uniform_list(
@@ -107,13 +89,63 @@ pub fn[E : IntoElement] uniform_list(
   render : (Int32, Int32) -> Array[E],
 ) -> AnyElement {
   guard item_height > 0.0 else { abort("uniform_list 的行高必须大于 0") }
-  AnyElement::new(UniformList::{
-    container: container.overflow_y_scroll(scroll),
-    scroll,
-    item_count,
-    item_height,
-    render: (start, end) => render(start, end).map(e => e.into_any()),
-    rendered: (0, 0),
-    rows: None,
-  })
+  let container = container.overflow_y_scroll(scroll)
+  let border = container.style.border_widths
+  let padding = container.style.padding
+  container.lazy_children(
+    border.top + padding.top + Float::from_int(item_count) * item_height,
+    (bounds, offset_x, offset_y, window) => {
+      // 行排在边框和内边距以内；第 0 行顶边在 `top`
+      let left = bounds.x + border.left + padding.left - offset_x
+      let top = bounds.y + border.top + padding.top - offset_y
+      let width = (bounds.width -
+      border.left -
+      border.right -
+      padding.left -
+      padding.right).max(0.0)
+      // 看得见的行：当前的裁剪区域（容器自己的裁剪和外层的交集）碰到的行
+      let visible = window.content_mask().bounds
+      if visible.is_empty() {
+        return []
+      }
+      let (start, end) = rows_in(
+        visible.y - top,
+        visible.bottom() - top,
+        item_count,
+        item_height,
+      )
+      if start >= end {
+        return []
+      }
+      let roots = match scroll.rows {
+        Some(roots) => roots
+        None => {
+          let roots = LayoutRoots::new()
+          scroll.rows = Some(roots)
+          roots
+        }
+      }
+      let rows = []
+      for i, row in render(start, end) {
+        let index = start + i
+        let row = row.into_any()
+        row.layout_as_root(
+          roots.root(index, window),
+          Definite(width),
+          Definite(item_height),
+          window,
+        )
+        |> ignore
+        row.prepaint_at(
+          left,
+          top + Float::from_int(index) * item_height,
+          window,
+        )
+        rows.push(row)
+      }
+      rows
+    },
+  )
+  |> ignore
+  AnyElement::new(UniformList::{ container, item_count, item_height, })
 }

@@ -34,20 +34,13 @@ fn RowEntry::index(self : RowEntry) -> IndexPath {
 }
 
 ///|
-/// 三种项的高度（逻辑像素）。虚拟列表构建出一项后量到真实高度，再回写这里；
-/// 没量到的项按同类的高度估计。
-#derive(Eq)
+/// 三种项的高度（逻辑像素）：构建列表时单独布局一个样本行、第 0 个分区头和第 0
+/// 个分区尾量出来，同类的项都按它算。委托不画分区头、尾时按 0 算。
+#derive(Eq, Default)
 priv struct MeasuredEntrySize {
   item : Float
   section_header : Float
   section_footer : Float
-}
-
-///|
-/// 还没量过时的估计：一行按 `text_base` 的行高加上下内边距。分区头、尾的
-/// 默认实现不画东西，按 0 算。
-fn MeasuredEntrySize::initial() -> MeasuredEntrySize {
-  { item: 32.0, section_header: 0.0, section_footer: 0.0, }
 }
 
 ///|
@@ -69,7 +62,7 @@ fn RowsCache::new() -> RowsCache {
     items_count: 0,
     sections: [],
     entries_sizes: [],
-    measured: MeasuredEntrySize::initial(),
+    measured: Default::default(),
   }
 }
 

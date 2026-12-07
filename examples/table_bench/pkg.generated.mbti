@@ -1,0 +1,15 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "xlz-star/gpui-mbt/examples/table_bench"
+
+// Values
+
+// Errors
+
+// Types and methods
+type Host
+
+type Rows
+
+// Type aliases
+
+// Traits

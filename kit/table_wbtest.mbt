@@ -202,14 +202,14 @@ test "橡皮筋：滚过头时 scroll_bounce 开着就记下过头的量，反�
   on.update(app, (table, cx) => {
     table.on_scroll_wheel(wheel(100.0), window, cx) |> ignore
   })
-  assert_eq(on.read(app).scroll_y, 0.0)
+  assert_eq(on.read(app).scroll_y(), 0.0)
   assert_true((on.read(app).overscroll - 30.0).abs() < 0.01)
   // 反方向滚动：先把橡皮筋收回来
   on.update(app, (table, cx) => {
     table.on_scroll_wheel(wheel(-10.0), window, cx) |> ignore
   })
   assert_eq(on.read(app).overscroll, 0.0)
-  assert_eq(on.read(app).scroll_y, 10.0)
+  assert_eq(on.read(app).scroll_y(), 10.0)
   let off = make(false)
   off.update(app, (table, cx) => {
     table.on_scroll_wheel(wheel(100.0), window, cx) |> ignore

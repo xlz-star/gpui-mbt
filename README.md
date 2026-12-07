@@ -905,6 +905,8 @@ impl @ui.Render for Logs with fn render(self, _window, _cx) {
 }
 ```
 
+容器里只放行，别的子元素放在列表外面。列表只占一个布局节点，滚动时在预绘制阶段挪动行的位置，不会引起重新布局。
+
 **高度不一的条目用 `list`**。它按列表的宽度逐项测量高度，高度不用事先知道，也可以随时变化：
 
 ```moonbit
@@ -1493,6 +1495,8 @@ fn palette() -> @ui.Div {
 
 元素本身是可变对象，阶段之间要传递的状态直接存在字段里。框架里的 `uniform_list`、`list`、`StyledText` 都是这样实现的，源码在 `ui/` 下，可以参考。
 
+**单独布局一棵子树**（与 GPUI 的 `layout_as_root` 相同）：在 `prepaint` 里对子元素调用 `AnyElement::layout_as_root(root, 宽, 高, window)`，再 `prepaint_at` 把它放到任意位置。这棵子树用 `root`（`LayoutRoot`）里自己的布局树，跨帧保留，内容没变时不重新计算，也不进外层的布局树，所以挪动它的位置不会引起外层重新布局。`LayoutRoots[K]` 按键（比如行号）保存一组，某一帧没用到的会被清掉。虚拟列表的行就是这样排的：`Div::lazy_children` 让容器只占一个布局节点，在预绘制时才构建看得见的子元素，各自单独布局。
+
 ### 14. 测试与离屏渲染
 
 `Window::new(app)` 创建的窗口不接平台层，照样能布局、绘制、分发事件，所以界面逻辑可以直接写成单元测试。教程里的结构体都是包内私有的，测试要写在同一个包的白盒测试文件（`*_wbtest.mbt`）里：
@@ -1778,11 +1782,13 @@ fn file_actions() -> @ui.Div {
 | agent_chat 有 100 轮对话时重画一帧 | 0.30 ms |
 | agent_chat 有 100 轮对话时的内存（活动监视器里的“内存”） | 30 MB |
 | 纯 MoonBit 文字塑形 | 约 5 µs / 字形，排版结果有两级缓存 |
+| 一万行、30 列的数据表格滚动一帧（每帧滚 2–40 像素） | 1.3–1.7 ms，和不滚动时整页重画（1.2 ms）相近 |
 
 写界面时的几条建议：
 
 - `render` 里不做 I/O 和重计算。需要的数据先算好，存在状态里。
 - 条目多时用 `uniform_list` 或 `list`。
+- 滚动偏移、拖动中的位置这类每帧都变的量，在 `prepaint` 里用 `prepaint_at` 加上，不要写进布局样式（`top`、`left`、`margin`）：布局样式一变，所在的整棵布局树都要重新计算。
 - 大块、不常变的子树用 `cached_view`；动画不要放进大块的缓存视图里。
 - 状态变了只对相关的实体 `notify`，不要靠刷新整个窗口。
 - 测性能用 `--release`。设置环境变量 `GPUI_MBT_TRACE_LATENCY=1`，程序会每 30 帧输入打印一次从输入到上屏的延迟统计。
@@ -1819,7 +1825,7 @@ fn file_actions() -> @ui.Div {
 | `kit_window` | 组件库展示页：八页演示，标题栏中间的标签栏切换，右上角切换浅色、深色主题 | `moon run examples/kit_window --target native` |
 | `snapshot` | 离屏渲染一个视图并写成 BMP；`motion` 用假时钟画出动画进行到某一毫秒的样子；`kit`、`kit-dark`（加 `-rtl` 从右往左）是组件库展示页，`kit/7` 截第 7 页的整页，`kit-interact` 经由真实输入打开弹出框、显示提示气泡和焦点环 | `moon run examples/snapshot --target native -- out.bmp 2 todo` |
 | `agent_chat` | 完整的应用：和 ACP agent 对话的桌面客户端，详见下文 | `moon run examples/agent_chat --target native -- [目录...]` |
-| `frame_bench`、`text_bench`、`highlight_bench` | 每帧重建、文字排版和语法高亮的基准测试 | `moon run examples/frame_bench --target native --release` |
+| `frame_bench`、`text_bench`、`highlight_bench`、`table_bench` | 每帧重建、文字排版、语法高亮和表格滚动的基准测试 | `moon run examples/frame_bench --target native --release` |
 
 `examples/showcase` 是 `hello_window`、`counter`、`todo` 共用的视图代码，读起来比 agent_chat 简单，适合作为第一份参考。
 

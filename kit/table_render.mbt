@@ -1,7 +1,13 @@
 // 数据表格的绘制，移植自 gpui-kit 的 `table/state.rs` 里的 `render_*`（Apache-2.0）。
-// 每一帧只构建看得见的行和列：纵向按滚动偏移取行，横向按滚动偏移取列，
-// 单元格都是绝对定位在所在区域里的。区域从左到右是：行首列、左固定列、
-// 横向滚动区域（裁剪）、右固定列；表头在上，冻结行在表头下面，表体在最下面。
+// 区域从左到右是：行首列、左固定列、横向滚动区域（裁剪）、右固定列；表头在上，
+// 冻结行在表头下面，表体在最下面。
+//
+// 滚动只改预绘制时的位置，不改任何布局样式（与 gpui-kit 相同）：表体是虚拟列表
+// （`uniform_list`），每行单独布局，纵向偏移在预绘制时加上；每行横向滚动的单元格
+// 在外层布局里只是一个节点（`TableRowCells`），预绘制时才构建看得见的列，每格
+// 单独布局，放到列的位置减去横向偏移处。表头的横向滚动区域是真的滚动容器，叶子
+// 列同样单独布局。滚动时外层的布局树不变，还看得见的行和格子沿用自己的布局，
+// 只有新露出来的要布局。
 
 ///|
 /// 调宽手柄在列边界两侧各伸出的抓取范围：两侧一样宽，边界在正中。
@@ -48,6 +54,213 @@ impl @ui.Element for TableProbe with fn paint(self, _bounds, window) {
 
 ///|
 impl @ui.IntoElement for TableProbe with fn into_any(self) {
+  @ui.AnyElement::new(self)
+}
+
+///|
+/// 一行里横向滚动的单元格（gpui-kit 的 `TableRowCells`）。在外层布局里只是一个
+/// 撑满所在区域、没有子节点的节点，行的布局树因此不随横向滚动变化。预绘制时才
+/// 构建看得见的列，每格单独布局在列宽 x 行高里（布局树按 (行, 列) 存在表格状态
+/// 里，跨帧沿用），放到列的位置减去横向偏移处；预绘制时裁到自己的范围，绘制时
+/// 由外面的滚动区域裁剪。
+///
+/// 表头的叶子列也用它（`row` 为 `None`）：表头的横向滚动区域是真的滚动容器，
+/// 偏移已经由容器加上，这里按表头的范围（右边多画 200 像素）取列，不裁剪。
+priv struct TableRowCells[D] {
+  table : @ui.Entity[TableState[D]]
+  /// 数据行的行号；表头的叶子列为 `None`
+  row : Int32?
+  /// 横向滚动的列（绝对下标，半开区间）
+  scrollable : (Int32, Int32)
+  /// 本帧构建并预绘制过的格子
+  items : Array[@ui.AnyElement]
+}
+
+///|
+fn[D] TableRowCells::new(
+  table : @ui.Entity[TableState[D]],
+  row : Int32?,
+  scrollable : (Int32, Int32),
+) -> TableRowCells[D] {
+  { table, row, scrollable, items: [], }
+}
+
+///|
+impl[D : TableDelegate] @ui.Element for TableRowCells[D] with fn request_layout(
+  _self,
+  window,
+) {
+  let style = @ui.Style::new()
+  style.width = @ui.Length::Fraction(1.0)
+  style.height = @ui.Length::Fraction(1.0)
+  window.request_layout(style, [])
+}
+
+///|
+impl[D : TableDelegate] @ui.Element for TableRowCells[D] with fn prepaint(
+  self,
+  bounds,
+  window,
+) {
+  let pending : Array[(@ui.AnyElement, @ui.LayoutRoot, Float, Float)] = []
+  let mut scroll_x : Float = 0.0
+  // 在表格的更新里构建格子；布局和预绘制放在更新之外，里面的元素可以读表格状态
+  self.table.update(window.app(), (table, cx) => {
+    let (scrollable, (start, end)) = match self.row {
+      Some(_) => {
+        let cols = table.visible_body_cols(self.scrollable, window, cx)
+        scroll_x = cols.scroll_x
+        (cols.scrollable, cols.visible)
+      }
+      None =>
+        (
+          self.scrollable,
+          table_header_col_range(
+            table.col_origins,
+            self.scrollable,
+            table.scroll_x(),
+            table.viewport_width(window),
+          ),
+        )
+    }
+    let base = table.col_origins[scrollable.0]
+    for col_ix in start..<end {
+      let width = table.col_groups[col_ix].width
+      let x = table.col_origins[col_ix] - base
+      match self.row {
+        Some(row_ix) =>
+          pending.push(
+            (
+              table.render_scrollable_cell(row_ix, col_ix, window, cx),
+              table.cell_roots.root((row_ix, col_ix), window),
+              x,
+              width,
+            ),
+          )
+        None =>
+          pending.push(
+            (
+              table.render_th(col_ix, @ui.div().w(width).h_full(), window, cx),
+              table.head_roots.root(col_ix, window),
+              x,
+              width,
+            ),
+          )
+      }
+    }
+  })
+  let place = () => {
+    for item in pending {
+      let (cell, root, x, width) = item
+      cell.layout_as_root(
+        root,
+        Definite(width),
+        Definite(bounds.height),
+        window,
+      )
+      |> ignore
+      cell.prepaint_at(bounds.x + x - scroll_x, bounds.y, window)
+      self.items.push(cell)
+    }
+  }
+  if self.row is Some(_) {
+    window.with_content_mask(bounds, place)
+  } else {
+    place()
+  }
+}
+
+///|
+impl[D : TableDelegate] @ui.Element for TableRowCells[D] with fn paint(
+  self,
+  _bounds,
+  window,
+) {
+  for item in self.items {
+    item.paint(window)
+  }
+}
+
+///|
+impl[D : TableDelegate] @ui.IntoElement for TableRowCells[D] with fn into_any(
+  self,
+) {
+  @ui.AnyElement::new(self)
+}
+
+///|
+/// 表体滚过头时的橡皮筋位移（gpui-kit 的 `ScrollBounce`）：布局上撑满所在区域，
+/// 预绘制时把里面的虚拟列表挪开 `offset`（正的往下），裁掉挪出去的部分。位移只
+/// 在预绘制时加上，不改布局样式。
+priv struct TableScrollBounce {
+  offset : Float
+  child : @ui.AnyElement
+}
+
+///|
+impl @ui.Element for TableScrollBounce with fn request_layout(self, window) {
+  let style = @ui.Style::new()
+  style.width = @ui.Length::Fraction(1.0)
+  style.height = @ui.Length::Fraction(1.0)
+  window.request_layout(style, [self.child.request_layout(window)])
+}
+
+///|
+impl @ui.Element for TableScrollBounce with fn prepaint(self, bounds, window) {
+  window.with_content_mask(bounds, () => {
+    self.child.prepaint_at(bounds.x, bounds.y + self.offset, window)
+  })
+}
+
+///|
+impl @ui.Element for TableScrollBounce with fn paint(self, _bounds, window) {
+  self.child.paint(window)
+}
+
+///|
+impl @ui.IntoElement for TableScrollBounce with fn into_any(self) {
+  @ui.AnyElement::new(self)
+}
+
+///|
+/// 表格自己的滚轮：盖在表格上，在横向的 `ScrollableMask` 之后登记，捕获阶段处理，
+/// 抢在表体的虚拟列表（它自己也处理滚轮，但不看 Shift，也没有橡皮筋）之前。
+/// `on_wheel` 返回要不要拦住事件。
+priv struct TableWheel {
+  on_wheel : (@ui.ScrollWheelEvent, @ui.Window, @ui.App) -> Bool
+  mut hitbox : @ui.HitboxId?
+}
+
+///|
+impl @ui.Element for TableWheel with fn request_layout(_self, window) {
+  let style = @ui.Style::new()
+  style.position = Absolute
+  style.inset = @ui.Sides::all(Px(0.0))
+  window.request_layout(style, [])
+}
+
+///|
+/// 不挡住下面元素的命中区域：只用来判断鼠标在不在表格上、有没有被别的元素盖住。
+impl @ui.Element for TableWheel with fn prepaint(self, bounds, window) {
+  self.hitbox = Some(window.insert_hitbox(bounds))
+}
+
+///|
+impl @ui.Element for TableWheel with fn paint(self, _bounds, window) {
+  guard self.hitbox is Some(hitbox) else { return }
+  let on_wheel = self.on_wheel
+  window.on_mouse_event((event, phase, window, app) => {
+    if phase is Capture &&
+      event is ScrollWheel(e) &&
+      window.is_hovered(hitbox) &&
+      on_wheel(e, window, app) {
+      window.stop_propagation()
+    }
+  })
+}
+
+///|
+impl @ui.IntoElement for TableWheel with fn into_any(self) {
   @ui.AnyElement::new(self)
 }
 
@@ -424,18 +637,18 @@ fn[D : TableDelegate] TableState::on_col_drop(
 }
 
 ///|
-/// 一列的表头：单元格（列名和排序图标）、两侧的调宽手柄、拖动列时的插入指示。
+/// 一列的表头：单元格（列名和排序图标）、两侧的调宽手柄、拖动列时的插入指示，
+/// 放在列宽的 `wrapper` 里（固定列是绝对定位的格子，滚动列是单独布局的根）。
 fn[D : TableDelegate] TableState::render_th(
   self : TableState[D],
   col_ix : Int32,
-  x : Float,
+  wrapper : @ui.Div,
   window : @ui.Window,
   cx : @ui.Context[TableState[D]],
 ) -> @ui.AnyElement {
   let theme = Theme::global()
   let group = self.col_groups[col_ix]
   let movable = self.col_movable && group.column.movable
-  let wrapper = table_slot(x, group.width)
   if self.delegate.th_bg(col_ix, cx.app()) is Some(background) {
     wrapper.bg(background) |> ignore
   }
@@ -524,13 +737,14 @@ fn[D : TableDelegate] TableState::render_th(
 
 ///|
 /// 表头的一个区域（左固定、横向滚动、右固定）里的各行：分组表头行在上，叶子
-/// 表头行在最下。`cols` 是这个区域管的列；横向滚动区域只画 `visible` 里的列，
-/// 并减去滚动偏移。
+/// 表头行在最下。`cols` 是这个区域管的列，格子按区域里的内容坐标摆。横向滚动
+/// 区域的叶子行是一个 `TableRowCells`：只在预绘制时构建看得见的列，各自单独
+/// 布局，滚动经过列边界时外层的布局树不变（gpui-kit 在这里用左右两个占位元素
+/// 只画看得见的列）。
 fn[D : TableDelegate] TableState::render_header_rows(
   self : TableState[D],
   cols : (Int32, Int32),
   scrolls : Bool,
-  visible : (Int32, Int32),
   window : @ui.Window,
   cx : @ui.Context[TableState[D]],
 ) -> Array[@ui.AnyElement] {
@@ -539,37 +753,39 @@ fn[D : TableDelegate] TableState::render_header_rows(
   let base = self.col_origins[from]
   let rows = []
   let layout = self.header_layout
-  for cells in layout {
+  for row_ix, cells in layout {
     let row = @ui.div()
       .w_full()
       .h(self.header_row_height())
       .flex_none()
       .border_b(1.0)
       .border_color(theme.colors.border)
-    for cell in cells {
-      if cell.start_leaf_col_ix < from || cell.start_leaf_col_ix >= to {
-        continue
-      }
-      let x = self.col_origins[cell.start_leaf_col_ix] - base
-      if cell.is_leaf {
-        guard cell.leaf_col_ix is Some(ix) else { continue }
-        if scrolls && (ix < visible.0 || ix >= visible.1) {
+    if scrolls && row_ix + 1 == layout.length() {
+      row.child(TableRowCells::new(cx.entity(), None, cols)) |> ignore
+    } else {
+      for cell in cells {
+        if cell.start_leaf_col_ix < from || cell.start_leaf_col_ix >= to {
           continue
         }
-        row.child(self.render_th(ix, x, window, cx)) |> ignore
-      } else {
-        row.child(
-          table_slot(x, cell.width).child(
-            self.delegate.render_group_th(
-              cell.label,
-              cell.col_span,
-              cell.width,
-              window,
-              cx,
+        let x = self.col_origins[cell.start_leaf_col_ix] - base
+        if cell.is_leaf {
+          guard cell.leaf_col_ix is Some(ix) else { continue }
+          let slot = table_slot(x, self.col_groups[ix].width)
+          row.child(self.render_th(ix, slot, window, cx)) |> ignore
+        } else {
+          row.child(
+            table_slot(x, cell.width).child(
+              self.delegate.render_group_th(
+                cell.label,
+                cell.col_span,
+                cell.width,
+                window,
+                cx,
+              ),
             ),
-          ),
-        )
-        |> ignore
+          )
+          |> ignore
+        }
       }
     }
     if scrolls {
@@ -596,12 +812,6 @@ fn[D : TableDelegate] TableState::render_table_header(
   let theme = Theme::global()
   let (left_end, right_start) = self.scrollable_cols()
   let total = self.col_groups.length()
-  let visible = table_header_col_range(
-    self.col_origins,
-    (left_end, right_start),
-    self.scroll_x(),
-    self.viewport_width(window),
-  )
   let header = self.delegate.render_header(window, cx).id("header")
   let style = header.style()
   header.flex().flex_row().items_stretch().flex_none() |> ignore
@@ -640,9 +850,7 @@ fn[D : TableDelegate] TableState::render_table_header(
       .h_full()
       .flex()
       .flex_col()
-      .children(
-        self.render_header_rows((0, left_end), false, (0, 0), window, cx),
-      )
+      .children(self.render_header_rows((0, left_end), false, window, cx))
     if self.render_fixed_cols_border(Left) is Some(line) {
       region.child(line) |> ignore
     }
@@ -660,13 +868,7 @@ fn[D : TableDelegate] TableState::render_table_header(
     .flex()
     .flex_col()
     .children(
-      self.render_header_rows(
-        (left_end, right_start),
-        true,
-        visible,
-        window,
-        cx,
-      ),
+      self.render_header_rows((left_end, right_start), true, window, cx),
     )
   // 只画看得见的列，内容的总宽度由一个不占位置的元素撑出来
   scroller.child(
@@ -687,7 +889,7 @@ fn[D : TableDelegate] TableState::render_table_header(
       .flex()
       .flex_col()
       .children(
-        self.render_header_rows((right_start, total), false, (0, 0), window, cx),
+        self.render_header_rows((right_start, total), false, window, cx),
       )
     if self.render_fixed_cols_border(Right) is Some(line) {
       region.child(line) |> ignore
@@ -698,12 +900,13 @@ fn[D : TableDelegate] TableState::render_table_header(
 }
 
 ///|
-/// 数据单元格：选中、右键标记，单元格选择模式下的点击、右键。
+/// 数据单元格，放在列宽的 `wrap` 里（固定列是绝对定位的格子，滚动列是单独布局
+/// 的根）：选中、右键标记，单元格选择模式下的点击、右键。
 fn[D : TableDelegate] TableState::render_body_cell(
   self : TableState[D],
   row_ix : Int32,
   col_ix : Int32,
-  x : Float,
+  wrap : @ui.Div,
   window : @ui.Window,
   cx : @ui.Context[TableState[D]],
 ) -> @ui.AnyElement {
@@ -711,7 +914,6 @@ fn[D : TableDelegate] TableState::render_body_cell(
   let group = self.col_groups[col_ix]
   let is_cell_selected = self.selected_cell() == Some((row_ix, col_ix))
   let is_cell_right_clicked = self.right_clicked_cell == Some((row_ix, col_ix))
-  let wrap = table_slot(x, group.width)
   // 列选择模式下被选中的列整列着色；`selected_col` 在别的模式下是 `None`，
   // 选中单元格时不会把它所在的列也染上
   if self.col_selectable &&
@@ -768,6 +970,20 @@ fn[D : TableDelegate] TableState::render_body_cell(
 }
 
 ///|
+/// 横向滚动区域里的一个数据单元格（gpui-kit 的 `render_scrollable_cell`）：由
+/// `TableRowCells` 在预绘制时构建，单独布局在列宽 x 行高里。
+fn[D : TableDelegate] TableState::render_scrollable_cell(
+  self : TableState[D],
+  row_ix : Int32,
+  col_ix : Int32,
+  window : @ui.Window,
+  cx : @ui.Context[TableState[D]],
+) -> @ui.AnyElement {
+  let wrap = @ui.div().w(self.col_groups[col_ix].width).h_full()
+  self.render_body_cell(row_ix, col_ix, wrap, window, cx)
+}
+
+///|
 /// 固定列区域里一行的单元格。
 fn[D : TableDelegate] TableState::render_fixed_cells(
   self : TableState[D],
@@ -781,15 +997,11 @@ fn[D : TableDelegate] TableState::render_fixed_cells(
   let base = self.col_origins[from]
   let region = @ui.div().flex_none().w(self.col_origins[to] - base).h_full()
   for col_ix in from..<to {
-    region.child(
-      self.render_body_cell(
-        row_ix,
-        col_ix,
-        self.col_origins[col_ix] - base,
-        window,
-        cx,
-      ),
+    let slot = table_slot(
+      self.col_origins[col_ix] - base,
+      self.col_groups[col_ix].width,
     )
+    region.child(self.render_body_cell(row_ix, col_ix, slot, window, cx))
     |> ignore
   }
   if self.render_fixed_cols_border(side) is Some(line) {
@@ -805,7 +1017,6 @@ fn[D : TableDelegate] TableState::render_table_row(
   row_ix : Int32,
   rows_count : Int32,
   is_filled : Bool,
-  visible : (Int32, Int32),
   window : @ui.Window,
   cx : @ui.Context[TableState[D]],
 ) -> @ui.AnyElement {
@@ -877,29 +1088,20 @@ fn[D : TableDelegate] TableState::render_table_row(
     tr.child(self.render_fixed_cells(row_ix, (0, left_end), Left, window, cx))
     |> ignore
   }
-  // 横向滚动的区域：只画看得见的列，位置减去滚动偏移
-  let viewport = @ui.div().flex_1().min_w(0.0).h_full().overflow_hidden()
-  let base = self.col_origins[left_end]
-  for col_ix in visible.0..<visible.1 {
-    viewport.child(
-      self.render_body_cell(
-        row_ix,
-        col_ix,
-        self.col_origins[col_ix] - base - self.scroll_x(),
-        window,
-        cx,
-      ),
+  // 横向滚动的区域：看得见的列由 `TableRowCells` 在预绘制时构建、减去滚动偏移，
+  // 最后的空白列贴在区域的右边
+  tr.child(
+    h_flex()
+    .flex_1()
+    .min_w(0.0)
+    .h_full()
+    .overflow_hidden()
+    .child(
+      TableRowCells::new(cx.entity(), Some(row_ix), (left_end, right_start)),
     )
-    |> ignore
-  }
-  viewport.child(
-    table_slot(
-      self.col_origins[right_start] - base - self.scroll_x(),
-      self.delegate.last_empty_col_width(),
-    ).child(self.delegate.render_last_empty_col(window, cx)),
+    .child(self.delegate.render_last_empty_col(window, cx)),
   )
   |> ignore
-  tr.child(viewport) |> ignore
   if right_start < total {
     tr.child(
       self.render_fixed_cells(row_ix, (right_start, total), Right, window, cx),
@@ -1000,7 +1202,7 @@ fn[D : TableDelegate] TableState::render_scrollbar(
     None => ScrollbarMode::Scrolling
   }
   let state = if vertical { self.v_scrollbar } else { self.h_scrollbar }
-  let offset = if vertical { self.scroll_y } else { self.scroll_x() }
+  let offset = if vertical { self.scroll_y() } else { self.scroll_x() }
   let name = if vertical { "table-vscroll" } else { "table-hscroll" }
   if offset != state.last_offset {
     state.last_offset = offset
@@ -1093,7 +1295,7 @@ fn[D : TableDelegate] TableState::render_scrollbar(
     set_offset: (value, _, app) => {
       state.last_scroll_time = Some(app.now())
       if vertical {
-        self.scroll_y = value.clamp(min=0.0, max=max_offset)
+        self.set_scroll_y(value.clamp(min=0.0, max=max_offset))
       } else {
         self.set_scroll_x(value.clamp(min=0.0, max=max_offset))
       }
@@ -1143,51 +1345,18 @@ impl[D : TableDelegate] @ui.Render for TableState[D] with fn render(
     scrollable_rows
   }
   let is_filled = body_height > 0.0 && body_height <= actual_height
-  // 横向可见的列，和纵向可见的行（相对可滚动区域）
-  let (left_end, right_start) = self.scrollable_cols()
-  let (rel_start, rel_end) = visible_scrollable_col_range(
-    self.col_origins,
-    (left_end, right_start),
-    self.scroll_x(),
-    self.viewport_width(window),
-  )
-  let visible_cols = (left_end + rel_start, left_end + rel_end)
-  let first_row = floor_int(self.scroll_y / row_height).max(0)
-  let last_row = ceil_int((self.scroll_y + body_height) / row_height).min(
-    render_rows_count,
-  )
-  let last_row = last_row.max(first_row)
-  if !loading {
-    // 可见范围变了通知委托；滚到底部附近时让委托加载更多
-    if scrollable_rows == 0 {
-      self.update_visible_range_if_need(
-        (frozen_rows, frozen_rows),
-        (frozen_rows, frozen_rows),
-        true,
-        window,
-        cx,
-      )
-      if frozen_rows > 0 {
-        self.load_more_if_need(rows_count, frozen_rows, window, cx)
-      }
-    } else {
-      self.load_more_if_need(rows_count, frozen_rows + last_row, window, cx)
-      self.update_visible_range_if_need(
-        (frozen_rows + first_row, frozen_rows + last_row),
-        (frozen_rows, rows_count),
-        true,
-        window,
-        cx,
-      )
-    }
-    if right_start > left_end || rows_count == 0 {
-      self.update_visible_range_if_need(
-        (rel_start, rel_end),
-        (0, right_start - left_end),
-        false,
-        window,
-        cx,
-      )
+  // 没有可滚动的行：可见范围是空的。有的话，虚拟列表在预绘制时构建看得见的行，
+  // 那时再更新可见范围、加载更多（见下面的 `uniform_list`）
+  if !loading && scrollable_rows == 0 {
+    self.update_visible_range_if_need(
+      (frozen_rows, frozen_rows),
+      (frozen_rows, frozen_rows),
+      true,
+      window,
+      cx,
+    )
+    if frozen_rows > 0 {
+      self.load_more_if_need(rows_count, frozen_rows, window, cx)
     }
   }
   let root = @ui.div().id("table-state").size_full()
@@ -1196,6 +1365,8 @@ impl[D : TableDelegate] @ui.Render for TableState[D] with fn render(
       let resized = bounds.width != self.bounds.width ||
         bounds.height != self.bounds.height
       self.bounds = bounds
+      // 新的一帧：数据行要画的横向滚动列由第一个预绘制的数据行重新算
+      self.visible_body_cols = None
       // 大小变了：虚拟滚动要按新大小重算要画的行和列
       if resized {
         entity.notify(window.app())
@@ -1224,9 +1395,7 @@ impl[D : TableDelegate] @ui.Render for TableState[D] with fn render(
         .flex_none()
       for row_ix in 0..<frozen_rows {
         frozen.child(
-          self.render_table_row(
-            row_ix, rows_count, is_filled, visible_cols, window, cx,
-          ),
+          self.render_table_row(row_ix, rows_count, is_filled, window, cx),
         )
         |> ignore
       }
@@ -1267,25 +1436,39 @@ impl[D : TableDelegate] @ui.Render for TableState[D] with fn render(
       } else {
         0.0
       }
-      let rows = v_flex()
-        .id("table-rows")
-        .absolute()
-        .left(0.0)
-        .w_full()
-        .top(Float::from_int(first_row) * row_height - self.scroll_y + bounce)
-      for row_ix in first_row..<last_row {
-        rows.child(
-          self.render_table_row(
-            frozen_rows + row_ix,
-            rows_count,
-            is_filled,
-            visible_cols,
-            window,
-            cx,
-          ),
-        )
-        |> ignore
-      }
+      // 表体是虚拟列表（gpui-kit 的 `uniform_list`）：在预绘制时、按滚动偏移只
+      // 构建看得见的行，各自单独布局；滚动不改布局样式
+      let list = @ui.div()
+        .id("table-uniform-list")
+        .size_full()
+        .hide_scrollbars()
+        |> @ui.uniform_list(self.v_scroll, render_rows_count, row_height, (
+          start,
+          end,
+        ) => {
+          let rows = []
+          entity.update(window.app(), (table, cx) => {
+            // 列表里的行号从冻结行之后数起
+            let start = start + frozen_rows
+            let end = end + frozen_rows
+            table.load_more_if_need(rows_count, end, window, cx)
+            table.update_visible_range_if_need(
+              (start, end),
+              (frozen_rows, rows_count),
+              true,
+              window,
+              cx,
+            )
+            for row_ix in start..<end {
+              rows.push(
+                table.render_table_row(
+                  row_ix, rows_count, is_filled, window, cx,
+                ),
+              )
+            }
+          })
+          rows
+        })
       inner.child(
         @ui.div()
         .id("table-body")
@@ -1293,7 +1476,7 @@ impl[D : TableDelegate] @ui.Render for TableState[D] with fn render(
         .flex_1()
         .min_h(0.0)
         .overflow_hidden()
-        .child(rows),
+        .child(TableScrollBounce::{ offset: bounce, child: list, }),
       )
       |> ignore
     }
@@ -1323,14 +1506,13 @@ impl[D : TableDelegate] @ui.Render for TableState[D] with fn render(
   // 表头的滚动区域和表体的单元格都读它的偏移
   root.child(ScrollableMask::new(Horizontal, self.h_scroll)) |> ignore
   // 滚轮：纵向滚行；按着 Shift 的竖向滚轮拨成横向；真的滚动了才拦住事件，滚到头
-  // 时让外层接着滚
-  root.on_scroll_wheel(
-    cx.listener((this, e : @ui.ScrollWheelEvent, window, cx) => {
-      if this.on_scroll_wheel(e, window, cx) {
-        window.stop_propagation()
-      }
-    }),
-  )
+  // 时让外层接着滚。捕获阶段、在横向遮罩之后处理，抢在表体的虚拟列表之前
+  root.child(TableWheel::{
+    on_wheel: (e, window, app) => {
+      entity.update(app, (this, cx) => this.on_scroll_wheel(e, window, cx))
+    },
+    hitbox: None,
+  })
   |> ignore
   // 右键：点到哪一行就记下哪一行，空白处和表头是 `None`；单元格自己会拦住事件
   root.on_mouse_down(

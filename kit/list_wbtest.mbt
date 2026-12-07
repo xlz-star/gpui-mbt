@@ -5,7 +5,7 @@
 /// 构造测试用的缓存：各分区的行数，拍平方式同 `prepare_if_needed`。
 fn RowsCache::from_sections(sections : Array[Int32]) -> RowsCache {
   let cache = RowsCache::new()
-  cache.prepare_if_needed(sections.length(), MeasuredEntrySize::initial(), i => {
+  cache.prepare_if_needed(sections.length(), Default::default(), i => {
     sections[i]
   })
   cache
@@ -80,11 +80,9 @@ test "行缓存：分区数、行数或量到的高度没变时不重新拍平�
   cache.prepare_if_needed(2, measured, i => counts[i])
   let sizes = cache.entries_sizes
   assert_eq(sizes, [20.0, 30.0, 30.0, 0.0, 20.0, 30.0, 0.0])
-  // 没变：同一个数组，调用方记在里面的真实高度不会被冲掉
-  sizes[1] = 31.0
+  // 没变：还是同一个数组，虚拟列表沿用按它算好的位置
   cache.prepare_if_needed(2, measured, i => counts[i])
   assert_true(physical_equal(sizes, cache.entries_sizes))
-  assert_eq(cache.entries_sizes[1], 31.0)
   counts[1] = 2
   cache.prepare_if_needed(2, measured, i => counts[i])
   assert_eq(cache.entries_sizes.length(), 8)
@@ -179,44 +177,57 @@ fn wb_draw(window : @ui.Window) -> Unit {
 }
 
 ///|
-test "列表：量行高的样本行是 item_to_measure_index 那一行；那一行不存在时取构建出的第一行" {
+test "列表：量行高的样本行是 item_to_measure_index 那一行；那一行不存在时取第一个有行的分区的第一行" {
   let (app, window, list, _) = wb_rig([0, 2])
-  wb_draw(window)
-  let measured = () => list.read(app).rows_cache.measured.item
-  // 请求的第 0 分区没有行：取第一个有行的分区的第一行（36 高）
-  assert_eq(measured(), 36.0)
-  for
-    requested in [wb_path(0, 0), wb_path(99, 1), wb_path(1, 99), wb_path(0, 99)] {
+  // 第一行的高度：各行都按样本行量到的高度算
+  let row_height = () => {
+    let cache = list.read(app).rows_cache
+    guard cache.position_of(wb_path(1, 0)) is Some(position) else {
+      abort("没有第一行")
+    }
+    cache.entries_sizes[position]
+  }
+  let steps : Array[(IndexPath, Float)] = [
+    (IndexPath::default(), 36.0),
+    (wb_path(1, 1), 48.0),
+    (wb_path(1, 99), 36.0),
+    (wb_path(99, 0), 36.0),
+  ]
+  for step in steps {
+    let (requested, expected) = step
     list.update(app, (state, cx) => {
       state.set_item_to_measure_index(requested, cx)
     })
     wb_draw(window)
-    assert_eq(measured(), 36.0)
+    assert_eq(row_height(), expected)
     assert_eq(list.read(app).item_to_measure_index(), requested)
   }
-  // 请求第二行：48 高
   list.update(app, (state, cx) => {
     state.set_item_to_measure_index(wb_path(1, 1), cx)
   })
-  wb_draw(window)
-  assert_eq(measured(), 48.0)
   // 筛选把请求的行去掉，再去掉所有行，再恢复：请求的下标一直保留着
-  let steps : Array[(Array[Int32], Float)] = [
-    ([0, 1], 36.0),
-    ([0, 0], 36.0),
-    ([0, 2], 48.0),
+  let filters : Array[(Array[Int32], Float?)] = [
+    ([0, 2], Some(48.0)),
+    ([0, 1], Some(36.0)),
+    ([0, 0], None),
+    ([0, 2], Some(48.0)),
   ]
-  for step in steps {
-    let (counts, expected) = step
+  for filter in filters {
+    let (counts, expected) = filter
     list.update(app, (state, cx) => {
       state.delegate().counts = counts
       cx.notify()
     })
     wb_draw(window)
-    assert_eq(measured(), expected)
+    match expected {
+      Some(height) => assert_eq(row_height(), height)
+      None => {
+        assert_eq(list.read(app).rows_cache.items_count, 0)
+        assert_true(list.read(app).rows_cache.entries_sizes.is_empty())
+      }
+    }
     assert_eq(list.read(app).item_to_measure_index(), wb_path(1, 1))
   }
-  assert_eq(list.read(app).rows_cache.items_count, 2)
 }
 
 ///|

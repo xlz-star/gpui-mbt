@@ -207,6 +207,7 @@ pub fn Animation::with_easing(Self, (Float) -> Float) -> Self
 
 type AnyElement
 pub fn AnyElement::bounds(Self) -> @scene.Bounds
+pub fn AnyElement::layout_as_root(Self, LayoutRoot, AvailableSpace, AvailableSpace, Window) -> (Float, Float)
 pub fn[E : Element] AnyElement::new(E) -> Self
 pub fn AnyElement::paint(Self, Window) -> Unit
 pub fn AnyElement::prepaint_at(Self, Float, Float, Window) -> Unit
@@ -437,6 +438,7 @@ pub fn Div::justify_flex_start(Self) -> Self
 pub fn Div::justify_start(Self) -> Self
 pub fn Div::key_context(Self, String) -> Self
 pub fn Div::key_context_of(Self, KeyContext) -> Self
+pub fn Div::lazy_children(Self, Float, (@scene.Bounds, Float, Float, Window) -> Array[AnyElement]) -> Self
 pub fn Div::left(Self, Float) -> Self
 pub fn Div::left_relative(Self, Float) -> Self
 pub fn Div::line_height(Self, Float) -> Self
@@ -781,6 +783,15 @@ pub fn LayoutDirection::start_is_left(Self) -> Bool
 
 #derive(Eq, @debug.Debug)
 pub struct LayoutId(Int32)
+
+type LayoutRoot
+pub fn LayoutRoot::new() -> Self
+
+type LayoutRoots[K]
+pub fn[K] LayoutRoots::clear(Self[K]) -> Unit
+pub fn[K : Hash + Eq] LayoutRoots::new() -> Self[K]
+pub fn[K : Hash + Eq] LayoutRoots::remove(Self[K], K) -> Unit
+pub fn[K : Hash + Eq] LayoutRoots::root(Self[K], K, Window) -> LayoutRoot
 
 #derive(Eq, @debug.Debug)
 pub(all) enum Length {

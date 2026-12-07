@@ -1,9 +1,24 @@
 // 纵向虚拟列表，对应 gpui-kit `virtual_list.rs` 的 `v_virtual_list`（Apache-2.0）：
-// 每一项有自己的高度，只构建滚到可见范围里的项。做法同 `uniform_list`：前面
-// 跳过的项用上内边距占位，后面的用下内边距占位，总高度撑出滚动范围。不同的是
-// 项高不必相同：`sizes` 是每一项的估计高度，构建出来的项在预绘制时量到真实
-// 高度，回写后下一帧占位就准了。同类的项一般一样高，所以估计几乎总是对的，
-// 容器的 `max_h` 也就能按内容定高（弹出列表）。
+// 每一项有自己的高度（`sizes`，由调用方给出），只构建滚到可见范围里的项。
+//
+// 列表在外层布局里只有一个节点，没有子节点：`Infer` 时是测量叶子，高度按全部项
+// 的高度（加上项之间的间距）算，宽度按单独布局一个样本项量到的宽度算；`Auto` 时
+// 只按容器的样式定。预绘制时按自己的位置、滚动偏移和各项的高度算出看得见的项
+// （往后多画一项），只构建这些项，各自单独布局在“内容宽度 x 项高”的块里
+// （`layout_as_root`，布局树按项的下标保留在句柄里），放到“内容顶边 + 项的位置 -
+// 滚动偏移”处，容器的裁剪区域把露出去的部分裁掉。滚动只改预绘制时的位置，不改
+// 任何布局样式：外层的布局树不因滚动重新计算，滚动后还看得见的项沿用自己的
+// 布局，只有新露出来的项要布局。
+//
+// 与 gpui-kit 的不同：
+//
+// - 只能纵向滚动：容器的子元素在预绘制时才构建（`Div::lazy_children`），只给出
+//   纵向的滚动范围。样本项量到的宽度只用来定列表按内容的宽度，不撑出横向滚动
+//   范围；纵向列表的项撑满内容宽度，gpui-kit 里这个范围也总是 0。
+// - 没有 `h_virtual_list`、`ScrollBounce` 和滚轮归属（`paint_scroll_claim`）：滚轮
+//   由容器处理。
+// - 量样本项时没有确定值的方向用 max-content，不是 min-content：GPUI 的文字在
+//   min-content 下不换行，这里的文字会在每个可断点处换行，量出来就窄了。
 
 ///|
 /// 滚到某一项时放在哪里。
@@ -12,6 +27,32 @@ pub(all) enum ListScrollStrategy {
   Top
   /// 居中
   Center
+}
+
+///|
+/// 虚拟列表的尺寸怎么定（与 GPUI 的 `ListSizingBehavior` 相同）。
+pub(all) enum ListSizingBehavior {
+  /// 按内容定：高度是全部项的高度，宽度是样本项的宽度；容器的尺寸、`max_h`
+  /// 照常生效
+  Infer
+  /// 只按容器的样式定，不看项
+  Auto
+}
+
+///|
+/// 各项沿纵向的高度（含项之间的间距）和它们的累计位置，按 `sizes` 和间距算出，
+/// 两者都没变时不重算。
+priv struct ItemSizeLayout {
+  /// 按哪个 `sizes` 数组算的
+  mut items_sizes : Array[Float]?
+  /// 按多大的间距算的
+  mut gap : Float?
+  /// 每一项的高度，最后一项以外都加上间距
+  mut sizes : Array[Float]
+  /// 每一项顶边的位置，从内容顶边算起
+  mut origins : Array[Float]
+  /// 全部项的高度
+  mut content_height : Float
 }
 
 ///|
@@ -24,13 +65,15 @@ pub struct VirtualListHandle {
   priv mut pending : (Int32, ListScrollStrategy)?
   /// 上一帧构建了哪些项 [start, end)
   priv mut built : (Int32, Int32)
-  /// 各项顶边的累计位置（长度比项数多 1）：`sizes` 没变时不重算
-  priv mut offsets : Array[Float]
-  /// `offsets` 是按哪个 `sizes` 数组、它的第几版算出来的
-  priv mut offsets_source : Array[Float]?
-  priv mut offsets_version : Int32
-  /// `sizes` 被改过几次（量到了不同的高度）
-  priv mut sizes_version : Int32
+  /// 上一帧的项数
+  priv mut items_count : Int32
+  /// 上一帧内容区（去掉边框和内边距）的宽度：量样本项时按它布局
+  priv mut last_content_width : Float?
+  priv layout : ItemSizeLayout
+  /// 各项单独布局用的布局树，按项的下标
+  priv roots : @ui.LayoutRoots[Int32]
+  /// 量样本项用的布局树
+  priv measure_root : @ui.LayoutRoot
 }
 
 ///|
@@ -40,10 +83,17 @@ pub fn VirtualListHandle::new() -> VirtualListHandle {
     viewport: 0.0,
     pending: None,
     built: (0, 0),
-    offsets: [],
-    offsets_source: None,
-    offsets_version: 0,
-    sizes_version: 0,
+    items_count: 0,
+    last_content_width: None,
+    layout: {
+      items_sizes: None,
+      gap: None,
+      sizes: [],
+      origins: [],
+      content_height: 0.0,
+    },
+    roots: @ui.LayoutRoots::new(),
+    measure_root: @ui.LayoutRoot::new(),
   }
 }
 
@@ -94,158 +144,247 @@ pub fn VirtualListHandle::scroll_to_item(
 }
 
 ///|
+/// 下一帧滚到最后一项。
+pub fn VirtualListHandle::scroll_to_bottom(self : VirtualListHandle) -> Unit {
+  self.scroll_to_item((self.items_count - 1).max(0), Top)
+}
+
+///|
 priv struct VirtualList {
   container : @ui.Div
   handle : VirtualListHandle
   sizes : Array[Float]
   render : (Int32, Int32) -> Array[@ui.AnyElement]
-  on_measure : (Int32, Array[Float]) -> Bool
-  mut start : Int32
-  mut wrappers : Array[@ui.AnyElement]
+  sizing : ListSizingBehavior
+  item_to_measure_index : Int32
 }
 
 ///|
-/// `offsets` 是各项顶边的累计位置（长度比项数多 1），第一个底边在 `top` 之后
-/// 的项。高度为 0 的项（还没量过的分区头）只要不在 `top` 上面就算看得见，否则
-/// 它们永远不会被构建、也就永远量不到真实高度。
-fn first_visible(offsets : Array[Float], top : Float) -> Int32 {
-  let count = offsets.length() - 1
-  let mut low = 0
-  let mut high = count
-  while low < high {
-    let mid = (low + high) / 2
-    if offsets[mid + 1] > top || offsets[mid] >= top {
-      high = mid
-    } else {
-      low = mid + 1
+/// 纵向范围 [`start`, `end`)（从内容顶边算起）碰到的项，再往后多画一项（不超过
+/// 最后一项）。`origins`、`sizes` 是各项的位置和高度（含间距）；两头都是二分查找。
+fn visible_range(
+  origins : Array[Float],
+  sizes : Array[Float],
+  start : Float,
+  end : Float,
+) -> (Int32, Int32) {
+  let count = origins.length()
+  // 项的底边随下标递增：第一个底边越过 `edge` 的项
+  let ends_before = (edge : Float) => {
+    let mut low = 0
+    let mut high = count
+    while low < high {
+      let mid = low + (high - low) / 2
+      if origins[mid] + sizes[mid] <= edge {
+        low = mid + 1
+      } else {
+        high = mid
+      }
     }
+    low
   }
-  low
+  let first = ends_before(start)
+  let past_end = ends_before(end)
+  let last = if past_end == count { count } else { (past_end + 2).min(count) }
+  (first, last.max(first))
 }
 
 ///|
-/// 按 `strategy` 算出要滚到的位置（内容向上滚过的距离）。`item_top`、
-/// `item_bottom` 是项在内容里的位置（含容器的上内边距）。
+/// 按 `strategy` 算出滚到第 `index` 项的滚动偏移（内容向上滚过的距离）；没有这
+/// 一项时返回 `current`。`viewport` 是内容区（去掉边框和内边距）的高度。
 fn scroll_target(
+  layout : ItemSizeLayout,
+  index : Int32,
   strategy : ListScrollStrategy,
   current : Float,
   viewport : Float,
-  item_top : Float,
-  item_bottom : Float,
-) -> Float {
+) -> Float? {
+  guard index >= 0 && index < layout.origins.length() else { return None }
+  let top = layout.origins[index]
+  let size = layout.sizes[index]
   match strategy {
-    Center => (item_top + item_bottom) / 2.0 - viewport / 2.0
+    Center => Some(top + size / 2.0 - viewport / 2.0)
     Top =>
-      if item_top < current {
-        item_top
-      } else if item_bottom > current + viewport {
-        item_bottom - viewport
-      } else {
-        current
-      }
+      Some(
+        if top < current {
+          top
+        } else if top + size - current > viewport {
+          top + size - viewport
+        } else {
+          current
+        },
+      )
   }
+}
+
+///|
+/// 各项的高度和位置：`sizes` 和间距都没变时沿用上一次的结果。
+fn VirtualList::size_layout(self : VirtualList, gap : Float) -> ItemSizeLayout {
+  let layout = self.handle.layout
+  let same_sizes = match layout.items_sizes {
+    Some(sizes) => physical_equal(sizes, self.sizes) || sizes == self.sizes
+    None => false
+  }
+  if !same_sizes || layout.gap != Some(gap) {
+    let count = self.sizes.length()
+    let sizes = Array::makei(count, i => {
+      if i + 1 == count {
+        self.sizes[i]
+      } else {
+        self.sizes[i] + gap
+      }
+    })
+    let origins = Array::make(count, Float::from_int(0))
+    let mut cumulative : Float = 0.0
+    for i, size in sizes {
+      origins[i] = cumulative
+      cumulative += size
+    }
+    layout.items_sizes = Some(self.sizes)
+    layout.gap = Some(gap)
+    layout.sizes = sizes
+    layout.origins = origins
+    layout.content_height = cumulative
+  }
+  layout
+}
+
+///|
+/// 单独布局样本项（第 `item_to_measure_index` 项），量出列表按内容的宽度：宽度
+/// 按上一帧的内容宽度，还没画过时按内容（max-content）。
+fn VirtualList::measure_item(self : VirtualList, window : @ui.Window) -> Float {
+  let count = self.sizes.length()
+  if count == 0 {
+    return 0.0
+  }
+  let index = self.item_to_measure_index.min(count - 1)
+  let items = (self.render)(index, index + 1)
+  guard items.pop() is Some(item) else { return 0.0 }
+  let width : @ui.AvailableSpace = match self.handle.last_content_width {
+    Some(w) if w != 0.0 => Definite(w)
+    _ => MaxContent
+  }
+  let (measured, _) = item.layout_as_root(
+    self.handle.measure_root,
+    width,
+    MaxContent,
+    window,
+  )
+  measured
 }
 
 ///|
 impl @ui.Element for VirtualList with fn request_layout(self, window) {
+  let content_width = self.measure_item(window)
   let style = self.container.style()
-  let pad_top = style.border_widths.top + style.padding.top
-  let pad_bottom = style.border_widths.bottom + style.padding.bottom
-  let count = self.sizes.length()
+  let layout = self.size_layout(style.gap_y)
+  let border = style.border_widths
+  let padding = style.padding
+  let inset_x = padding.left + padding.right + border.left + border.right
+  let inset_y = padding.top + padding.bottom + border.top + border.bottom
+  let content_height = layout.content_height
   let handle = self.handle
-  let fresh = match handle.offsets_source {
-    Some(source) =>
-      physical_equal(source, self.sizes) &&
-      handle.offsets_version == handle.sizes_version
-    None => false
-  }
-  if !fresh {
-    let offsets = Array::make(count + 1, Float::from_int(0))
-    for i in 0..<count {
-      offsets[i + 1] = offsets[i] + self.sizes[i]
+  let render = self.render
+  self.container.lazy_children(border.top + padding.top + content_height, (
+    bounds,
+    offset_x,
+    offset_y,
+    window,
+  ) => {
+    let items = []
+    if layout.origins.is_empty() {
+      handle.built = (0, 0)
+      return items
     }
-    handle.offsets = offsets
-    handle.offsets_source = Some(self.sizes)
-    handle.offsets_version = handle.sizes_version
-  }
-  let offsets = handle.offsets
-  let total = offsets[count]
-  let (_, window_height) = window.viewport_size()
-  // 要滚到的项：用上一帧的可视高度；没画过时按容器的最大高度或窗口高度
-  if self.handle.pending is Some((index, strategy)) {
-    self.handle.pending = None
-    if index >= 0 && index < count {
-      let viewport = if self.handle.viewport > 0.0 {
-        self.handle.viewport
-      } else if style.max_height is Px(max) {
-        max
-      } else {
-        window_height
+    let left = bounds.x + border.left + padding.left - offset_x
+    let top = bounds.y + border.top + padding.top - offset_y
+    let width = (bounds.width - inset_x).max(0.0)
+    let height = (bounds.height - inset_y).max(0.0)
+    // 内容坐标里的可视范围：上内边距下面的项也要画
+    let (start, end) = visible_range(
+      layout.origins,
+      layout.sizes,
+      offset_y - padding.top,
+      offset_y + height,
+    )
+    handle.built = (start, end)
+    if start >= end {
+      return items
+    }
+    window.with_content_mask(bounds, () => {
+      for k, item in render(start, end) {
+        let index = start + k
+        item.layout_as_root(
+          handle.roots.root(index, window),
+          Definite(width),
+          Definite(layout.sizes[index]),
+          window,
+        )
+        |> ignore
+        item.prepaint_at(left, top + layout.origins[index], window)
+        items.push(item)
       }
-      let item_top = pad_top + offsets[index]
-      let item_bottom = item_top + self.sizes[index]
-      // 滚到第一项时把上内边距一起露出来，最后一项把下内边距一起露出来
-      let item_top : Float = if index == 0 { 0.0 } else { item_top }
-      let item_bottom = if index == count - 1 {
-        item_bottom + pad_bottom
-      } else {
-        item_bottom
-      }
-      let target = scroll_target(
-        strategy,
-        self.handle.scroll.offset(),
-        viewport,
-        item_top,
-        item_bottom,
+    })
+    items
+  })
+  |> ignore
+  match self.sizing {
+    Auto => window.request_layout(style, [])
+    Infer =>
+      window.request_measured_layout(
+        style,
+        (known_width, known_height, available_width, available_height) => {
+          let width = match (known_width, available_width) {
+            (Some(w), _) => w
+            (None, Definite(w)) => (w - inset_x).max(0.0)
+            _ => content_width
+          }
+          let height = match (known_height, available_height) {
+            (Some(h), _) => h
+            (None, Definite(h)) => (h - inset_y).max(0.0)
+            _ => content_height
+          }
+          (width, height)
+        },
+        key="v_virtual_list \{content_width} \{content_height}",
       )
-      self.handle.scroll.scroll_to(target)
-    }
   }
-  // 可视区域不会比窗口高：按窗口高度构建，窗口变大时也不缺项
-  let top = (self.handle.scroll.offset() - pad_top).max(0.0)
-  let start = first_visible(offsets, top)
-  let mut end = start
-  while end < count && offsets[end] < top + window_height {
-    end += 1
-  }
-  self.start = start
-  self.handle.built = (start, end)
-  self.wrappers = []
-  if start < end {
-    let rows = @ui.div().flex_none().pt(offsets[start]).pb(total - offsets[end])
-    for row in (self.render)(start, end) {
-      let wrapper = @ui.div().flex_none().child(row).into_any()
-      self.wrappers.push(wrapper)
-      rows.child(wrapper) |> ignore
-    }
-    self.container.child(rows) |> ignore
-  }
-  @ui.Element::request_layout(self.container, window)
 }
 
 ///|
 impl @ui.Element for VirtualList with fn prepaint(self, bounds, window) {
-  @ui.Element::prepaint(self.container, bounds, window)
-  self.handle.viewport = bounds.height
-  let mut changed = false
-  let heights : Array[Float] = []
-  for k, wrapper in self.wrappers {
-    let index = self.start + k
-    let height = wrapper.bounds().height
-    heights.push(height)
-    if (height - self.sizes[index]).abs() > 0.01 {
-      self.sizes[index] = height
-      self.handle.sizes_version += 1
-      changed = true
+  let style = self.container.style()
+  let border = style.border_widths
+  let padding = style.padding
+  let content_width = (bounds.width -
+  border.left -
+  border.right -
+  padding.left -
+  padding.right).max(0.0)
+  let content_height = (bounds.height -
+  border.top -
+  border.bottom -
+  padding.top -
+  padding.bottom).max(0.0)
+  let handle = self.handle
+  handle.items_count = self.sizes.length()
+  handle.last_content_width = Some(content_width)
+  handle.viewport = bounds.height
+  // 要滚到的项：按这一帧的可视区域算，超出范围的部分由容器收回
+  if handle.pending is Some((index, strategy)) {
+    handle.pending = None
+    if scroll_target(
+        handle.layout,
+        index,
+        strategy,
+        handle.scroll.offset(),
+        content_height,
+      )
+      is Some(target) {
+      handle.scroll.scroll_to(target)
     }
   }
-  if !heights.is_empty() && (self.on_measure)(self.start, heights) {
-    changed = true
-  }
-  // 量到的高度和估计的不同：占位按新的高度重画一帧
-  if changed {
-    window.refresh()
-  }
+  @ui.Element::prepaint(self.container, bounds, window)
 }
 
 ///|
@@ -255,28 +394,28 @@ impl @ui.Element for VirtualList with fn paint(self, bounds, window) {
 
 ///|
 /// 把 `container` 变成纵向滚动的虚拟列表：一共 `sizes.length()` 项，`sizes[i]`
-/// 是第 `i` 项的估计高度（构建过的项会被回写成量到的高度），每帧只调用
-/// `render(start, end)` 构建滚到可见范围里的项 [start, end)。`on_measure(start, heights)`
-/// 在量到构建出来的各项的真实高度（从第 `start` 项起依次排列）时调用，返回
-/// `true` 表示它影响了别的项的估计，需要重画。
+/// 是第 `i` 项的高度，每帧只调用 `render(start, end)` 构建看得见的项 [start, end)。
+/// `sizes` 交出来以后不要原地修改，高度变了换一个数组。
 ///
-/// 项接在 `container` 已有的子元素后面，不留间距（需要的话写在项里）。
-/// `container` 的内边距、边框、`max_h` 照常生效：高度不够一屏时容器按内容定高，
-/// 超过 `max_h` 后滚动。
+/// 每一项单独布局在宽为内容宽度（容器去掉边框和内边距）、高为 `sizes[i]` 的块
+/// 里；容器的 `gap_y` 是项之间的间距。`container` 里只放项，不能有别的子元素。
+/// `sizing` 为 `Infer` 时列表按内容定高（容器的 `max_h` 照常生效：不够高时按
+/// 内容，超过后滚动），宽度没有确定值时按样本项（第 `item_to_measure_index` 项）
+/// 的宽度；`Auto` 时只按容器的样式定。
 pub fn v_virtual_list(
   container : @ui.Div,
   handle : VirtualListHandle,
   sizes : Array[Float],
   render : (Int32, Int32) -> Array[@ui.AnyElement],
-  on_measure~ : (Int32, Array[Float]) -> Bool = (_, _) => false,
+  sizing~ : ListSizingBehavior = Auto,
+  item_to_measure_index~ : Int32 = 0,
 ) -> @ui.AnyElement {
   @ui.AnyElement::new(VirtualList::{
-    container: container.flex().flex_col().overflow_y_scroll(handle.scroll),
+    container: container.overflow_y_scroll(handle.scroll),
     handle,
     sizes,
     render,
-    on_measure,
-    start: 0,
-    wrappers: [],
+    sizing,
+    item_to_measure_index,
   })
 }

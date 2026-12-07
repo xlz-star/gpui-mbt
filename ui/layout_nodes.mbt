@@ -4,7 +4,8 @@
 // 上一帧第 i 个节点。样式（只看 `LayoutStyle`）、子节点和测量键都没变的节点
 // 不动，chicle 的缓存继续有效；变了的节点经 `set_style` / `set_children` /
 // `mark_dirty` 让它和祖先的缓存失效。只改颜色的帧（悬停、按下）因此几乎不用
-// 重新布局，输入文字只让那一行文字到根节点的路径重新计算。
+// 重新布局，输入文字只让那一行文字到根节点的路径重新计算。整棵树一个节点都没
+// 变、可用空间也和上次一样时，干脆不再计算，沿用上一次的结果。
 
 ///|
 /// 本帧（或上一帧）登记的一个布局节点。
@@ -36,8 +37,8 @@ fn Measure::reusable(self : Measure, previous : Measure) -> Bool {
 }
 
 ///|
-/// 一棵跨帧保留的布局树。窗口的元素树用一棵；每个缓存视图的内容单独布局，
-/// 各用一棵（见 `view_cache.mbt`）。
+/// 一棵跨帧保留的布局树。窗口的元素树用一棵；单独布局的子树（`LayoutRoot`，
+/// 见 `layout_root.mbt`）各用一棵。
 priv struct LayoutState {
   mut tree : @layout_tree.ChicleTree[Unit]
   /// 上一帧提交给布局树的节点，按登记顺序
@@ -48,6 +49,10 @@ priv struct LayoutState {
   mut removed : Int32
   /// 本帧测量叶子的测量函数，按 chicle 节点编号
   measures : @hashmap.HashMap[Int32, MeasureFn]
+  /// 上一次计算之后布局树有变化（增删节点、改样式、子节点或测量键）
+  mut changed : Bool
+  /// 上一次计算的根节点（chicle 编号）和两个方向的可用空间
+  mut computed : (Int32, AvailableSpace, AvailableSpace)?
 }
 
 ///|
@@ -58,6 +63,8 @@ fn LayoutState::new() -> LayoutState {
     next_nodes: [],
     removed: 0,
     measures: @hashmap.HashMap([]),
+    changed: true,
+    computed: None,
   }
 }
 
@@ -140,12 +147,16 @@ pub fn Window::request_measured_layout(
 }
 
 ///|
-/// 把本帧登记的节点写进布局树，删掉上一帧多出来的节点。
+/// 把本帧登记的节点写进布局树，删掉上一帧多出来的节点；有任何变化时记下，
+/// 让 `compute_layout` 重新计算。
 fn Window::commit_layout(self : Window) -> Unit {
   let state = self.layout_state
   let previous = state.nodes
   let next = state.next_nodes
   let tree = state.tree
+  if next.length() != previous.length() {
+    state.changed = true
+  }
   layout_call(() => {
     for i in next.length()..<previous.length() {
       tree.remove(previous[i].id)
@@ -170,16 +181,25 @@ fn Window::commit_layout(self : Window) -> Unit {
       let old = previous[i]
       if node.style != old.style {
         tree.set_style(node.id, node.style.to_chicle())
+        state.changed = true
       }
       if node.children != old.children {
         tree.set_children(node.id, node.children)
+        state.changed = true
       }
       match (node.measure, old.measure) {
-        (Measured(_), Container) => tree.set_node_context(node.id, ())
-        (Container, Measured(_)) => tree.clear_node_context(node.id)
+        (Measured(_), Container) => {
+          tree.set_node_context(node.id, ())
+          state.changed = true
+        }
+        (Container, Measured(_)) => {
+          tree.clear_node_context(node.id)
+          state.changed = true
+        }
         (measure, old_measure) =>
           if !measure.reusable(old_measure) {
             tree.mark_dirty(node.id)
+            state.changed = true
           }
       }
     }
@@ -193,26 +213,33 @@ fn Window::commit_layout(self : Window) -> Unit {
 }
 
 ///|
-/// 以 `root` 为根、在宽 `width` 的空间里计算布局；`height` 为 `None` 时高度不限
-/// （列表的项按内容定高）。
+fn layout_space(space : AvailableSpace) -> @layout_geometry.AvailableSpace {
+  match space {
+    Definite(v) => AvailDefinite(v.to_double())
+    MinContent => AvailMinContent
+    MaxContent => AvailMaxContent
+  }
+}
+
+///|
+/// 以 `root` 为根、在 `width` x `height` 的可用空间里计算布局。布局树自上次
+/// 计算以来没有变化、根和可用空间也相同时不再计算：上次的结果仍然有效。
 fn Window::compute_layout(
   self : Window,
   root : LayoutId,
-  width : Float,
-  height : Float?,
+  width : AvailableSpace,
+  height : AvailableSpace,
 ) -> Unit {
   let state = self.layout_state
+  let computed = Some((state.nodes[root.0].id, width, height))
+  if !state.changed && state.computed == computed {
+    return
+  }
   let measures = state.measures
   layout_call(() => {
     state.tree.compute_layout_with_measure(
       state.nodes[root.0].id,
-      {
-        width: AvailDefinite(width.to_double()),
-        height: match height {
-          Some(h) => AvailDefinite(h.to_double())
-          None => AvailMaxContent
-        },
-      },
+      { width: layout_space(width), height: layout_space(height), },
       (known, available, node, _context, _style) => {
         match measures.get(node) {
           Some(measure) => {
@@ -230,6 +257,8 @@ fn Window::compute_layout(
       },
     )
   })
+  state.changed = false
+  state.computed = computed
 }
 
 ///|

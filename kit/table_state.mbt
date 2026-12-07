@@ -50,6 +50,18 @@ priv struct ResizeOrigin {
 }
 
 ///|
+/// 一帧里各数据行共用的横向滚动列（gpui-kit 的 `VisibleBodyCols`）：第一个预绘制
+/// 的数据行算出来，其余的行沿用。
+priv struct VisibleBodyCols {
+  /// 全部横向滚动的列（绝对下标，左固定列之后、右固定列之前）
+  scrollable : (Int32, Int32)
+  /// 其中这一帧要画的列（绝对下标）
+  visible : (Int32, Int32)
+  /// 和表头共用的横向滚动偏移
+  scroll_x : Float
+}
+
+///|
 /// 调宽的拖动载荷：哪张表格（实体编号）的哪一列，与 gpui-kit 的 `ResizeColumn`
 /// 相同。拖动期间值在 `col_resize` 里。
 priv struct ResizeCol {
@@ -128,10 +140,18 @@ pub struct TableState[D] {
   priv mut pending_scroll_to_row : (Int32, ScrollStrategy)?
   priv mut pending_scroll_to_col : Int32?
   /// 可滚动列已经向左滚过的距离：和 gpui-kit 的 `horizontal_scroll_handle` 一样用
-  /// 框架的滚动句柄，表头的滚动区域靠它滚，表体的单元格读它的偏移
+  /// 框架的滚动句柄，表头的滚动区域靠它滚，表体的单元格在预绘制时读它的偏移
   priv h_scroll : @ui.ScrollHandle
-  /// 可滚动行已经向上滚过的距离
-  priv mut scroll_y : Float
+  /// 可滚动行已经向上滚过的距离：表体的虚拟列表（`uniform_list`）的滚动句柄，
+  /// 和 gpui-kit 的 `vertical_scroll_handle` 一样；各行单独布局的布局树也存在它里面
+  priv v_scroll : @ui.ScrollHandle
+  /// 数据行里横向滚动的单元格各自单独布局的布局树，按 (行, 列)
+  priv cell_roots : @ui.LayoutRoots[(Int32, Int32)]
+  /// 表头里横向滚动的叶子列各自单独布局的布局树，按列
+  priv head_roots : @ui.LayoutRoots[Int32]
+  /// 这一帧要画的横向滚动列：第一个预绘制的数据行算出来，其余的行沿用；每帧
+  /// 预绘制开始时清掉（gpui-kit 的 `visible_body_cols`）
+  priv mut visible_body_cols : VisibleBodyCols?
   /// 滚过头的橡皮筋偏移（`scroll_bounce`）和最后一次滚过头的时间
   priv mut overscroll : Float
   priv mut overscroll_time : Double?
@@ -158,11 +178,6 @@ pub struct TableState[D] {
 ///|
 fn floor_int(x : Float) -> Int32 {
   x.to_double().floor().to_int()
-}
-
-///|
-fn ceil_int(x : Float) -> Int32 {
-  x.to_double().ceil().to_int()
 }
 
 ///|
@@ -195,7 +210,10 @@ pub fn[D : TableDelegate] TableState::new(
     pending_scroll_to_row: None,
     pending_scroll_to_col: None,
     h_scroll: @ui.ScrollHandle::new(),
-    scroll_y: 0.0,
+    v_scroll: @ui.ScrollHandle::new(),
+    cell_roots: @ui.LayoutRoots::new(),
+    head_roots: @ui.LayoutRoots::new(),
+    visible_body_cols: None,
     overscroll: 0.0,
     overscroll_time: None,
     selected_row: None,
@@ -592,16 +610,15 @@ fn[D : TableDelegate] TableState::clamp_scroll(
   self.set_scroll_x(
     self.scroll_x().clamp(min=0.0, max=self.max_scroll_x(window)),
   )
-  self.scroll_y = self.scroll_y.clamp(
-    min=0.0,
-    max=self.max_scroll_y(window, app),
+  self.set_scroll_y(
+    self.scroll_y().clamp(min=0.0, max=self.max_scroll_y(window, app)),
   )
 }
 
 ///|
 /// 横向、纵向已经滚过的距离。
 pub fn[D] TableState::scroll_offset(self : TableState[D]) -> (Float, Float) {
-  (self.scroll_x(), self.scroll_y)
+  (self.scroll_x(), self.scroll_y())
 }
 
 ///|
@@ -614,6 +631,18 @@ fn[D] TableState::scroll_x(self : TableState[D]) -> Float {
 /// 横向滚到 `offset`；超出范围的部分框架在下一次布局时收回。
 fn[D] TableState::set_scroll_x(self : TableState[D], offset : Float) -> Unit {
   self.h_scroll.scroll_to_x(offset)
+}
+
+///|
+/// 可滚动行向上滚过的距离（表体虚拟列表的滚动句柄上的偏移）。
+fn[D] TableState::scroll_y(self : TableState[D]) -> Float {
+  self.v_scroll.offset()
+}
+
+///|
+/// 纵向滚到 `offset`；超出范围的部分虚拟列表在下一次预绘制时收回。
+fn[D] TableState::set_scroll_y(self : TableState[D], offset : Float) -> Unit {
+  self.v_scroll.scroll_to(offset)
 }
 
 ///|
@@ -637,17 +666,17 @@ fn[D : TableDelegate] TableState::scroll_item_into_view(
   let top = Float::from_int(index) * row_height
   let bottom = top + row_height
   let view = self.body_height(window, app)
-  if top < self.scroll_y || bottom > self.scroll_y + view {
-    self.scroll_y = match strategy {
+  let current = self.scroll_y()
+  let offset = if top < current || bottom > current + view {
+    match strategy {
       Top => top
       Bottom => bottom - view
       Center => top + row_height / 2.0 - view / 2.0
     }
+  } else {
+    current
   }
-  self.scroll_y = self.scroll_y.clamp(
-    min=0.0,
-    max=self.max_scroll_y(window, app),
-  )
+  self.set_scroll_y(offset.clamp(min=0.0, max=self.max_scroll_y(window, app)))
 }
 
 ///|
@@ -1470,6 +1499,62 @@ fn visible_scrollable_col_range(
   (first, last.max(first))
 }
 
+///|
+/// 这一帧各数据行要画的横向滚动列：第一个问的数据行算出来，其余的行沿用
+/// （gpui-kit 的 `visible_body_cols`）。数据行在自己的预绘制里问，不在虚拟列表
+/// 构建行的回调里问：这时表头已经预绘制过，横向偏移已经收回到范围以内，每帧
+/// 只算一次。
+fn[D : TableDelegate] TableState::visible_body_cols(
+  self : TableState[D],
+  scrollable : (Int32, Int32),
+  window : @ui.Window,
+  cx : @ui.Context[TableState[D]],
+) -> VisibleBodyCols {
+  match self.visible_body_cols {
+    Some(cols) => cols
+    None => {
+      let cols = self.prepare_visible_body_cols(scrollable, window, cx)
+      self.visible_body_cols = Some(cols)
+      cols
+    }
+  }
+}
+
+///|
+/// 算出数据行要画的横向滚动列和横向偏移，可见列变了通知委托（gpui-kit 的
+/// `prepare_visible_body_cols`）。可视宽度是横向滚动区域的宽度，比行里放单元格
+/// 的区域多出最后的空白列，只是多画一点。
+fn[D : TableDelegate] TableState::prepare_visible_body_cols(
+  self : TableState[D],
+  scrollable : (Int32, Int32),
+  window : @ui.Window,
+  cx : @ui.Context[TableState[D]],
+) -> VisibleBodyCols {
+  let (start, end) = scrollable
+  let viewport = self.viewport_width(window)
+  if viewport <= 0.0 {
+    if start == end {
+      self.update_visible_range_if_need((0, 0), (0, 0), false, window, cx)
+    }
+    return { scrollable, visible: (start, start), scroll_x: 0.0, }
+  }
+  let scroll_x = self.scroll_x()
+  let (rel_start, rel_end) = visible_scrollable_col_range(
+    self.col_origins,
+    scrollable,
+    scroll_x,
+    viewport,
+  )
+  self.update_visible_range_if_need(
+    (rel_start, rel_end),
+    (0, end - start),
+    false,
+    window,
+    cx,
+  )
+  { scrollable, visible: (start + rel_start, start + rel_end), scroll_x, }
+}
+
 // ---- 点击和键盘 ----
 
 ///|
@@ -1601,7 +1686,8 @@ fn[D : TableDelegate] TableState::row_at(
   let row = if relative < frozen_height {
     floor_int(relative / row_height)
   } else {
-    frozen + floor_int((relative - frozen_height + self.scroll_y) / row_height)
+    frozen +
+    floor_int((relative - frozen_height + self.scroll_y()) / row_height)
   }
   if row >= 0 && row < rows_count {
     Some(row)
@@ -1928,9 +2014,10 @@ fn[D : TableDelegate] TableState::update_visible_range_if_need(
 }
 
 ///|
-/// 鼠标滚轮：纵向滚行，横向滚列（按着 Shift 时纵向的滚动变成横向）。返回有没有
-/// 真的滚动。滚到头还往外推时，开了 `scroll_bounce` 的表格把行橡皮筋式地拉出
-/// 一点。
+/// 鼠标滚轮：纵向滚行，横向滚列（按着 Shift 时纵向的滚动变成横向）。返回要不要
+/// 拦住事件：真的滚动了才拦。滚到头还往外推时，开了 `scroll_bounce` 的表格把行
+/// 橡皮筋式地拉出一点。拨成横向的滚动在能横向滚的表格里到头了也拦住：表体的
+/// 虚拟列表自己处理滚轮时不看 Shift，会把它当成纵向滚动。
 fn[D : TableDelegate] TableState::on_scroll_wheel(
   self : TableState[D],
   e : @ui.ScrollWheelEvent,
@@ -1941,22 +2028,19 @@ fn[D : TableDelegate] TableState::on_scroll_wheel(
   // 按着 Shift 的竖向滚轮拨成横向；普通的横向滚轮由 `ScrollableMask` 拨句柄
   let shift_horizontal = e.modifiers.shift && e.delta_x == 0.0
   let dy : Float = if shift_horizontal { 0.0 } else { e.delta_y }
-  let before = (self.scroll_x(), self.scroll_y)
+  let before = (self.scroll_x(), self.scroll_y())
+  let max_x = self.max_scroll_x(window)
   if shift_horizontal {
-    self.set_scroll_x(
-      (self.scroll_x() - e.delta_y).clamp(
-        min=0.0,
-        max=self.max_scroll_x(window),
-      ),
-    )
+    self.set_scroll_x((self.scroll_x() - e.delta_y).clamp(min=0.0, max=max_x))
   }
   let max_y = self.max_scroll_y(window, app)
-  let target_y = self.scroll_y - dy
-  self.scroll_y = target_y.clamp(min=0.0, max=max_y)
+  let target_y = self.scroll_y() - dy
+  let y = target_y.clamp(min=0.0, max=max_y)
+  self.set_scroll_y(y)
   let mut bounced = false
   if self.scroll_bounce_enabled() && dy != 0.0 && max_y > 0.0 {
     // 超出的部分按 0.3 折成橡皮筋偏移，反向滚动时先把它收回来
-    let overshoot = target_y - self.scroll_y
+    let overshoot = target_y - y
     if overshoot != 0.0 {
       self.overscroll = (self.overscroll - overshoot * 0.3).clamp(
         min=-48.0,
@@ -1969,14 +2053,14 @@ fn[D : TableDelegate] TableState::on_scroll_wheel(
       self.overscroll_time = None
     }
   }
-  let moved = before != (self.scroll_x(), self.scroll_y) || bounced
+  let moved = before != (self.scroll_x(), y) || bounced
   if moved {
     let now = app.now()
     self.v_scrollbar.last_scroll_time = Some(now)
     self.h_scrollbar.last_scroll_time = Some(now)
     cx.notify()
   }
-  moved
+  moved || (shift_horizontal && max_x > 0.0)
 }
 
 ///|

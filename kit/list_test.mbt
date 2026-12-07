@@ -123,7 +123,9 @@ impl @kit.ListDelegate for ListProbe with fn load_more(self, _, _) {
 ///|
 impl @kit.ListDelegate for ListProbe with fn render_initial(self, _, _) {
   if self.initial {
-    Some(@ui.div().h(50.0).child("最近搜索").into_any())
+    Some(
+      @ui.div().h(50.0).bg(list_initial_color).child("最近搜索").into_any(),
+    )
   } else {
     None
   }
@@ -430,20 +432,29 @@ test "列表：搜索：set_query 把搜索词交给委托、高亮第一行、�
 }
 
 ///|
+/// 初始内容的背景色。
+let list_initial_color : @scene.Rgba = @scene.rgb(0x5a6b7cU)
+
+///|
 test "列表：搜索框没有文字时显示初始内容，有文字就换成搜索结果" {
   let probe = list_probe([5])
   probe.initial = true
   let (app, window, list) = list_rig(probe, searchable=true)
   let initial = () => {
-    window.scene().quads().iter().any(q => q.bounds.height == 50.0) ||
-    probe.rendered == 0
+    window
+    .scene()
+    .quads()
+    .iter()
+    .any(q => q.background == Solid(list_initial_color))
   }
-  // 初始内容代替行
+  // 初始内容代替行：一行也没有构建
   assert_true(initial())
-  assert_eq(probe.rendered, 0)
+  assert_eq(list.read(app).scroll_handle().built_range(), (0, 0))
   list.update(app, (state, cx) => state.set_query("a", cx))
   list_draw(window)
-  assert_true(probe.rendered > 0)
+  assert_false(initial())
+  let (start, end) = list.read(app).scroll_handle().built_range()
+  assert_true(end > start)
 }
 
 ///|

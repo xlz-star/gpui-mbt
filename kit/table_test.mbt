@@ -1777,3 +1777,250 @@ test "对齐：列的 text_center、text_right 让表头和单元格的文字居
     assert_true((right - 293.0).abs() <= 2.5)
   }
 }
+
+///|
+/// 计数的测量叶子：每次测量给 `counts` 里自己的键记一次，预绘制时把位置记进
+/// `places`。用来看滚动时哪些格子重新布局了、放到了哪里。
+priv struct TableCounted {
+  key : String
+  counts : Map[String, Int32]
+  places : Map[String, @scene.Bounds]
+}
+
+///|
+impl @ui.Element for TableCounted with fn request_layout(self, window) {
+  window.request_measured_layout(
+    @ui.Style::new(),
+    (_, _, _, _) => {
+      self.counts[self.key] = self.counts.get(self.key).unwrap_or(0) + 1
+      (10.0, 10.0)
+    },
+    key=self.key,
+  )
+}
+
+///|
+impl @ui.Element for TableCounted with fn prepaint(self, bounds, _window) {
+  self.places[self.key] = bounds
+}
+
+///|
+impl @ui.Element for TableCounted with fn paint(_self, _bounds, _window) {
+
+}
+
+///|
+/// 一百行、十列（各 100 宽，第 0 列固定在左，第 9 列固定在右）的委托，每格是
+/// 键为“行:列”的计数叶子。
+priv struct TableCountingDelegate {
+  columns : Array[@kit.Column]
+  counts : Map[String, Int32]
+  places : Map[String, @scene.Bounds]
+}
+
+///|
+impl @kit.TableDelegate for TableCountingDelegate with fn columns_count(self, _) {
+  self.columns.length()
+}
+
+///|
+impl @kit.TableDelegate for TableCountingDelegate with fn rows_count(_self, _) {
+  100
+}
+
+///|
+impl @kit.TableDelegate for TableCountingDelegate with fn column(self, ix, _) {
+  self.columns[ix]
+}
+
+///|
+impl @kit.TableDelegate for TableCountingDelegate with fn render_td(
+  self,
+  row_ix,
+  col_ix,
+  _window,
+  _cx,
+) {
+  @ui.AnyElement::new(TableCounted::{
+    key: "\{row_ix}:\{col_ix}",
+    counts: self.counts,
+    places: self.places,
+  })
+}
+
+///|
+/// 表格上面放一个键为 `outer` 的计数叶子，下面是 352 x 200 的表格。
+priv struct TableCountingPage {
+  state : @ui.Entity[@kit.TableState[TableCountingDelegate]]
+  counts : Map[String, Int32]
+  places : Map[String, @scene.Bounds]
+}
+
+///|
+impl @ui.Render for TableCountingPage with fn render(self, _window, _cx) {
+  @ui.div()
+  .child(
+    @ui.AnyElement::new(TableCounted::{
+      key: "outer",
+      counts: self.counts,
+      places: self.places,
+    }),
+  )
+  .child(@ui.div().w(352.0).h(200.0).child(@kit.DataTable::new(self.state)))
+  .into_any()
+}
+
+///|
+/// 计数表格：表格在 y = 10 处，四周 1 像素边框，32 的表头，冻结第 0 行。横向滚动
+/// 区域 150 宽（350 - 两个固定列），没滚动时画第 1~3 列；表体可视 134 高，没滚动
+/// 时画第 1~5 行。应用的时钟读 `now`。
+fn table_counting_rig(
+  now~ : Ref[Double] = Ref(10000.0),
+) -> (@ui.Window, Map[String, Int32], Map[String, @scene.Bounds]) {
+  let app = @ui.App::new()
+  app.set_clock(() => now.val)
+  @kit.setup(app)
+  @kit.Theme::change(Light, app)
+  let window = @ui.Window::new(app)
+  let columns = table_columns(10)
+  columns[0].fixed_left() |> ignore
+  columns[9].fixed_right() |> ignore
+  let counts = Map([])
+  let places = Map([])
+  let state = app.new_entity(cx => {
+    @kit.TableState::new({ columns, counts, places, }, cx).frozen_rows(1)
+  })
+  window.set_root(
+    app.new_entity(_ => TableCountingPage::{ state, counts, places, }),
+  )
+  for _ in 0..<4 {
+    window.render_root(400.0, 400.0, 1.0) |> ignore
+  }
+  (window, counts, places)
+}
+
+///|
+/// 在表体上滚一下（`dx` 横向、`dy` 纵向，负的往右、往下），再画一帧。
+fn table_counting_wheel(window : @ui.Window, dx : Float, dy : Float) -> Unit {
+  window.dispatch_mouse_event(
+    ScrollWheel({
+      position: { x: 200.0, y: 150.0, },
+      delta_x: dx,
+      delta_y: dy,
+      modifiers: @ui.Modifiers::none(),
+    }),
+  )
+  window.render_root(400.0, 400.0, 1.0) |> ignore
+}
+
+///|
+fn table_copy_counts(counts : Map[String, Int32]) -> Map[String, Int32] {
+  let copy = Map([])
+  for key, n in counts {
+    copy[key] = n
+  }
+  copy
+}
+
+///|
+/// `before` 之后又测量过的键，排好序。
+fn table_measured_keys(
+  before : Map[String, Int32],
+  counts : Map[String, Int32],
+) -> Array[String] {
+  let keys = []
+  for key, n in counts {
+    if before.get(key) != Some(n) {
+      keys.push(key)
+    }
+  }
+  keys.sort()
+  keys
+}
+
+///|
+test "滚动布局：没滚满一行时哪里都不测量，行、固定列跟着偏移走，冻结行不动" {
+  let (window, counts, places) = table_counting_rig()
+  assert_true(counts.contains("outer"))
+  assert_true(counts.contains("5:3") && counts.contains("0:9"))
+  assert_false(counts.contains("6:1") || counts.contains("1:4"))
+  let before = table_copy_counts(counts)
+  let row = places["1:1"]
+  let fixed = places["1:0"]
+  let frozen = places["0:1"]
+  table_counting_wheel(window, 0.0, -5.0)
+  assert_eq(table_measured_keys(before, counts), [])
+  assert_eq(places["1:1"].y, row.y - 5.0)
+  assert_eq(places["1:0"].y, fixed.y - 5.0)
+  assert_eq(places["0:1"], frozen)
+}
+
+///|
+test "滚动布局：滚一整行时只测量新露出来那一行的格子，冻结行和固定列不再测量" {
+  let (window, counts, places) = table_counting_rig()
+  let before = table_copy_counts(counts)
+  let row = places["2:1"]
+  table_counting_wheel(window, 0.0, -32.0)
+  assert_eq(table_measured_keys(before, counts), [
+    "6:0", "6:1", "6:2", "6:3", "6:9",
+  ])
+  assert_eq(places["2:1"].y, row.y - 32.0)
+}
+
+///|
+test "滚动布局：横向在一列之内滚动时哪里都不测量，滚动列跟着走，固定列不动" {
+  let (window, counts, places) = table_counting_rig()
+  let before = table_copy_counts(counts)
+  let cell = places["1:1"]
+  let frozen = places["0:2"]
+  let fixed = places["1:0"]
+  let right = places["1:9"]
+  table_counting_wheel(window, -30.0, 0.0)
+  assert_eq(table_measured_keys(before, counts), [])
+  assert_eq(places["1:1"].x, cell.x - 30.0)
+  assert_eq(places["0:2"].x, frozen.x - 30.0)
+  assert_eq(places["1:0"], fixed)
+  assert_eq(places["1:9"], right)
+}
+
+///|
+test "滚动布局：横向滚过列边界时只测量新露出来那一列的格子，包括冻结行的" {
+  let (window, counts, places) = table_counting_rig()
+  let before = table_copy_counts(counts)
+  let cell = places["3:3"]
+  // 可视区域的右边缘 150 + 60 越过第 2 列的右边缘 200：多画到第 4 列
+  table_counting_wheel(window, -60.0, 0.0)
+  assert_eq(table_measured_keys(before, counts), [
+    "0:4", "1:4", "2:4", "3:4", "4:4", "5:4",
+  ])
+  assert_eq(places["3:4"].x, places["3:3"].x + 100.0)
+  assert_eq(places["3:3"].x, cell.x - 60.0)
+}
+
+///|
+test "滚动布局：滚过头的橡皮筋在预绘制时把行挪开，不重新测量，停下后弹回原位" {
+  let now = Ref(10000.0)
+  let (window, counts, places) = table_counting_rig(now~)
+  let frames = (n : Int32) => {
+    for _ in 0..<n {
+      now.val = now.val + 16.0
+      window.advance_time() |> ignore
+      window.render_root(400.0, 400.0, 1.0) |> ignore
+    }
+  }
+  let before = table_copy_counts(counts)
+  let row = places["1:1"]
+  let frozen = places["0:1"]
+  // 在顶部继续往上滚 50：过头的部分折成 15 的橡皮筋偏移，行往下拉
+  table_counting_wheel(window, 0.0, 50.0)
+  frames(5)
+  assert_eq(table_measured_keys(before, counts), [])
+  assert_true(places["1:1"].y > row.y + 10.0)
+  assert_eq(places["0:1"], frozen)
+  // 停下一会儿弹回原位；拉开时被挤出可视区域的第 5 行重新露出来，要重新布局
+  frames(60)
+  assert_eq(places["1:1"], row)
+  assert_eq(table_measured_keys(before, counts), [
+    "5:0", "5:1", "5:2", "5:3", "5:9",
+  ])
+}

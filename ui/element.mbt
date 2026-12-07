@@ -37,6 +37,8 @@ struct AnyElement {
   element : &Element
   mut layout_id : LayoutId
   mut bounds : @scene.Bounds
+  /// 单独布局时（`layout_as_root`）节点所在的布局树；在父元素的布局里时为 `None`
+  mut root : LayoutRoot?
 }
 
 ///|
@@ -45,6 +47,7 @@ pub fn[E : Element] AnyElement::new(element : E) -> AnyElement {
     element: element as &Element,
     layout_id: LayoutId(-1),
     bounds: @scene.Bounds::new(0.0, 0.0, 0.0, 0.0),
+    root: None,
   }
 }
 
@@ -61,13 +64,33 @@ pub fn AnyElement::request_layout(
 ) -> LayoutId {
   let id = self.element.request_layout(window)
   self.layout_id = id
+  self.root = None
   id
 }
 
 ///|
 /// 第二阶段：父元素左上角在 (`x`, `y`)（窗口坐标，逻辑像素）时，
 /// 按布局结果（相对父元素左上角）算出本元素的位置并执行 `prepaint`。
+///
+/// 单独布局过的元素（`layout_as_root`）的父元素是它的根容器：(`x`, `y`) 是根
+/// 容器的左上角，可以每帧不同，不影响布局。
 pub fn AnyElement::prepaint_at(
+  self : AnyElement,
+  x : Float,
+  y : Float,
+  window : Window,
+) -> Unit {
+  guard self.root is Some(root) else { return self.place(x, y, window) }
+  let outer = window.layout_state
+  window.layout_state = root.state
+  window.parent_bounds.push(@scene.Bounds::new(x, y, root.width, root.height))
+  self.place(x, y, window)
+  window.parent_bounds.pop() |> ignore
+  window.layout_state = outer
+}
+
+///|
+fn AnyElement::place(
   self : AnyElement,
   x : Float,
   y : Float,

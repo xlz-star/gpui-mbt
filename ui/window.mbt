@@ -510,7 +510,7 @@ fn Window::draw_frame(
     },
   )
   self.commit_layout()
-  self.compute_layout(viewport, width, Some(height))
+  self.compute_layout(viewport, Definite(width), Definite(height))
   root.prepaint_at(0.0, 0.0, self)
   self.prepaint_deferred()
   self.prepaint_drag_preview(preview)

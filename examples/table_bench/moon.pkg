@@ -1,0 +1,10 @@
+import {
+  "xlz-star/gpui-mbt/examples/kit_gallery",
+  "xlz-star/gpui-mbt/kit",
+  "xlz-star/gpui-mbt/ui",
+  "moonbitlang/core/bench",
+}
+
+supported_targets = "native"
+
+pkgtype(kind: "executable")

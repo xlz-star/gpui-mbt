@@ -1,7 +1,8 @@
 // 行高不一的虚拟列表（与 GPUI 的 `list` 相同）：每帧只构建、布局看得见的几项。
 //
-// 每项按列表的宽度单独布局（各用一棵布局树，画过的项保留到下一帧，排版缓存
-// 照常命中），先量出高度再定位置，所以同一帧里就能排对，不用等下一帧补画。
+// 每项按列表的宽度单独布局（`layout_as_root`，各用一棵布局树，画过的项保留到
+// 下一帧，排版缓存照常命中），先量出高度再定位置，所以同一帧里就能排对，不用
+// 等下一帧补画。
 // 滚动位置记成“可视区域顶边落在第几项、离它顶边多远”，上面的项高度变了
 // （折叠展开、宽度变了、内容变长）也不会把看着的内容挤走。没画过的项按测过的
 // 平均高度估计，只用来定滚动条。
@@ -28,9 +29,8 @@ struct ListState {
   mut offset : Float
   /// 跟着末尾（只在 `Bottom` 对齐时有）：内容变长时继续显示最后面
   mut follow_tail : Bool
-  /// 上一帧画过的项的布局树；本帧画到的放进 `next_layouts`，帧末替换
-  mut layouts : @hashmap.HashMap[Int32, LayoutState]
-  mut next_layouts : @hashmap.HashMap[Int32, LayoutState]
+  /// 各项单独布局用的布局树，按项的下标
+  roots : LayoutRoots[Int32]
   /// 滚动条：长度和位置按估计的内容总高度
   scroll : ScrollHandle
   /// 上一帧画出的滚动条偏移；拖动滚动条改了偏移时，按估计的高度跳过去
@@ -50,8 +50,7 @@ pub fn ListState::new(
     top: 0,
     offset: 0.0,
     follow_tail: alignment is Bottom,
-    layouts: @hashmap.HashMap([]),
-    next_layouts: @hashmap.HashMap([]),
+    roots: LayoutRoots::new(),
     scroll: ScrollHandle::new(),
     shown_offset: 0.0,
   }
@@ -70,7 +69,7 @@ pub fn ListState::set_count(self : ListState, count : Int32) -> Unit {
   }
   while self.heights.length() > count {
     self.heights.pop() |> ignore
-    self.layouts.remove(self.heights.length())
+    self.roots.remove(self.heights.length())
   }
   self.count = count
 }
@@ -79,7 +78,7 @@ pub fn ListState::set_count(self : ListState, count : Int32) -> Unit {
 /// 内容整个换了：忘掉测得的高度，回到开头（`Bottom` 对齐时回到末尾）。
 pub fn ListState::reset(self : ListState, count : Int32) -> Unit {
   self.heights.clear()
-  self.layouts.clear()
+  self.roots.clear()
   self.count = 0
   self.set_count(count)
   self.top = 0
@@ -176,7 +175,6 @@ fn ListState::jump_to(
 priv struct ListItem {
   index : Int32
   element : AnyElement
-  layout : LayoutState
   height : Float
   mut y : Float
 }
@@ -187,15 +185,12 @@ priv struct List {
   state : ListState
   style : Style
   render : (Int32) -> AnyElement
-  /// 布局阶段继承到的文字样式
-  mut text : ResolvedText
   mut items : Array[ListItem]
   mut hitbox : HitboxId?
 }
 
 ///|
 impl Element for List with fn request_layout(self, window) {
-  self.text = window.text_style()
   window.request_layout(self.style, [])
 }
 
@@ -212,25 +207,15 @@ fn List::measure(
     return item
   }
   let state = self.state
-  let layout = match state.layouts.get(index) {
-    Some(layout) => layout
-    None => LayoutState::new()
-  }
-  let outer = window.layout_state
-  window.layout_state = layout
-  window.begin_layout_frame()
-  window.text_styles.push(self.text)
   let element = (self.render)(index)
-  let id = element.request_layout(window)
-  window.text_styles.pop() |> ignore
-  let root = window.request_layout({ ..Style::new(), width: Px(width), }, [id])
-  window.commit_layout()
-  window.compute_layout(root, width, None)
-  let height = window.layout(root).height
-  window.layout_state = outer
+  let (_, height) = element.layout_as_root(
+    state.roots.root(index, window),
+    Definite(width),
+    MaxContent,
+    window,
+  )
   state.heights[index] = height
-  state.next_layouts.set(index, layout)
-  let item = { index, element, layout, height, y: 0.0, }
+  let item = { index, element, height, y: 0.0, }
   built.set(index, item)
   item
 }
@@ -239,7 +224,6 @@ fn List::measure(
 impl Element for List with fn prepaint(self, bounds, window) {
   let state = self.state
   self.hitbox = Some(window.insert_hitbox(bounds))
-  state.next_layouts.clear()
   let estimate = state.estimate(bounds.height / 4.0)
   // 拖了滚动条：按估计的高度跳到对应位置
   if state.scroll.offset != state.shown_offset {
@@ -336,17 +320,10 @@ impl Element for List with fn prepaint(self, bounds, window) {
   state.shown_offset = state.scroll.offset
   window.with_content_mask(bounds, () => {
     for item in items {
-      let outer = window.layout_state
-      window.layout_state = item.layout
       item.element.prepaint_at(bounds.x, item.y, window)
-      window.layout_state = outer
     }
   })
   self.items = items
-  // 只保留本帧画到的项的布局树
-  let layouts = state.layouts
-  state.layouts = state.next_layouts
-  state.next_layouts = layouts
 }
 
 ///|
@@ -406,7 +383,6 @@ pub fn[E : IntoElement] list(
     state,
     style,
     render: i => render(i).into_any(),
-    text: default_text,
     items: [],
     hitbox: None,
   })

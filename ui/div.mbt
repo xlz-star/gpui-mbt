@@ -15,9 +15,9 @@ struct ScrollHandle {
   mut max_offset_x : Float
   /// 拖动横向滚动条时，按下点在滑块里的横向位置；没在拖动时为 `None`。
   mut drag_x : Float?
-  /// 虚拟列表用（见 `uniform_list`）：上一帧可视区域顶边在行内容里的位置减去
-  /// 滚动偏移。还没画过时为 `None`，按负的上边框加上内边距算
-  mut rows_view_top : Float?
+  /// 虚拟列表（见 `uniform_list`）各行单独布局用的布局树，按行号；没用过时
+  /// 为 `None`
+  mut rows : LayoutRoots[Int32]?
 }
 
 ///|
@@ -29,7 +29,7 @@ pub fn ScrollHandle::new() -> ScrollHandle {
     offset_x: 0.0,
     max_offset_x: 0.0,
     drag_x: None,
-    rows_view_top: None,
+    rows: None,
   }
 }
 
@@ -214,6 +214,16 @@ fn Interactivity::new() -> Interactivity {
 }
 
 ///|
+/// 不参加容器的布局、预绘制时才构建的子元素（`uniform_list` 的行）。
+priv struct LazyChildren {
+  /// 滚动内容的底边（相对容器左上角，不含底部的内边距和边框），定滚动范围
+  bottom : Float
+  /// 容器的滚动偏移为 (横向, 纵向) 时构建子元素，各自单独布局并预绘制，
+  /// 返回它们供绘制
+  prepaint : (@scene.Bounds, Float, Float, Window) -> Array[AnyElement]
+}
+
+///|
 /// 通用容器：flex / 块级布局、背景、边框、圆角、阴影、裁剪、纵向和横向滚动，
 /// 以及鼠标、键盘交互。样式用链式方法设置，每个方法都修改自身并返回自身。
 struct Div {
@@ -225,6 +235,8 @@ struct Div {
   interactivity : Interactivity
   /// 本帧的布局节点
   mut layout_id : LayoutId
+  /// 预绘制时才构建的子元素，见 `LazyChildren`；有它时 `children` 在布局阶段是空的
+  mut lazy_children : LazyChildren?
 }
 
 ///|
@@ -236,7 +248,28 @@ pub fn div() -> Div {
     scrollbars_hidden: false,
     interactivity: Interactivity::new(),
     layout_id: LayoutId(-1),
+    lazy_children: None,
   }
+}
+
+///|
+/// 让容器的子元素不参加布局、在预绘制时才构建（与 GPUI 的
+/// `Interactivity::prepaint(content_size, f)` 相同，虚拟列表用）：容器只登记自己
+/// 一个布局节点，滚动范围的底边是 `bottom`（相对容器左上角，不含底部的内边距和
+/// 边框）。预绘制时，在容器的裁剪里、滚动偏移收回到范围以内之后调用
+/// `prepaint(容器的位置, 横向偏移, 纵向偏移, window)`：它构建看得见的子元素，
+/// 各自单独布局（`AnyElement::layout_as_root`）并预绘制，返回它们供绘制。容器
+/// 不能再有普通的子元素。
+pub fn Div::lazy_children(
+  self : Div,
+  bottom : Float,
+  prepaint : (@scene.Bounds, Float, Float, Window) -> Array[AnyElement],
+) -> Div {
+  guard self.children.is_empty() else {
+    abort("lazy_children 的容器里不能再有普通的子元素")
+  }
+  self.lazy_children = Some({ bottom, prepaint, })
+  self
 }
 
 ///|
@@ -345,13 +378,18 @@ fn with_optional_mask(
 }
 
 ///|
-pub impl Element for Div with fn request_layout(self, window) {
+/// 点击、拖动的按下和松开可能分属两帧，需要跨帧稳定的编号把它们对上。
+fn Div::check_id(self : Div) -> Unit {
   let ia = self.interactivity
   if (!ia.click.is_empty() || ia.dnd is Some({ source: Some(_), .. })) &&
     ia.id is None {
-    // 按下和松开可能分属两帧，需要跨帧稳定的编号把它们对上
     abort("on_click、on_drag 需要先用 id() 给元素一个编号")
   }
+}
+
+///|
+pub impl Element for Div with fn request_layout(self, window) {
+  self.check_id()
   let ids = []
   // 子元素在布局阶段也要拿到完整的编号路径（动画按它记住状态）
   window.with_element_id(self.interactivity.id, () => {
@@ -382,10 +420,14 @@ fn Div::update_scroll(
   let style = self.style
   let mut content_right : Float = 0.0
   let mut content_bottom : Float = 0.0
-  for child in self.children {
-    let layout = window.layout(child.layout_id)
-    content_right = content_right.max(layout.x + layout.width)
-    content_bottom = content_bottom.max(layout.y + layout.height)
+  match self.lazy_children {
+    Some(lazy_children) => content_bottom = lazy_children.bottom
+    None =>
+      for child in self.children {
+        let layout = window.layout(child.layout_id)
+        content_right = content_right.max(layout.x + layout.width)
+        content_bottom = content_bottom.max(layout.y + layout.height)
+      }
   }
   scroll.max_offset_x = if style.overflow_x is Scroll {
     let content_width = content_right +
@@ -437,12 +479,19 @@ pub impl Element for Div with fn prepaint(self, bounds, window) {
           // 子元素预绘制时看得到本元素的边框盒，见 `Window::parent_bounds`
           window.parent_bounds.push(bounds)
           with_text_style_if(window, self.style.text, () => {
-            for child in self.children {
-              child.prepaint_at(
-                bounds.x - offset_x,
-                bounds.y - offset_y,
-                window,
-              )
+            match self.lazy_children {
+              Some(lazy_children) =>
+                self.children.append(
+                  (lazy_children.prepaint)(bounds, offset_x, offset_y, window),
+                )
+              None =>
+                for child in self.children {
+                  child.prepaint_at(
+                    bounds.x - offset_x,
+                    bounds.y - offset_y,
+                    window,
+                  )
+                }
             }
           })
           window.parent_bounds.pop() |> ignore

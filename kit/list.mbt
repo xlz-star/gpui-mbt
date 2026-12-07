@@ -5,8 +5,9 @@
 //
 // 与 gpui-kit 的不同：
 //
-// - 项高在预绘制时从构建出的行量出来，不是单独布局一个样本行；样本行取
-//   `item_to_measure_index` 那一行，没构建出来就取构建出的第一行。
+// - 量行高时单独布局样本行、分区头和分区尾用的宽高是 max-content，不是
+//   min-content：GPUI 的文字在 min-content 下不换行，这里的文字会在每个可断点处
+//   换行，行就量高了。
 // - 搜索在 `perform_search` 里同步完成（没有异步任务）；搜索框右边的转圈在搜索
 //   开始后保持 100 毫秒，避免闪烁。
 // - 没有 `scroll_bounce`（过度滚动回弹）和 `scrollbar_visible`：滚动条由容器画。
@@ -214,8 +215,8 @@ pub struct ListState[D] {
   priv mut last_query : String?
   priv scroll : VirtualListHandle
   priv rows_cache : RowsCache
-  /// 预绘制时量到的三种项的高度，下一帧交给 `rows_cache`
-  priv mut next_measured : MeasuredEntrySize
+  /// 构建时量样本行、第 0 个分区头、第 0 个分区尾用的布局树
+  priv measure_roots : (@ui.LayoutRoot, @ui.LayoutRoot, @ui.LayoutRoot)
   priv mut selected_index : IndexPath?
   priv mut item_to_measure_index : IndexPath
   priv mut deferred_scroll_to_index : (IndexPath, ListScrollStrategy)?
@@ -249,7 +250,11 @@ pub fn[D : ListDelegate] ListState::new(
     last_query: Some(""),
     scroll: VirtualListHandle::new(),
     rows_cache: RowsCache::new(),
-    next_measured: MeasuredEntrySize::initial(),
+    measure_roots: (
+      @ui.LayoutRoot::new(),
+      @ui.LayoutRoot::new(),
+      @ui.LayoutRoot::new(),
+    ),
     selected_index: None,
     item_to_measure_index: IndexPath::default(),
     deferred_scroll_to_index: None,
@@ -473,7 +478,7 @@ pub fn[D : ListDelegate] ListState::set_query(
 }
 
 ///|
-/// 量行高时用哪一行做样本：该行没有构建出来时取构建出来的第一行。
+/// 量行高时用哪一行做样本：那一行不存在时取第一个有行的分区的第一行。
 pub fn[D] ListState::set_item_to_measure_index(
   self : ListState[D],
   ix : IndexPath,
@@ -773,13 +778,57 @@ pub fn[D] ListState::reset_held_items_height(self : ListState[D]) -> Unit {
 }
 
 ///|
-/// 拍平行缓存：分区数、各分区行数或量到的项高变了才重新拍平。
+/// 量出行、分区头、分区尾的高度（单独布局样本行、第 0 个分区头和分区尾），再
+/// 拍平行缓存：分区数、各分区行数或量到的高度变了才重新拍平。
 fn[D : ListDelegate] ListState::prepare_items_if_needed(
   self : ListState[D],
-  app : @ui.App,
+  window : @ui.Window,
+  cx : @ui.Context[ListState[D]],
 ) -> Unit {
+  let app = cx.app()
   let sections_count = self.delegate.sections_count(app).max(1)
-  self.rows_cache.prepare_if_needed(sections_count, self.next_measured, section => {
+  let (item_root, header_root, footer_root) = self.measure_roots
+  let mut measured : MeasuredEntrySize = Default::default()
+  // 样本行：请求的那一行不存在时取第一个有行的分区的第一行，请求的下标保留
+  let requested = self.item_to_measure_index
+  let item_to_measure = if requested.section < sections_count &&
+    requested.row < self.delegate.items_count(requested.section, app) {
+    Some(requested)
+  } else {
+    let mut found : IndexPath? = None
+    for section in 0..<sections_count {
+      if self.delegate.items_count(section, app) > 0 {
+        found = Some(IndexPath::default().with_section(section))
+        break
+      }
+    }
+    found
+  }
+  if item_to_measure is Some(index) {
+    let (_, height) = self
+      .render_list_item(index, window, cx)
+      .layout_as_root(item_root, MaxContent, MaxContent, window)
+    measured = { ..measured, item: height, }
+  }
+  if self.delegate.render_section_header(0, window, cx) is Some(el) {
+    let (_, height) = el.layout_as_root(
+      header_root,
+      MaxContent,
+      MaxContent,
+      window,
+    )
+    measured = { ..measured, section_header: height, }
+  }
+  if self.delegate.render_section_footer(0, window, cx) is Some(el) {
+    let (_, height) = el.layout_as_root(
+      footer_root,
+      MaxContent,
+      MaxContent,
+      window,
+    )
+    measured = { ..measured, section_footer: height, }
+  }
+  self.rows_cache.prepare_if_needed(sections_count, measured, section => {
     self.delegate.items_count(section, app)
   })
 }
@@ -875,13 +924,26 @@ fn[D : ListDelegate] ListState::render_items(
     area.child(self.delegate.render_empty(window, cx)) |> ignore
     return area.into_any()
   }
+  // 限了最大高度时按内容定高（`Infer`），否则占满行区域（`Auto`）
   let container = @ui.div().w_full()
   let pad = self.options.padding
   if pad > 0.0 {
     container.p(pad) |> ignore
   }
-  if self.options.max_height is Some(max) {
-    container.max_h(max) |> ignore
+  let sizing : ListSizingBehavior = match self.options.max_height {
+    Some(max) => {
+      container.max_h(max) |> ignore
+      Infer
+    }
+    None => {
+      container.h_full() |> ignore
+      Auto
+    }
+  }
+  let item_to_measure_index = match
+    rows_cache.position_of(self.item_to_measure_index) {
+    Some(position) => position
+    None => rows_cache.first_entry_position().unwrap_or(0)
   }
   area.child(
     v_virtual_list(
@@ -908,66 +970,12 @@ fn[D : ListDelegate] ListState::render_items(
           }
         })
       },
-      on_measure=(start, heights) => self.on_measure(start, heights, cx),
+      sizing~,
+      item_to_measure_index~,
     ),
   )
   |> ignore
   area.into_any()
-}
-
-///|
-/// 预绘制时量到了构建出的各项的高度：样本行（`item_to_measure_index`，没有就取
-/// 构建出的第一行）、第一个分区头、第一个分区尾的高度决定同类的估计高度。
-/// 估计变了返回真，下一帧重新拍平。
-fn[D] ListState::on_measure(
-  self : ListState[D],
-  start : Int32,
-  heights : Array[Float],
-  cx : @ui.Context[ListState[D]],
-) -> Bool {
-  let mut first_item : Float? = None
-  let mut requested_item : Float? = None
-  let mut header : Float? = None
-  let mut footer : Float? = None
-  for k, height in heights {
-    match self.rows_cache.get(start + k) {
-      Some(Entry(ix)) => {
-        if first_item is None {
-          first_item = Some(height)
-        }
-        if ix == self.item_to_measure_index {
-          requested_item = Some(height)
-        }
-      }
-      Some(SectionHeader(_)) => if header is None { header = Some(height) }
-      Some(SectionFooter(_)) => if footer is None { footer = Some(height) }
-      None => ()
-    }
-  }
-  let current = self.rows_cache.measured
-  let next : MeasuredEntrySize = {
-    item: match requested_item {
-      Some(h) => h
-      None =>
-        match first_item {
-          Some(h) => h
-          None => current.item
-        }
-    },
-    section_header: header.unwrap_or(current.section_header),
-    section_footer: footer.unwrap_or(current.section_footer),
-  }
-  self.next_measured = next
-  if (next.item - current.item).abs() > 0.01 ||
-    (next.section_header - current.section_header).abs() > 0.01 ||
-    (next.section_footer - current.section_footer).abs() > 0.01 {
-    cx.notify()
-    true
-  } else {
-    // 差在 0.01 以内：保持原值，免得每帧重新拍平
-    self.next_measured = current
-    false
-  }
 }
 
 ///|
@@ -1040,7 +1048,7 @@ impl[D : ListDelegate] @ui.Render for ListState[D] with fn render(
   cx,
 ) {
   let app = cx.app()
-  self.prepare_items_if_needed(app)
+  self.prepare_items_if_needed(window, cx)
   // 滚到选中的行
   if self.deferred_scroll_to_index is Some((ix, strategy)) {
     self.deferred_scroll_to_index = None

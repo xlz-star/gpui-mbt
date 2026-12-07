@@ -2,9 +2,10 @@
 // 绘制结果，不再调用 `render`，也不再布局、预绘制和绘制。
 //
 // 缓存视图在外层布局里是一个按给定样式定尺寸的叶子节点，内容在预绘制阶段
-// 按这个尺寸单独布局（每个缓存视图一棵布局树，跨帧保留）。重画时录下它在
-// 预绘制和绘制阶段的全部输出；下一帧满足 `ViewCaches::reusable` 的条件时，
-// 原样重放这些输出。缓存视图可以嵌套：里面的视图重放时同样记进外层的录制。
+// 按这个尺寸单独布局（`layout_as_root`，每个缓存视图一棵布局树，跨帧保留）。
+// 重画时录下它在预绘制和绘制阶段的全部输出；下一帧满足 `ViewCaches::reusable`
+// 的条件时，原样重放这些输出。缓存视图可以嵌套：里面的视图重放时同样记进外层
+// 的录制。
 
 ///|
 /// 缓存视图能否沿用上一帧的结果，取决于这些外部条件是否和上一帧相同。
@@ -54,7 +55,7 @@ priv struct PhaseRecord {
 priv struct ViewCacheEntry {
   key : ViewCacheKey
   /// 内容的布局树，重画时接着用
-  layout : LayoutState
+  layout : LayoutRoot
   prepaint : PhaseRecord
   paint : PhaseRecord
   scene : @scene.SceneRecording
@@ -287,17 +288,14 @@ priv struct CachedView {
   view_id : Int32
   view : () -> AnyElement
   style : Style
-  /// 布局阶段继承到的文字样式
-  mut text : ResolvedText
   /// 本帧沿用的录制
   mut reused : ViewCacheEntry?
   /// 本帧重画的内容，以及外部条件、布局树和预绘制阶段的录制
-  mut rendered : (AnyElement, ViewCacheKey, LayoutState, PhaseRecord)?
+  mut rendered : (AnyElement, ViewCacheKey, LayoutRoot, PhaseRecord)?
 }
 
 ///|
 impl Element for CachedView with fn request_layout(self, window) {
-  self.text = window.text_style()
   window.request_layout(self.style, [])
 }
 
@@ -306,7 +304,7 @@ impl Element for CachedView with fn prepaint(self, bounds, window) {
   let key : ViewCacheKey = {
     bounds,
     mask: window.content_mask(),
-    text: self.text,
+    text: window.text_style(),
     opacity: window.scene.opacity(),
     transform: window.transform,
     clip: window.clip,
@@ -319,33 +317,22 @@ impl Element for CachedView with fn prepaint(self, bounds, window) {
     window.replay_phase(entry.prepaint)
     return
   }
-  let layout = match previous {
+  let root = match previous {
     Some(entry) => entry.layout
-    None => LayoutState::new()
+    None => LayoutRoot::new()
   }
   let mark = window.phase_mark()
   // 内容按本元素的尺寸单独布局
-  let outer = window.layout_state
-  window.layout_state = layout
-  window.begin_layout_frame()
-  window.text_styles.push(self.text)
   let child = (self.view)()
-  // 内容的根元素没有边框的父元素：父元素就是缓存视图自己
-  window.parent_borders.push(@scene.Edges::all(0.0))
-  let id = child.request_layout(window)
-  window.parent_borders.pop() |> ignore
-  window.text_styles.pop() |> ignore
-  let root = window.request_layout(
-    { ..Style::new(), width: Px(bounds.width), height: Px(bounds.height), },
-    [id],
+  child.layout_as_root(
+    root,
+    Definite(bounds.width),
+    Definite(bounds.height),
+    window,
   )
-  window.commit_layout()
-  window.compute_layout(root, bounds.width, Some(bounds.height))
-  window.parent_bounds.push(bounds)
+  |> ignore
   child.prepaint_at(bounds.x, bounds.y, window)
-  window.parent_bounds.pop() |> ignore
-  window.layout_state = outer
-  self.rendered = Some((child, key, layout, window.record_phase(mark)))
+  self.rendered = Some((child, key, root, window.record_phase(mark)))
 }
 
 ///|
@@ -415,7 +402,6 @@ pub fn[V : Render] cached_view(entity : Entity[V], style : Style) -> AnyElement 
     view_id: entity.id,
     view: () => view(entity),
     style,
-    text: default_text,
     reused: None,
     rendered: None,
   })
