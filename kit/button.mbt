@@ -1014,13 +1014,27 @@ pub impl @ui.RenderOnce for Button with fn render(self, window, app) {
     })
     |> ignore
   }
-  // 内容：图标（加载中没有图标时是转圈）、标签、子元素、下拉箭头
+  // 内容：图标（加载中没有图标时是转圈）、标签、子元素、下拉箭头。和 gpui-kit 一样
+  // 放在一层占满按钮、不换行、带裁剪的容器里
   let icon_size = match self.size {
     Px(v) => v * 0.75
     size => size.icon_size()
   }
+  let content = h_flex()
+    .flex_row_dir(app)
+    .w_full()
+    .min_w(0.0)
+    .overflow_hidden()
+    .whitespace_nowrap()
+    .justify_center()
+    .gap(
+      match self.size {
+        XSmall | Small => rem(0.25)
+        _ => rem(0.5)
+      },
+    )
   match self.icon {
-    Some(name) => root.child(@icons.icon(name).size(icon_size)) |> ignore
+    Some(name) => content.child(@icons.icon(name).size(icon_size)) |> ignore
     None =>
       if self.loading {
         // 加载中没有图标时，图标的位置是转圈
@@ -1028,24 +1042,25 @@ pub impl @ui.RenderOnce for Button with fn render(self, window, app) {
         if self.loading_icon is Some(name) {
           spinner.icon(name) |> ignore
         }
-        root.child(spinner) |> ignore
+        content.child(spinner) |> ignore
       }
   }
   if self.label is Some(label) {
-    root.child(@ui.div().min_w(0.0).truncate().child(label)) |> ignore
+    content.child(@ui.div().min_w(0.0).truncate().child(label)) |> ignore
   }
-  root.children(self.children) |> ignore
+  content.children(self.children) |> ignore
   if self.dropdown_caret {
     if !icon_only {
-      root.justify_between() |> ignore
+      content.justify_between() |> ignore
     }
-    root.child(
+    content.child(
       @icons.icon(ChevronDown)
       .size(icon_size)
       .text_color(normal.fg.opacity(0.75)),
     )
     |> ignore
   }
+  root.child(content) |> ignore
   if self.loading && !disabled {
     root.opacity(0.8) |> ignore
   }

@@ -662,9 +662,17 @@ impl[V] @ui.Render for ComboboxState[V] with fn render(self, window, cx) {
     .w_full()
     .min_w(0.0)
     .overflow_hidden()
+    .whitespace_nowrap()
     .justify_between()
     .gap(4.0)
-    .child(@ui.div().flex_1().min_w(0.0).overflow_hidden().child(body))
+    .child(
+      @ui.div()
+      .flex_1()
+      .min_w(0.0)
+      .overflow_hidden()
+      .whitespace_nowrap()
+      .child(body),
+    )
     .child(trailing),
   )
   |> ignore

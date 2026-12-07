@@ -20,6 +20,7 @@ pub fn[C] ChicleTree::ChicleTree() -> ChicleTree[C] {
     parents: [],
     node_context_data: [],
     config: ChicleConfig(),
+    finalize_stack: [],
   }
 }
 
@@ -36,6 +37,7 @@ fn[C] NodeData::new(style : Style, context : C?) -> NodeData {
     unrounded_layout: Layout::zero(),
     final_layout: Layout::zero(),
     first_baselines: Point(x=None, y=None),
+    cached_baseline: None,
     cache: Cache(),
     effective_margin_top: 0.0,
     effective_margin_bottom: 0.0,

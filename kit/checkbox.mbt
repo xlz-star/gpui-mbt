@@ -297,12 +297,11 @@ pub impl @ui.RenderOnce for Checkbox with fn render(self, window, app) {
   if has_content {
     let column = v_flex()
       .flex_1()
-      .min_w(0.0)
       .overflow_hidden()
       .line_height(text_size * 1.25)
       .gap(rem(0.25))
     if self.label is Some(label) {
-      column.child(label) |> ignore
+      column.child(@ui.div().size_full().child(label)) |> ignore
     }
     root.child(column.children(self.children)) |> ignore
   }

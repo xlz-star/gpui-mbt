@@ -5,9 +5,6 @@
 //
 // 与 gpui-kit 的不同：
 //
-// - 量行高时单独布局样本行、分区头和分区尾用的宽高是 max-content，不是
-//   min-content：GPUI 的文字在 min-content 下不换行，这里的文字会在每个可断点处
-//   换行，行就量高了。
 // - 搜索在 `perform_search` 里同步完成（没有异步任务）；搜索框右边的转圈在搜索
 //   开始后保持 100 毫秒，避免闪烁。
 // - 没有 `scrollbar_visible`：滚动条由容器画。回弹（`scroll_bounce`）由
@@ -809,17 +806,18 @@ fn[D : ListDelegate] ListState::prepare_items_if_needed(
     }
     found
   }
+  // 和 gpui-kit 相同，按 min-content 量：文字不折行，量出的是一行的高度
   if item_to_measure is Some(index) {
     let (_, height) = self
       .render_list_item(index, window, cx)
-      .layout_as_root(item_root, MaxContent, MaxContent, window)
+      .layout_as_root(item_root, MinContent, MinContent, window)
     measured = { ..measured, item: height, }
   }
   if self.delegate.render_section_header(0, window, cx) is Some(el) {
     let (_, height) = el.layout_as_root(
       header_root,
-      MaxContent,
-      MaxContent,
+      MinContent,
+      MinContent,
       window,
     )
     measured = { ..measured, section_header: height, }
@@ -827,8 +825,8 @@ fn[D : ListDelegate] ListState::prepare_items_if_needed(
   if self.delegate.render_section_footer(0, window, cx) is Some(el) {
     let (_, height) = el.layout_as_root(
       footer_root,
-      MaxContent,
-      MaxContent,
+      MinContent,
+      MinContent,
       window,
     )
     measured = { ..measured, section_footer: height, }

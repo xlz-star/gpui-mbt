@@ -72,7 +72,6 @@ fn[C] resolve_flex_auto_min_main(
       Horizontal
     },
     Line(start=false, end=false),
-    Point::zero(),
   )
   tree.nodes[child_id].style = original_style
   tree.set_unrounded_layout(child_id, original_layout)

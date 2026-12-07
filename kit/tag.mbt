@@ -236,7 +236,6 @@ pub impl @ui.RenderOnce for Tag with fn render(self, _window, _app) {
     _ => rem(0.75)
   }
   let tag = h_flex()
-    .flex_none()
     .border(1.0)
     .text_size(text_size)
     .line_height(text_size * 1.25)

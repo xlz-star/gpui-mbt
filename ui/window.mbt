@@ -3,9 +3,10 @@
 #derive(Eq, Debug)
 pub(all) enum AvailableSpace {
   Definite(Float)
-  /// 尽量窄：文字在每个可断点处都换行
+  /// 按内容的最小宽度量。文字在这种宽度和最大内容宽度下都不折行（与 GPUI
+  /// 相同，见 `text.mbt`），所以文字的最小内容宽度就是它的完整宽度
   MinContent
-  /// 尽量宽：文字不换行
+  /// 按内容的最大宽度量
   MaxContent
 }
 

@@ -368,8 +368,10 @@ fn Chat::user_message(
     |> ignore
   }
   row.child(
+    // 对话区比最大宽度还窄时气泡跟着变窄（文字在 flex 行里不会自己缩窄），在里面折行
     @ui.div()
     .max_w(600.0)
+    .min_w(0.0)
     .px(14.0)
     .py(10.0)
     .rounded(16.0)

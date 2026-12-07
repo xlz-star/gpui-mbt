@@ -18,7 +18,6 @@ fn[C] compute_leaf_layout(
   node_id : NodeId,
   known_dimensions : Size[Double?],
   available_space : Size[AvailableSpace],
-  absolute_origin : Point[Double],
 ) -> Unit raise ChicleError {
   let tree = view.tree
   let node = match tree.nodes.get(node_id) {
@@ -268,7 +267,7 @@ fn[C] compute_leaf_layout(
   }
   tree.set_unrounded_layout(node_id, {
     ..Layout::zero(),
-    location: absolute_origin,
+    location: Point::zero(),
     size: border_box_size,
     content_size: measured,
     scrollbar_size: Size(width=scrollbar_y, height=scrollbar_x),

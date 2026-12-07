@@ -38,11 +38,7 @@ fn[C] ChicleView::compute_root_layout(
       true,
     )
   }
-  if tree.config.use_rounding {
-    round_layout_tree_and_mark_clean(tree, root)
-  } else {
-    copy_unrounded_layout_tree_and_mark_clean(tree, root)
-  }
+  finalize_layout_tree(tree, root, tree.config.use_rounding)
 }
 
 ///|
@@ -341,71 +337,94 @@ fn rect_is_zero(rect : Rect[Dimension]) -> Bool {
 }
 
 ///|
-fn[C] round_layout_tree_and_mark_clean(
+/// 布局算完以后定下 `root` 下面每个节点的最终布局，并把节点标成干净的。
+///
+/// 节点的位置相对父节点存放，取整却要按绝对坐标做：从布局根起把位置逐层加起来，
+/// 每条边各自取整，子节点再减去父节点取整后的位置，各条边都落在整像素上（父节点
+/// 在 0.6、子节点相对它 -0.4 时，子节点取整到 0.2 所在的 0，而不是 1 - 0）。相对
+/// 位置取整后差多少取决于子树被放到了哪里，所以沿用了缓存的子树也要每次都走一遍。
+fn[C] finalize_layout_tree(
   tree : ChicleTree[C],
   root : NodeId,
+  round : Bool,
 ) -> Unit {
-  let stack : Array[NodeId] = [root]
-  while true {
-    match stack.pop() {
-      None => break
-      Some(cur) => {
-        if !tree.nodes[cur].alive {
-          continue
-        }
-        let layout = tree.nodes[cur].unrounded_layout
-        let rounded_left = layout.location.x.round()
-        let rounded_top = layout.location.y.round()
-        let rounded_right = (layout.location.x + layout.size.width).round()
-        let rounded_bottom = (layout.location.y + layout.size.height).round()
-        let rounded_layout = {
-          ..layout,
-          location: Point(x=rounded_left, y=rounded_top),
-          size: Size(
-            width=@util.max_double(rounded_right - rounded_left, 0.0),
-            height=@util.max_double(rounded_bottom - rounded_top, 0.0),
-          ),
-        }
-        tree.set_final_layout(cur, rounded_layout)
-        tree.nodes[cur].dirty = false
-        for child_id in tree.children[cur] {
-          stack.push(child_id)
-        }
+  // 栈留在树里，容量下次接着用：每帧每个布局树都要走一遍
+  let stack = tree.finalize_stack
+  stack.clear()
+  let mut count = 0
+  stack.push({ node: root, x: 0.0, y: 0.0, rounded_x: 0.0, rounded_y: 0.0, })
+  count += 1
+  while count > 0 {
+    count -= 1
+    let cur = stack[count]
+    if !tree.nodes[cur.node].alive {
+      continue
+    }
+    let layout = tree.nodes[cur.node].unrounded_layout
+    let left = cur.x + layout.location.x
+    let top = cur.y + layout.location.y
+    let rounded_left = left.round()
+    let rounded_top = top.round()
+    let final_layout = if round {
+      let rounded_right = (left + layout.size.width).round()
+      let rounded_bottom = (top + layout.size.height).round()
+      {
+        ..layout,
+        location: Point(
+          x=rounded_left - cur.rounded_x,
+          y=rounded_top - cur.rounded_y,
+        ),
+        size: Size(
+          width=@util.max_double(rounded_right - rounded_left, 0.0),
+          height=@util.max_double(rounded_bottom - rounded_top, 0.0),
+        ),
       }
+    } else {
+      layout
+    }
+    tree.set_final_layout(cur.node, final_layout)
+    tree.nodes[cur.node].dirty = false
+    let rounded_x = if round { rounded_left } else { left }
+    let rounded_y = if round { rounded_top } else { top }
+    for child_id in tree.children[cur.node] {
+      let pending : Pending = {
+        node: child_id,
+        x: left,
+        y: top,
+        rounded_x,
+        rounded_y,
+      }
+      if count < stack.length() {
+        stack[count] = pending
+      } else {
+        stack.push(pending)
+      }
+      count += 1
     }
   }
 }
 
 ///|
-fn[C] copy_unrounded_layout_tree_and_mark_clean(
-  tree : ChicleTree[C],
-  root : NodeId,
-) -> Unit {
-  let stack : Array[NodeId] = [root]
-  while true {
-    match stack.pop() {
-      None => break
-      Some(cur) => {
-        if !tree.nodes[cur].alive {
-          continue
-        }
-        tree.set_final_layout(cur, tree.nodes[cur].unrounded_layout)
-        tree.nodes[cur].dirty = false
-        for child_id in tree.children[cur] {
-          stack.push(child_id)
-        }
-      }
-    }
-  }
+/// 定最终布局时还没处理的节点：它的绝对位置，取整前的（子节点从这里接着累计）
+/// 和取整后的（子节点的相对位置要减去它）。
+priv struct Pending {
+  node : NodeId
+  x : Double
+  y : Double
+  rounded_x : Double
+  rounded_y : Double
 }
 
 ///|
+/// 完整布局 `node_id`：按 `known_dimensions` x `available_space` 排好它和它的子树，
+/// 再把它放到 `location`（相对父节点的边框盒左上角）。子节点的位置由父节点这样
+/// 给出，所以一棵子树排好以后放在哪里都一样。
 fn[C] ChicleView::perform_child_layout(
   self : ChicleView[C],
   node_id : NodeId,
   known_dimensions : Size[Double?],
   available_space : Size[AvailableSpace],
-  absolute_origin : Point[Double],
+  location : Point[Double],
   is_layout_root : Bool,
 ) -> Unit raise ChicleError {
   let tree = self.tree
@@ -418,9 +437,31 @@ fn[C] ChicleView::perform_child_layout(
       }
     None => layout_input_for_perform_layout(known_dimensions, available_space)
   }
-  ignore(
-    self.compute_child_layout(node_id, inputs, absolute_origin, is_layout_root),
-  )
+  self.place_child(node_id, inputs, location, is_layout_root)
+}
+
+///|
+/// 按 `inputs` 算出 `node_id` 的布局，再把它放到 `location`（相对父节点的边框盒
+/// 左上角）。布局算法给出的位置只有 `position: relative` 的偏移（见
+/// `apply_relative_inset_after_layout`），在父节点里的位置在这里加上。只求尺寸的
+/// 时候也要放：父节点排完子元素以后会读它们的位置。
+fn[C] ChicleView::place_child(
+  self : ChicleView[C],
+  node_id : NodeId,
+  inputs : LayoutInput,
+  location : Point[Double],
+  is_layout_root : Bool,
+) -> Unit raise ChicleError {
+  let tree = self.tree
+  ignore(self.compute_child_layout(node_id, inputs, is_layout_root))
+  let layout = tree.nodes[node_id].unrounded_layout
+  tree.set_unrounded_layout(node_id, {
+    ..layout,
+    location: Point(
+      x=layout.location.x + location.x,
+      y=layout.location.y + location.y,
+    ),
+  })
 }
 
 ///|
@@ -433,38 +474,33 @@ fn[C] ChicleView::layout_child(
   node_id : NodeId,
   known_dimensions : Size[Double?],
   available_space : Size[AvailableSpace],
-  absolute_origin : Point[Double],
-  is_layout_root : Bool,
+  location : Point[Double],
 ) -> Unit raise ChicleError {
-  if run_mode is ComputeSize {
-    ignore(
-      self.compute_child_layout(
-        node_id,
-        layout_input_for_compute_size(
-          known_dimensions,
-          known_dimensions,
-          available_space,
-          InherentSize,
-          RequestedBoth,
-          Line(start=false, end=false),
-        ),
-        absolute_origin,
-        is_layout_root,
-      ),
+  let inputs = if run_mode is ComputeSize {
+    layout_input_for_compute_size(
+      known_dimensions,
+      known_dimensions,
+      available_space,
+      InherentSize,
+      RequestedBoth,
+      Line(start=false, end=false),
     )
   } else {
-    self.perform_child_layout(
-      node_id, known_dimensions, available_space, absolute_origin, is_layout_root,
-    )
+    layout_input_for_perform_layout(known_dimensions, available_space)
   }
+  self.place_child(node_id, inputs, location, false)
 }
 
 ///|
+/// 算出 `node_id` 在 `inputs` 下的布局，返回父节点要用的尺寸等信息。
+///
+/// 位置相对父节点存放，布局结果放在哪里都一样：样式没变（标脏时缓存已经清掉）、
+/// 已知尺寸和可用空间也和上次完整布局相同的节点，直接沿用那一次的结果，不再进
+/// 子树，见 `Cache::final_layout_entry`。
 fn[C] ChicleView::compute_child_layout(
   self : ChicleView[C],
   node_id : NodeId,
   inputs : LayoutInput,
-  absolute_origin : Point[Double],
   is_layout_root : Bool,
 ) -> LayoutOutput raise ChicleError {
   let tree = self.tree
@@ -486,9 +522,6 @@ fn[C] ChicleView::compute_child_layout(
   }
   ignore(inputs.parent_size)
   ignore(inputs.vertical_margins_are_collapsible)
-  let can_use_layout_cache = can_use_node_layout_cache(
-    tree, node_id, absolute_origin,
-  )
   match
     restore_node_layout_from_cache(
       tree,
@@ -496,7 +529,7 @@ fn[C] ChicleView::compute_child_layout(
       inputs.known_dimensions,
       inputs.available_space,
       run_mode,
-      can_use_layout_cache,
+      is_layout_root,
     ) {
     Some(output) => return output
     None => ()
@@ -514,20 +547,16 @@ fn[C] ChicleView::compute_child_layout(
         inputs.available_space,
       ) {
       Some(cached) => {
-        restore_container_measure(tree, node_id, cached, absolute_origin)
-        return cached.entry.content
+        restore_container_measure(tree, node_id, cached)
+        return cached.content
       }
       None => ()
     }
   }
-  // The final layout entry only restores this node: it stays valid while the
-  // descendants still hold the layouts of the run that saved it. Laying the
-  // subtree out again (to size it, or at another origin, where the entry is
-  // not used) rewrites the descendants, so drop the entry unless this run saves
-  // a fresh one. Otherwise a later run at the origin would put this node back
-  // over descendants positioned and sized for the other run.
-  if tree.children[node_id].length() > 0 &&
-    !(run_mode is PerformLayout && can_use_layout_cache) {
+  // 沿用的整次布局只恢复这个节点自己，要求子节点还是那一次排出来的位置和尺寸。
+  // 尺寸请求和隐藏布局会把子树重排一遍，之后子节点的状态和保存的那一条对不上，
+  // 所以先作废；完整布局排完会重新保存一条。
+  if !(run_mode is PerformLayout) && tree.children[node_id].length() > 0 {
     tree.nodes[node_id].cache.final_layout_entry = None
   }
   let original_style = node.style
@@ -539,11 +568,12 @@ fn[C] ChicleView::compute_child_layout(
     )
   }
   tree.set_first_baselines(node_id, Point(x=None, y=None))
+  tree.nodes[node_id].cached_baseline = None
   if run_mode is PerformHiddenLayout {
-    compute_hidden_layout(tree, node_id, absolute_origin)
+    compute_hidden_layout(tree, node_id)
   } else {
     match node.style.display {
-      DisplayNone => compute_hidden_layout(tree, node_id, absolute_origin)
+      DisplayNone => compute_hidden_layout(tree, node_id)
       DisplayGrid =>
         if tree.children[node_id].length() == 0 {
           compute_leaf_layout(
@@ -551,7 +581,6 @@ fn[C] ChicleView::compute_child_layout(
             node_id,
             inputs.known_dimensions,
             inputs.available_space,
-            absolute_origin,
           )
         } else {
           compute_grid_layout(
@@ -559,8 +588,6 @@ fn[C] ChicleView::compute_child_layout(
             node_id,
             inputs.known_dimensions,
             inputs.available_space,
-            absolute_origin,
-            is_layout_root,
           )
         }
       DisplayBlock =>
@@ -570,7 +597,6 @@ fn[C] ChicleView::compute_child_layout(
             node_id,
             inputs.known_dimensions,
             inputs.available_space,
-            absolute_origin,
           )
         } else {
           compute_block_layout(
@@ -578,7 +604,6 @@ fn[C] ChicleView::compute_child_layout(
             node_id,
             inputs.known_dimensions,
             inputs.available_space,
-            absolute_origin,
             is_layout_root,
           )
         }
@@ -589,7 +614,6 @@ fn[C] ChicleView::compute_child_layout(
             node_id,
             inputs.known_dimensions,
             inputs.available_space,
-            absolute_origin,
           )
         } else {
           compute_flexbox_layout(
@@ -597,7 +621,6 @@ fn[C] ChicleView::compute_child_layout(
             node_id,
             inputs.known_dimensions,
             inputs.available_space,
-            absolute_origin,
             run_mode,
           )
         }
@@ -625,9 +648,18 @@ fn[C] ChicleView::compute_child_layout(
     inputs.available_space,
     output,
     run_mode,
-    can_use_layout_cache,
+    is_layout_root,
   )
   if can_use_measure_cache {
+    // 父节点按基线对齐这个节点时，量完尺寸就会读它的基线。命中缓存的尺寸请求
+    // 不重排子树，基线跟着那条缓存存取，见 `baseline_offset_y`
+    let baseline = if aligned_to_baseline(tree, node_id) {
+      let baseline = baseline_offset_y(tree, node_id)
+      tree.nodes[node_id].cached_baseline = Some(baseline)
+      Some(baseline)
+    } else {
+      None
+    }
     store_container_measure_cache(
       tree.nodes[node_id].cache,
       node_layout_cache_entry(
@@ -636,8 +668,9 @@ fn[C] ChicleView::compute_child_layout(
         inputs.known_dimensions,
         inputs.available_space,
         output,
+        false,
+        baseline~,
       ),
-      absolute_origin,
     )
   }
   if uses_content_box {
@@ -744,10 +777,7 @@ fn[C] finalize_layout_metadata(
       if !(child.style.display is DisplayNone) {
         let child_layout = child.unrounded_layout
         let contribution = compute_content_size_contribution(
-          Point(
-            x=child_layout.location.x - layout.location.x,
-            y=child_layout.location.y - layout.location.y,
-          ),
+          child_layout.location,
           child_layout.size,
           child_layout.content_size,
           child.style.overflow,
@@ -785,7 +815,6 @@ fn[C] ChicleView::measure_child_size(
   sizing_mode : SizingMode,
   axis : AbsoluteAxis,
   vertical_margins_are_collapsible : Line[Bool],
-  absolute_origin : Point[Double],
 ) -> Double raise ChicleError {
   let inputs = layout_input_for_compute_size(
     known_dimensions,
@@ -795,25 +824,12 @@ fn[C] ChicleView::measure_child_size(
     requested_axis_from_absolute(axis),
     vertical_margins_are_collapsible,
   )
-  let output = self.compute_child_layout(
-    node_id, inputs, absolute_origin, false,
-  )
+  let output = self.compute_child_layout(node_id, inputs, false)
   let size = output.outer_size()
   match axis {
     Horizontal => size.width
     Vertical => size.height
   }
-}
-
-///|
-fn[C] can_use_node_layout_cache(
-  tree : ChicleTree[C],
-  node_id : NodeId,
-  absolute_origin : Point[Double],
-) -> Bool {
-  tree.children[node_id].length() <= 1 &&
-  @util.double_approx_equal(absolute_origin.x, 0.0) &&
-  @util.double_approx_equal(absolute_origin.y, 0.0)
 }
 
 ///|
@@ -823,11 +839,8 @@ fn[C] restore_node_layout_from_cache(
   known_dimensions : Size[Double?],
   available_space : Size[AvailableSpace],
   run_mode : RunMode,
-  can_use_layout_cache : Bool,
+  is_layout_root : Bool,
 ) -> LayoutOutput? {
-  if !can_use_layout_cache {
-    return None
-  }
   let node = tree.nodes[node_id]
   match
     find_node_layout_cache(
@@ -835,9 +848,11 @@ fn[C] restore_node_layout_from_cache(
       known_dimensions,
       available_space,
       run_mode,
+      is_layout_root,
     ) {
     Some(entry) => {
       tree.set_unrounded_layout(node_id, entry.layout)
+      node.cached_baseline = None
       tree.nodes[node_id].effective_margin_top = entry.effective_margin_top
       tree.nodes[node_id].effective_margin_bottom = entry.effective_margin_bottom
       tree.nodes[node_id].effective_margin_top_max_pos = entry.effective_margin_top_max_pos
@@ -887,7 +902,7 @@ fn[C] apply_relative_inset_after_layout(
           }
       }
       if dx != 0.0 || dy != 0.0 {
-        offset_subtree(tree, node_id, dx, dy)
+        offset_layout(tree, node_id, dx, dy)
       }
     }
     PosAbsolute => ()
@@ -901,6 +916,8 @@ fn[C] node_layout_cache_entry(
   known_dimensions : Size[Double?],
   available_space : Size[AvailableSpace],
   output : LayoutOutput,
+  is_layout_root : Bool,
+  baseline~ : Double? = None,
 ) -> NodeLayoutCacheEntry {
   let node = tree.nodes[node_id]
   {
@@ -914,6 +931,8 @@ fn[C] node_layout_cache_entry(
     effective_margin_top_min_neg: node.effective_margin_top_min_neg,
     effective_margin_bottom_max_pos: node.effective_margin_bottom_max_pos,
     effective_margin_bottom_min_neg: node.effective_margin_bottom_min_neg,
+    is_layout_root,
+    baseline,
   }
 }
 
@@ -924,20 +943,11 @@ fn[C] node_layout_cache_entry(
 fn[C] restore_container_measure(
   tree : ChicleTree[C],
   node_id : NodeId,
-  cached : ContainerMeasureCacheEntry,
-  absolute_origin : Point[Double],
+  entry : NodeLayoutCacheEntry,
 ) -> Unit {
-  let entry = cached.entry
-  let location = entry.layout.location
-  tree.set_unrounded_layout(node_id, {
-    ..entry.layout,
-    location: Point(
-      x=location.x - cached.origin.x + absolute_origin.x,
-      y=location.y - cached.origin.y + absolute_origin.y,
-    ),
-  })
+  tree.set_unrounded_layout(node_id, entry.layout)
   let node = tree.nodes[node_id]
-  node.first_baselines = entry.content.first_baselines
+  node.cached_baseline = entry.baseline
   node.effective_margin_top = entry.effective_margin_top
   node.effective_margin_bottom = entry.effective_margin_bottom
   node.effective_margin_top_max_pos = entry.effective_margin_top_max_pos
@@ -947,6 +957,8 @@ fn[C] restore_container_measure(
 }
 
 ///|
+/// 存下这次完整布局的结果。节点每次完整布局都会走到这里，已经有一条时原地更新，
+/// 不每次新建。
 fn[C] save_node_layout_cache(
   tree : ChicleTree[C],
   node_id : NodeId,
@@ -954,22 +966,49 @@ fn[C] save_node_layout_cache(
   available_space : Size[AvailableSpace],
   output : LayoutOutput,
   run_mode : RunMode,
-  can_use_layout_cache : Bool,
+  is_layout_root : Bool,
 ) -> Unit {
-  if !can_use_layout_cache {
+  if !(run_mode is PerformLayout) {
     return
   }
-  let layout = tree.nodes[node_id].unrounded_layout
-  store_node_layout_cache(tree.nodes[node_id].cache, run_mode, {
-    known_dimensions,
-    available_space,
-    content: output,
-    layout,
-    effective_margin_top: tree.nodes[node_id].effective_margin_top,
-    effective_margin_bottom: tree.nodes[node_id].effective_margin_bottom,
-    effective_margin_top_max_pos: tree.nodes[node_id].effective_margin_top_max_pos,
-    effective_margin_top_min_neg: tree.nodes[node_id].effective_margin_top_min_neg,
-    effective_margin_bottom_max_pos: tree.nodes[node_id].effective_margin_bottom_max_pos,
-    effective_margin_bottom_min_neg: tree.nodes[node_id].effective_margin_bottom_min_neg,
-  })
+  let node = tree.nodes[node_id]
+  match node.cache.final_layout_entry {
+    Some(entry) => {
+      entry.known_dimensions = known_dimensions
+      entry.available_space = available_space
+      entry.content = output
+      entry.layout = node.unrounded_layout
+      entry.effective_margin_top = node.effective_margin_top
+      entry.effective_margin_bottom = node.effective_margin_bottom
+      entry.effective_margin_top_max_pos = node.effective_margin_top_max_pos
+      entry.effective_margin_top_min_neg = node.effective_margin_top_min_neg
+      entry.effective_margin_bottom_max_pos = node.effective_margin_bottom_max_pos
+      entry.effective_margin_bottom_min_neg = node.effective_margin_bottom_min_neg
+      entry.is_layout_root = is_layout_root
+      entry.baseline = None
+    }
+    None =>
+      node.cache.final_layout_entry = Some(
+        node_layout_cache_entry(
+          tree, node_id, known_dimensions, available_space, output, is_layout_root,
+        ),
+      )
+  }
+}
+
+///|
+/// 父节点会不会按基线对齐这个节点：横向的 flex 容器按 `align_self`，没给时按
+/// 容器的 `align_items`。只有这时父节点才读它的基线。
+fn[C] aligned_to_baseline(tree : ChicleTree[C], node_id : NodeId) -> Bool {
+  let node = tree.nodes[node_id]
+  match node.style.align_self {
+    Some(ItemsBaseline) => true
+    Some(_) => false
+    None =>
+      match tree.parents[node_id] {
+        Some(parent) =>
+          tree.nodes[parent].style.align_items is Some(ItemsBaseline)
+        None => false
+      }
+  }
 }

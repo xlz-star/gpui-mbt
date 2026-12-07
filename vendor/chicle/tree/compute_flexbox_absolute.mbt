@@ -17,7 +17,6 @@ fn[C] compute_flex_absolute_and_hidden_children(
   view : ChicleView[C],
   abs_children : Array[NodeId],
   hidden_children : Array[NodeId],
-  absolute_origin : Point[Double],
   border : Rect[Double],
   padding : Rect[Double],
   border_box_width : Double,
@@ -34,10 +33,7 @@ fn[C] compute_flex_absolute_and_hidden_children(
   // Absolute positioned children: compute after container size is known, and do not affect flow layout.
   // Follow the same sizing rules as the block layout absolute-positioning pass:
   // inset constraints can determine auto sizes, and aspect-ratio participates in sizing.
-  let padding_origin = Point(
-    x=absolute_origin.x + border.left,
-    y=absolute_origin.y + border.top,
-  )
+  let padding_origin = Point(x=border.left, y=border.top)
   let padding_box_width = @util.max_double(
     border_box_width - border.left - border.right,
     0.0,

@@ -18,7 +18,6 @@ fn[C] compute_block_layout(
   node_id : NodeId,
   known_dimensions : Size[Double?],
   available_space : Size[AvailableSpace],
-  absolute_origin : Point[Double],
   is_layout_root : Bool,
 ) -> Unit raise ChicleError {
   let tree = view.tree
@@ -117,15 +116,12 @@ fn[C] compute_block_layout(
   )
   tree.set_unrounded_layout(node_id, {
     ..Layout::zero(),
-    location: absolute_origin,
+    location: Point::zero(),
     size: Size(width=border_box_width, height=border_box_height),
   })
 
   // Containing block for in-flow positioning: content box (padding box minus padding).
-  let padding_origin = Point(
-    x=absolute_origin.x + border.left,
-    y=absolute_origin.y + border.top,
-  )
+  let padding_origin = Point(x=border.left, y=border.top)
   let content_origin = Point(
     x=padding_origin.x + padding.left,
     y=padding_origin.y + padding.top,
@@ -239,7 +235,7 @@ fn[C] compute_block_layout(
       None => raise InvalidNodeId(child_id)
     }
     match child.style.display {
-      DisplayNone => compute_hidden_layout(tree, child_id, Point::zero())
+      DisplayNone => compute_hidden_layout(tree, child_id)
       _ =>
         match child.style.position {
           PosAbsolute => {
@@ -406,7 +402,7 @@ fn[C] compute_block_layout(
             )
             let delta_y = used_before_effective - used_before_base
             if delta_y != 0.0 {
-              offset_subtree(tree, child_id, 0.0, delta_y)
+              offset_layout(tree, child_id, 0.0, delta_y)
               child_y_rel_static = child_y_rel_static + delta_y
             } else {
               ()
@@ -438,7 +434,7 @@ fn[C] compute_block_layout(
                 ()
               }
               if auto_left != 0.0 {
-                offset_subtree(tree, child_id, auto_left, 0.0)
+                offset_layout(tree, child_id, auto_left, 0.0)
               } else {
                 ()
               }
@@ -545,7 +541,7 @@ fn[C] compute_block_layout(
         None => raise InvalidNodeId(child_id)
       }
       match child.style.display {
-        DisplayNone => compute_hidden_layout(tree, child_id, Point::zero())
+        DisplayNone => compute_hidden_layout(tree, child_id)
         _ =>
           match child.style.position {
             PosAbsolute => {
@@ -702,7 +698,7 @@ fn[C] compute_block_layout(
               )
               let delta_y = used_before_effective - used_before_base
               if delta_y != 0.0 {
-                offset_subtree(tree, child_id, 0.0, delta_y)
+                offset_layout(tree, child_id, 0.0, delta_y)
                 child_y_rel_static = child_y_rel_static + delta_y
               } else {
                 ()
@@ -729,7 +725,7 @@ fn[C] compute_block_layout(
                 ()
               }
               if auto_left != 0.0 {
-                offset_subtree(tree, child_id, auto_left, 0.0)
+                offset_layout(tree, child_id, auto_left, 0.0)
               } else {
                 ()
               }
@@ -789,7 +785,7 @@ fn[C] compute_block_layout(
   }
   tree.set_unrounded_layout(node_id, {
     ..Layout::zero(),
-    location: absolute_origin,
+    location: Point::zero(),
     size: Size(width=final_border_box_width, height=final_border_box_height),
   })
 

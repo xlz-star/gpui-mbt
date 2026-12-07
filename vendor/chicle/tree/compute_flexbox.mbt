@@ -18,7 +18,6 @@ fn[C] compute_flexbox_layout(
   node_id : NodeId,
   known_dimensions : Size[Double?],
   available_space : Size[AvailableSpace],
-  absolute_origin : Point[Double],
   run_mode : RunMode,
 ) -> Unit raise ChicleError {
   let tree = view.tree
@@ -401,7 +400,6 @@ fn[C] compute_flexbox_layout(
           RequestedBoth,
           Line(start=false, end=false),
         ),
-        Point::zero(),
         false,
       ),
     )
@@ -622,7 +620,7 @@ fn[C] compute_flexbox_layout(
   )
   tree.set_unrounded_layout(node_id, {
     ..Layout::zero(),
-    location: absolute_origin,
+    location: Point::zero(),
     size: Size(width=border_box_width, height=border_box_height),
   })
   let mut content_width = @util.max_double(border_box_width - horiz_inset, 0.0)
@@ -659,8 +657,8 @@ fn[C] compute_flexbox_layout(
     FlexRowReverse | FlexColumnReverse => true
     _ => false
   }
-  let base_x = absolute_origin.x + border.left + padding.left
-  let base_y = absolute_origin.y + border.top + padding.top
+  let base_x = border.left + padding.left
+  let base_y = border.top + padding.top
   let mut container_main = if is_col { content_height } else { content_width }
   let mut container_cross = if is_col { content_width } else { content_height }
   let is_wrap = match node.style.flex_wrap {
@@ -800,7 +798,7 @@ fn[C] compute_flexbox_layout(
       }
       tree.set_unrounded_layout(node_id, {
         ..Layout::zero(),
-        location: absolute_origin,
+        location: Point::zero(),
         size: Size(width=border_box_width, height=border_box_height),
       })
       container_main = if is_col { content_height } else { content_width }
@@ -1117,13 +1115,11 @@ fn[C] compute_flexbox_layout(
         }
         let has_measure_context = tree.node_context_data[child_id] is Some(_)
         let known_width = if has_measure_context {
-          let main_changed = @util.abs_double(main_size - base_main_sizes[idx]) >
-            0.0001
-          let main_known = if main_size_is_known_constraint[idx] || main_changed {
-            Some(main_size)
-          } else {
-            None
-          }
+          // gpui-mbt 补丁：测量叶子的主轴尺寸总是已知的（taffy 给 flex 子项传
+          // 最终尺寸）。原先尺寸没变时传 None，叶子按容器的确定宽度量：放不下
+          // 又不缩窄的文字（最小内容宽度等于完整宽度）会按容器宽折成多行，
+          // 而容器的高度还是基准尺寸量出的那一行
+          let main_known = Some(main_size)
           let cross_known = if !cross_is_auto[idx] {
             Some(cross_size)
           } else {
@@ -1163,13 +1159,8 @@ fn[C] compute_flexbox_layout(
           }
         }
         let known_height = if has_measure_context {
-          let main_changed = @util.abs_double(main_size - base_main_sizes[idx]) >
-            0.0001
-          let main_known = if main_size_is_known_constraint[idx] || main_changed {
-            Some(main_size)
-          } else {
-            None
-          }
+          // gpui-mbt 补丁：纵向容器的主轴是高度，同样总是已知（见上）
+          let main_known = Some(main_size)
           let cross_known = if !cross_is_auto[idx] {
             Some(cross_size)
           } else {
@@ -1219,7 +1210,6 @@ fn[C] compute_flexbox_layout(
           Size(width=known_width, height=known_height),
           child_available_for_final,
           child_origin,
-          false,
         )
       }
     }
@@ -1265,7 +1255,7 @@ fn[C] compute_flexbox_layout(
         }
         tree.set_unrounded_layout(node_id, {
           ..Layout::zero(),
-          location: absolute_origin,
+          location: Point::zero(),
           size: Size(width=border_box_width, height=border_box_height),
         })
       }
@@ -1467,7 +1457,6 @@ fn[C] compute_flexbox_layout(
               RequestedBoth,
               Line(start=false, end=false),
             ),
-            Point::zero(),
             false,
           ),
         )
@@ -1524,7 +1513,7 @@ fn[C] compute_flexbox_layout(
       }
       tree.set_unrounded_layout(node_id, {
         ..Layout::zero(),
-        location: absolute_origin,
+        location: Point::zero(),
         size: Size(width=border_box_width, height=border_box_height),
       })
     }
@@ -1782,13 +1771,11 @@ fn[C] compute_flexbox_layout(
       }
       let has_measure_context = tree.node_context_data[child_id] is Some(_)
       let known_width = if has_measure_context {
-        let main_changed = @util.abs_double(main_size - base_main_sizes[i]) >
-          0.0001
-        let main_known = if main_size_is_known_constraint[i] || main_changed {
-          Some(main_size)
-        } else {
-          None
-        }
+        // gpui-mbt 补丁：测量叶子的主轴尺寸总是已知的（taffy 给 flex 子项传
+        // 最终尺寸）。原先尺寸没变时传 None，叶子按容器的确定宽度量：放不下
+        // 又不缩窄的文字（最小内容宽度等于完整宽度）会按容器宽折成多行，
+        // 而容器的高度还是基准尺寸量出的那一行
+        let main_known = Some(main_size)
         let cross_known = if !cross_is_auto[i] {
           Some(cross_size)
         } else {
@@ -1842,13 +1829,8 @@ fn[C] compute_flexbox_layout(
         }
       }
       let known_height = if has_measure_context {
-        let main_changed = @util.abs_double(main_size - base_main_sizes[i]) >
-          0.0001
-        let main_known = if main_size_is_known_constraint[i] || main_changed {
-          Some(main_size)
-        } else {
-          None
-        }
+        // gpui-mbt 补丁：纵向容器的主轴是高度，同样总是已知（见上）
+        let main_known = Some(main_size)
         let cross_known = if !cross_is_auto[i] {
           Some(cross_size)
         } else {
@@ -1912,7 +1894,6 @@ fn[C] compute_flexbox_layout(
         Size(width=known_width, height=known_height),
         child_available_for_final,
         child_origin,
-        false,
       )
     }
     if cross_is_auto_container &&
@@ -1956,7 +1937,7 @@ fn[C] compute_flexbox_layout(
       }
       tree.set_unrounded_layout(node_id, {
         ..Layout::zero(),
-        location: absolute_origin,
+        location: Point::zero(),
         size: Size(width=border_box_width, height=border_box_height),
       })
     }
@@ -2094,7 +2075,7 @@ fn[C] compute_flexbox_layout(
     if resized {
       tree.set_unrounded_layout(node_id, {
         ..Layout::zero(),
-        location: absolute_origin,
+        location: Point::zero(),
         size: Size(width=border_box_width, height=border_box_height),
       })
       if force_basisless_leaf_main {
@@ -2112,7 +2093,6 @@ fn[C] compute_flexbox_layout(
           Size(width=Some(content_main_sizes[0]), height=Some(child_cross_size)),
           child_available_for_final,
           child_origin,
-          false,
         )
       }
     }
@@ -2233,7 +2213,7 @@ fn[C] compute_flexbox_layout(
     }
     tree.set_unrounded_layout(node_id, {
       ..Layout::zero(),
-      location: absolute_origin,
+      location: Point::zero(),
       size: Size(width=border_box_width, height=border_box_height),
     })
     if cross_is_auto_container {
@@ -2276,7 +2256,7 @@ fn[C] compute_flexbox_layout(
       }
       tree.set_unrounded_layout(node_id, {
         ..Layout::zero(),
-        location: absolute_origin,
+        location: Point::zero(),
         size: Size(width=border_box_width, height=border_box_height),
       })
     }
@@ -2286,7 +2266,6 @@ fn[C] compute_flexbox_layout(
     view,
     abs_children,
     hidden_children,
-    absolute_origin,
     border,
     padding,
     border_box_width,

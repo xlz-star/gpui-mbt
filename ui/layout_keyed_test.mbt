@@ -367,3 +367,120 @@ test "保留布局树：没变的子树在原点和别处之间来回挪，里�
     assert_eq(xs, [0.0, 42.0, 0.0, 42.0, 0.0])
   }
 }
+
+///|
+/// 一行（高 80、顶对齐、内边距 3）：开头是宽 `grown` 的占位（色号 1），后面是有编号
+/// 的一块子树（色号 2）：宽 60、内边距 4、间距 2 的横向容器（顶对齐），里面依次是
+/// 一个测量叶子、可以点击的方块（色号 3）、绝对定位在右下角的方块（色号 4）。子树
+/// 在行里的左边是 `grown + 3`。
+fn growing_row(
+  counts : Map[String, Int32],
+  clicks : Array[String],
+  grown : Float,
+) -> @ui.Div {
+  @ui.div()
+  .flex_row()
+  .items_start()
+  .h(80.0)
+  .p(3.0)
+  .child(@ui.div().w(grown).h(10.0).bg(color(1)))
+  .child(
+    @ui.div()
+    .id("clean")
+    .flex_row()
+    .items_start()
+    .w(60.0)
+    .p(4.0)
+    .gap(2.0)
+    .bg(color(2))
+    .child(counted("text", counts))
+    .child(
+      @ui.div()
+      .id("box")
+      .w(20.0)
+      .h(10.0)
+      .bg(color(3))
+      .on_click((_, _, _) => clicks.push("box")),
+    )
+    .child(
+      @ui.div().absolute().right(2.0).bottom(2.0).w(8.0).h(8.0).bg(color(4)),
+    ),
+  )
+}
+
+///|
+/// 子树的左边在 `left` 时三个色块的位置（见 `growing_row`）：子树自己、里面的
+/// 方块、绝对定位的方块。
+fn moved_bounds(left : Float) -> (@scene.Bounds, @scene.Bounds, @scene.Bounds) {
+  (
+    { x: left, y: 3.0, width: 60.0, height: 18.0, },
+    { x: left + 16.0, y: 7.0, width: 20.0, height: 10.0, },
+    { x: left + 50.0, y: 11.0, width: 8.0, height: 8.0, },
+  )
+}
+
+///|
+test "保留布局树：前面的兄弟变宽，没变的子树整个挪开，位置和命中区域跟着变" {
+  let counts = Map([])
+  let clicks = []
+  let window = @ui.Window::new(@ui.App::new())
+  frame(window, growing_row(counts, clicks, 20.0))
+  // 占位从 `previous` 变成 `grown`
+  let steps : Array[(Float, Float)] = [(20.0, 60.0), (60.0, 20.0), (20.0, 60.0)]
+  for step in steps {
+    let (previous, grown) = step
+    let before = copy_counts(counts)
+    frame(window, growing_row(counts, clicks, grown))
+    // 占位变宽只让它到根的路径重排；子树里的叶子没有重新测量
+    assert_eq(measured_keys(before, counts), [])
+    let (clean, box, corner) = moved_bounds(grown + 3.0)
+    assert_eq(bounds_of(window, color(2)), clean)
+    assert_eq(bounds_of(window, color(3)), box)
+    assert_eq(bounds_of(window, color(4)), corner)
+    // 命中区域在挪动以后的位置上：方块里点得到，上一帧方块所在的地方点不到
+    clicks.clear()
+    press_at(window, box.x + 5.0, box.y + 5.0)
+    release_at(window, box.x + 5.0, box.y + 5.0)
+    assert_eq(clicks, ["box"])
+    let (_, old_box, _) = moved_bounds(previous + 3.0)
+    clicks.clear()
+    press_at(window, old_box.x + 5.0, old_box.y + 5.0)
+    release_at(window, old_box.x + 5.0, old_box.y + 5.0)
+    assert_eq(clicks, [])
+  }
+}
+
+///|
+test "保留布局树：单独布局的根里一样，根挪了位置、里面的子树也被挪开" {
+  let counts = Map([])
+  let clicks = []
+  let root = @ui.LayoutRoot::new()
+  let page = (grown : Float, shift : Float) => {
+    @ui.div().child(
+      hosted(
+        _ => root,
+        growing_row(counts, clicks, grown).into_any(),
+        width=Definite(200.0),
+        shift~,
+      ),
+    )
+  }
+  let window = @ui.Window::new(@ui.App::new())
+  frame(window, page(20.0, 0.0))
+  let cases : Array[(Float, Float)] = [(60.0, 10.0), (20.0, 0.0), (20.0, 25.0)]
+  for case in cases {
+    let (grown, shift) = case
+    let before = copy_counts(counts)
+    frame(window, page(grown, shift))
+    assert_eq(measured_keys(before, counts), [])
+    let (clean, box, corner) = moved_bounds(grown + 3.0)
+    // 根放在宿主里往下 `shift` 处，子树的位置加上它
+    assert_eq(bounds_of(window, color(2)), { ..clean, y: clean.y + shift, })
+    assert_eq(bounds_of(window, color(3)), { ..box, y: box.y + shift, })
+    assert_eq(bounds_of(window, color(4)), { ..corner, y: corner.y + shift, })
+    clicks.clear()
+    press_at(window, box.x + 5.0, box.y + shift + 5.0)
+    release_at(window, box.x + 5.0, box.y + shift + 5.0)
+    assert_eq(clicks, ["box"])
+  }
+}

@@ -13,6 +13,9 @@
 // limitations under the License.
 
 ///|
+/// 节点自己顶部到它的第一行基线的距离。父节点在量完子节点的尺寸以后读它来对齐
+/// 基线：尺寸请求命中缓存时子树没有重排，子节点手里的位置不是这一次排出来的，
+/// 所以基线跟着尺寸缓存走（`NodeData::cached_baseline`），有缓存的就用它。
 fn[C] baseline_offset_y(
   tree : ChicleTree[C],
   node_id : NodeId,
@@ -20,6 +23,10 @@ fn[C] baseline_offset_y(
   let node = match tree.nodes.get(node_id) {
     Some(n) => n
     None => raise InvalidNodeId(node_id)
+  }
+  match node.cached_baseline {
+    Some(baseline) => return baseline
+    None => ()
   }
   let node_layout = node.unrounded_layout
   match node.style.display {
@@ -43,8 +50,7 @@ fn[C] baseline_offset_y(
             match (child.style.display, child.style.position) {
               (DisplayNone, _) | (_, PosAbsolute) => ()
               _ => {
-                let rel_top = child.unrounded_layout.location.y -
-                  node_layout.location.y
+                let rel_top = child.unrounded_layout.location.y
                 first_line_top = match first_line_top {
                   Some(v) => Some(@util.min_double(v, rel_top))
                   None => Some(rel_top)
@@ -64,8 +70,7 @@ fn[C] baseline_offset_y(
                 match (child.style.display, child.style.position) {
                   (DisplayNone, _) | (_, PosAbsolute) => ()
                   _ => {
-                    let rel_top = child.unrounded_layout.location.y -
-                      node_layout.location.y
+                    let rel_top = child.unrounded_layout.location.y
                     if @util.abs_double(rel_top - first_line_top) < 0.0001 {
                       if first_candidate is None {
                         first_candidate = Some(child_id)
@@ -88,8 +93,7 @@ fn[C] baseline_offset_y(
               match chosen {
                 Some(chosen_id) => {
                   let chosen_layout = tree.nodes[chosen_id].unrounded_layout
-                  return chosen_layout.location.y -
-                    node_layout.location.y +
+                  return chosen_layout.location.y +
                     baseline_offset_y(tree, chosen_id)
                 }
                 None => ()
@@ -123,8 +127,7 @@ fn[C] baseline_offset_y(
                   } else {
                     0.0
                   }
-                  return child_layout.location.y -
-                    node_layout.location.y +
+                  return child_layout.location.y +
                     baseline_offset_y(tree, child_id) -
                     child_margin_top
                 }
@@ -161,8 +164,7 @@ fn[C] grid_item_baseline_offset_y(
             PosAbsolute => ()
             PosRelative => {
               let child_layout = child.unrounded_layout
-              return child_layout.location.y -
-                node_layout.location.y +
+              return child_layout.location.y +
                 grid_item_baseline_offset_y(tree, child_id)
             }
           }

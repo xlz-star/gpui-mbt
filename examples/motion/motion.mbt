@@ -113,6 +113,8 @@ fn button(
 ) -> @ui.Div {
   @ui.div()
   .id(id)
+  // 按钮在横排里：放不下时跟着变窄，文字在里面折行
+  .min_w(0.0)
   .px(12.0)
   .py(6.0)
   .rounded(8.0)
@@ -125,7 +127,7 @@ fn button(
   .hover(s => s.bg(@scene.rgb(0xF8FAFCU)))
   .active(s => s.bg(line))
   .on_click(on_click)
-  .child(label)
+  .child(@ui.div().min_w(0.0).child(label))
 }
 
 ///|
@@ -441,6 +443,7 @@ fn MotionDemo::stagger(
       .sample(window).value
     chips.child(
       @ui.div()
+      .min_w(0.0)
       .px(10.0)
       .py(5.0)
       .rounded(12.0)
@@ -448,12 +451,13 @@ fn MotionDemo::stagger(
       .text_size(12.0)
       .text_color(@scene.rgb(0x4338CAU))
       .motion_transform(value)
-      .child(name),
+      .child(@ui.div().min_w(0.0).child(name)),
     )
     |> ignore
   }
   @ui.div()
   .flex_col()
+  .min_w(0.0)
   .items_start()
   .gap(10.0)
   .child(chips)
@@ -603,7 +607,9 @@ pub impl @ui.Render for MotionDemo with fn render(self, window, cx) {
     .items_center()
     .justify_between()
     .child(
+      // 标题和说明在横排里：不清零最小宽度的话，窗口变窄时说明不折行，伸到按钮下面
       @ui.div()
+      .min_w(0.0)
       .flex_col()
       .gap(2.0)
       .child(
@@ -625,6 +631,7 @@ pub impl @ui.Render for MotionDemo with fn render(self, window, cx) {
     .child(
       @ui.div()
       .flex_row()
+      .min_w(0.0)
       .gap(8.0)
       .child(
         button(

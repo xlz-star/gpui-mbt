@@ -85,7 +85,6 @@ fn[C] compute_grid_absolute_placement(
   row_gap_effective : Double,
   start_x : Double,
   start_y : Double,
-  absolute_origin : Point[Double],
   border : Rect[Double],
   padding : Rect[Double],
   border_box_width : Double,
@@ -95,10 +94,7 @@ fn[C] compute_grid_absolute_placement(
   negative_cols : Int32,
   negative_rows : Int32,
 ) -> Unit raise ChicleError {
-  let padding_origin = Point(
-    x=absolute_origin.x + border.left,
-    y=absolute_origin.y + border.top,
-  )
+  let padding_origin = Point(x=border.left, y=border.top)
   let padding_box_width = @util.max_double(
     border_box_width - border.left - border.right,
     0.0,

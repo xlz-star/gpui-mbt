@@ -28,6 +28,8 @@ pub fn[C] ChicleTree::node_context(
 }
 
 ///|
+/// 上次计算的最终布局。位置相对父节点边框盒的左上角；布局根的位置相对布局根，
+/// 通常是原点（有 `position: relative` 的偏移时是偏移量）。
 pub fn[C] ChicleTree::layout(
   self : ChicleTree[C],
   node : NodeId,
@@ -39,27 +41,7 @@ pub fn[C] ChicleTree::layout(
   if !node_ref.alive {
     raise InvalidNodeId(node)
   }
-  let layout = node_ref.final_layout
-  match self.parents[node] {
-    None => layout
-    Some(parent_id) => {
-      let parent = match self.nodes.get(parent_id) {
-        Some(p) => p
-        None => raise InvalidNodeId(parent_id)
-      }
-      if !parent.alive {
-        raise InvalidNodeId(parent_id)
-      }
-      let parent_layout = parent.final_layout
-      {
-        ..layout,
-        location: Point(
-          x=layout.location.x - parent_layout.location.x,
-          y=layout.location.y - parent_layout.location.y,
-        ),
-      }
-    }
-  }
+  node_ref.final_layout
 }
 
 ///|

@@ -3,6 +3,9 @@
 // （taffy 的 `determine_flex_base_size`、CSS Flexbox §9.2）。原先 chicle 拿
 // 可用空间当基准，基准尺寸成了 0，菜单、提示气泡这类由内容定宽的弹出层缩成
 // 一条线，或者带最大宽度时文字不按可用宽度重新折行。
+//
+// 要折行的文字容器都带 `min_w(0.0)`：文字的最小内容宽度是它的完整宽度（与
+// GPUI 相同），不带的话 flex 子项不会缩到这个宽度以下，文字不折行。
 
 ///|
 /// 文字排成一行的宽度（默认文字样式）。
@@ -11,7 +14,7 @@ fn flex_text_width(app : @ui.App, text : String) -> Float {
 }
 
 ///|
-/// 一行菜单项：图标、`flex_1` 的标签、快捷键。
+/// 一行菜单项：图标、`flex_1` + `min_w(0.0)` 的标签、快捷键。
 fn menu_row(label : String, shortcut : String, tags : Array[UInt32]) -> @ui.Div {
   @ui.div()
   .flex()
@@ -20,7 +23,7 @@ fn menu_row(label : String, shortcut : String, tags : Array[UInt32]) -> @ui.Div 
   .gap(8.0)
   .px(8.0)
   .child(@ui.div().w(16.0).h(16.0).flex_none().bg(color(tags[0])))
-  .child(@ui.div().flex_1().bg(color(tags[1])).child(label))
+  .child(@ui.div().flex_1().min_w(0.0).bg(color(tags[1])).child(label))
   .child(@ui.div().flex_none().bg(color(tags[2])).child(shortcut))
 }
 
@@ -128,7 +131,7 @@ test "菜单行：菜单带 max_w 时标签让出宽度，被压窄的标签折�
 
 ///|
 /// 提示气泡：横向，文字 + 快捷键，带 max_w。文字不用 `flex_1`，也不绝对定位
-/// 快捷键。
+/// 快捷键；文字容器 `min_w(0.0)`，被压窄时在里面折行。
 fn tooltip_bubble(text : String) -> @ui.Div {
   @ui.div()
   .flex()
@@ -139,7 +142,7 @@ fn tooltip_bubble(text : String) -> @ui.Div {
   .py(4.0)
   .max_w(160.0)
   .bg(color(1))
-  .child(@ui.div().bg(color(2)).child(text))
+  .child(@ui.div().min_w(0.0).bg(color(2)).child(text))
   .child(@ui.div().flex_none().w(28.0).h(16.0).bg(color(3)))
 }
 

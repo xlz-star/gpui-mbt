@@ -49,6 +49,8 @@ pub impl @ui.Render for Showcase with fn render(self, _window, _cx) {
   .child(
     @ui.div()
     .flex_1()
+    // flex 子项的最小宽度默认是内容宽度：不清零的话窗口变窄时这一列不跟着变窄
+    .min_w(0.0)
     .flex_col()
     .p(24.0)
     .gap(16.0)
@@ -59,11 +61,14 @@ pub impl @ui.Render for Showcase with fn render(self, _window, _cx) {
     .child(
       @ui.div()
       .flex_1()
-      // flex 子项的最小高度默认是内容高度：不清零的话会被列表撑出窗口
+      // 最小高度同理：不清零的话会被列表撑出窗口
+      .min_w(0.0)
       .min_h(0.0)
       .flex_row()
       .gap(16.0)
-      .child(@ui.cached_view(self.activity, @ui.div().flex_1().style()))
+      .child(
+        @ui.cached_view(self.activity, @ui.div().flex_1().min_w(0.0).style()),
+      )
       .child(
         @ui.cached_view(self.notes, @ui.div().w(280.0).flex_none().style()),
       ),
@@ -157,7 +162,8 @@ fn sidebar() -> @ui.Div {
       .py(8.0)
       .rounded(8.0)
       .child(@ui.svg(icon).size(16.0).flex_none())
-      .child(label)
+      // 文字在 flex 行里不会自己变窄：包一层清零最小宽度的容器，放不下时折行
+      .child(@ui.div().min_w(0.0).child(label))
     nav.child(
       if i == 1 {
         row
@@ -199,10 +205,12 @@ fn header() -> @ui.Div {
   .child(
     @ui.div()
     .flex_row()
+    .min_w(0.0)
     .items_center()
     .gap(12.0)
     .child(
       @ui.div()
+      .min_w(0.0)
       .text_size(22.0)
       .font_weight(700)
       .child("组件演示 Components"),
@@ -224,6 +232,7 @@ fn header() -> @ui.Div {
 /// 标题旁的“实时同步”标记：绿点按呼吸节奏明暗变化（循环动画 + 不透明度）。
 fn sync_badge() -> @ui.Div {
   @ui.div()
+  .min_w(0.0)
   .flex_row()
   .items_center()
   .gap(6.0)
@@ -243,7 +252,7 @@ fn sync_badge() -> @ui.Div {
       (dot, t) => dot.opacity(t),
     ),
   )
-  .child("实时同步")
+  .child(@ui.div().min_w(0.0).child("实时同步"))
 }
 
 ///|
@@ -279,11 +288,12 @@ priv struct Button {
 impl @ui.RenderOnce for Button with fn render(self, _window, _app) {
   let button = @ui.div()
     .px(14.0)
+    .min_w(0.0)
     .py(7.0)
     .rounded(8.0)
     .font_weight(600)
     .cursor_pointer()
-    .child(self.label)
+    .child(@ui.div().min_w(0.0).child(self.label))
   if self.primary {
     button
     .bg(@scene.rgb(0x2563EBU))
@@ -328,7 +338,9 @@ impl @ui.RenderOnce for StatCard with fn render(self, _window, _app) {
     @scene.rgb(0xDC2626U)
   }
   card()
+  // 卡片在横排里：不清零最小宽度的话，放不下时里面的文字不折行，伸到卡片外
   .flex_1()
+  .min_w(0.0)
   .flex_col()
   .gap(6.0)
   .child(
@@ -342,7 +354,9 @@ impl @ui.RenderOnce for StatCard with fn render(self, _window, _app) {
     .flex_row()
     .items_center()
     .justify_between()
-    .child(@ui.div().text_size(26.0).font_weight(700).child(self.value))
+    .child(
+      @ui.div().min_w(0.0).text_size(26.0).font_weight(700).child(self.value),
+    )
     .child(sparkline(self.trend, accent)),
   )
   .child(
@@ -415,12 +429,20 @@ fn activity_card(scroll : @ui.ScrollHandle) -> @ui.Div {
   .child(
     @ui.div()
     .flex_row()
+    .min_w(0.0)
     .items_center()
     .justify_between()
     .mb(4.0)
-    .child(@ui.div().text_size(16.0).font_weight(700).child("最近活动"))
     .child(
       @ui.div()
+      .min_w(0.0)
+      .text_size(16.0)
+      .font_weight(700)
+      .child("最近活动"),
+    )
+    .child(
+      @ui.div()
+      .min_w(0.0)
       .text_size(12.0)
       .text_color(@scene.rgb(0x94A3B8U))
       .child("共 \{activity_count} 条"),
@@ -462,6 +484,7 @@ fn activity_row(i : Int32) -> @ui.Div {
   .child(
     @ui.div()
     .flex_1()
+    .min_w(0.0)
     .flex_col()
     .child(
       @ui.div()

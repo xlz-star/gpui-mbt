@@ -1187,15 +1187,9 @@ impl Element for TextInputElement with fn request_layout(self, window) {
   window.request_measured_layout(
     { ..Style::new(), width: Fraction(1.0), },
     (known_width, _, available_width, _) => {
-      let wrap = match known_width {
-        Some(w) => Some(w)
-        None =>
-          match available_width {
-            Definite(w) => Some(w)
-            MinContent => Some(0.0)
-            MaxContent => None
-          }
-      }
+      // 和文字元素一样：宽度不确定（最小内容、最大内容）时不折行，见
+      // `text_available_width`
+      let wrap = text_available_width(known_width, available_width)
       let layout = text_system.layout(
         text,
         style,

@@ -446,6 +446,8 @@ fn KitGallery::form(self : KitGallery, cx : @ui.Context[KitGallery]) -> @ui.Div 
       .disabled(true),
     ])
     .selected_index(Some(self.plan))
+    // 这一组在横排里：不清零最小宽度的话，窗口变窄时不跟着变窄，标签不折行
+    .refine(r => r.min_w(0.0))
     .on_change(
       cx.listener((this, index : Int32, _, cx) => {
         this.plan = index

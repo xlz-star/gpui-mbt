@@ -628,13 +628,7 @@ fn[D : TableDelegate] TableState::render_th(
     .size_full()
     .justify_between()
     .items_center()
-    .child(
-      @ui.div()
-      .flex_1()
-      .min_w(0.0)
-      .overflow_hidden()
-      .child(self.delegate.render_th(col_ix, window, cx)),
-    )
+    .child(self.delegate.render_th(col_ix, window, cx))
   // 列自己改了内边距时，给排序图标留出默认的右边距
   if group.column.paddings is Some(padding) {
     let offset = self.options.size.table_cell_padding().right - padding.right
@@ -828,7 +822,6 @@ fn[D : TableDelegate] TableState::render_table_header(
   // 不要框架的
   let scroller = @ui.div()
     .flex_1()
-    .min_w(0.0)
     .h_full()
     .overflow_x_scroll(self.h_scroll)
     .hide_scrollbars()
@@ -1060,7 +1053,6 @@ fn[D : TableDelegate] TableState::render_table_row(
   tr.child(
     h_flex()
     .flex_1()
-    .min_w(0.0)
     .h_full()
     .overflow_hidden()
     .child(

@@ -251,6 +251,38 @@ test "text_ellipsis 与裁剪：不加省略号的不换行文字只被裁剪，
 }
 
 ///|
+test "截短只在宽度确定时生效：宽度由内容决定的容器里文字排满一行，不截短" {
+  let app = fonts()
+  let long = "abcdefghijklmnop"
+  let window = draw(
+    @ui.div()
+    .flex_row()
+    // 宽度确定（60）：截短到放得下
+    .child(@ui.div().w(60.0).truncate().text_color(color(1)).child(long))
+    // 宽度由内容决定：最小内容宽度是文字的完整宽度，容器和文字一样宽，不截短
+    .child(@ui.div().truncate().bg(color(3)).text_color(color(2)).child(long))
+    // 横向 flex 容器同样
+    .child(
+      @ui.div().flex().flex_row().truncate().text_color(color(4)).child(long),
+    ),
+    app~,
+  )
+  let truncated = text_align_tiles(window, color(1))
+  let whole = text_align_tiles(window, color(2))
+  // 一个字母一个字形，全画了出来
+  assert_eq(whole.length(), long.length())
+  assert_true(truncated.length() > 2 && truncated.length() < whole.length())
+  assert_eq(text_align_tiles(window, color(4)), whole)
+  // 截短后的最后一个字形是省略号，和不截短的最后一个不同
+  let last = truncated.length() - 1
+  assert_true(truncated[last] != whole[last])
+  let width = app.text_system().layout(long, @ui.default_text.style).width()
+  assert_true(width > 60.0)
+  assert_eq(bounds_of(window, color(3)).width, width.ceil())
+  assert_true(text_align_extent(window, color(2)).1 > 60.0)
+}
+
+///|
 test "StyledText：对齐后可点击区间的命中区域和底色跟着文字一起挪" {
   let app = fonts()
   let window = @ui.Window::new(app)

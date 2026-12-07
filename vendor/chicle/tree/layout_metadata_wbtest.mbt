@@ -13,9 +13,14 @@
 // limitations under the License.
 
 ///|
-test "offset_subtree only changes location" {
+test "offset_layout only changes the node's own location" {
   let tree : ChicleTree[Unit] = ChicleTree()
-  let node = tree.new_leaf(Style::default())
+  let child = tree.new_leaf(Style::default())
+  tree.set_unrounded_layout(child, {
+    ..Layout::zero(),
+    location: Point(x=3.0, y=4.0),
+  })
+  let node = tree.new_with_children(Style::default(), [child])
   tree.set_unrounded_layout(node, {
     order: 7,
     location: Point(x=10.0, y=20.0),
@@ -25,7 +30,7 @@ test "offset_subtree only changes location" {
     border: Rect(left=1.0, right=2.0, top=3.0, bottom=4.0),
     padding: Rect(left=5.0, right=6.0, top=7.0, bottom=8.0),
   })
-  offset_subtree(tree, node, 11.0, -9.0)
+  offset_layout(tree, node, 11.0, -9.0)
   let layout = tree.nodes[node].unrounded_layout
   debug_inspect(layout.order, content="7")
   debug_inspect(
@@ -49,4 +54,7 @@ test "offset_subtree only changes location" {
     ],
     content="[21, 11, 30, 40, 50, 60, 3, 4, 1, 2, 3, 4, 5, 6, 7, 8]",
   )
+  // 位置相对父节点：子节点跟着节点走，自己的位置不变
+  let child_location = tree.nodes[child].unrounded_layout.location
+  debug_inspect([child_location.x, child_location.y], content="[3, 4]")
 }

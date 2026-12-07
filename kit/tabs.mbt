@@ -1126,7 +1126,6 @@ pub impl @ui.RenderOnce for TabBar with fn render(self, window, app) {
     .flex()
     .flex_row()
     .flex_1()
-    .min_w(0.0)
     .overflow_x_scroll(scroll.handle)
     .hide_scrollbars()
     .child(

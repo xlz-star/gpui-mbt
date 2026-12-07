@@ -683,14 +683,11 @@ pub impl @ui.RenderOnce for Dialog with fn render(self, window, app) {
   // 画在边框外面的焦点环留出地方，又不挪动任何东西
   let inner = v_flex().flex_1().overflow_hidden().py(ring).my(-ring).gap(8.0)
   if self.header is Some(header) {
-    inner.child(@ui.div().flex_none().pl(pad_left).pr(pad_right).child(header))
-    |> ignore
+    inner.child(@ui.div().pl(pad_left).pr(pad_right).child(header)) |> ignore
   }
   if self.title is Some(title) {
     inner.child(
-      DialogTitle::new()
-      .refine(d => d.flex_none().pl(pad_left).pr(pad_right))
-      .child(title),
+      DialogTitle::new().refine(d => d.pl(pad_left).pr(pad_right)).child(title),
     )
     |> ignore
   }

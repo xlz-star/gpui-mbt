@@ -101,7 +101,8 @@ test "w_full + max_w 的纵向容器：子项按夹住后的宽度量高度，�
         .line_height(18.0)
         .bg(color(1))
         .child(@ui.div().flex_none().size(14.0))
-        .child(@ui.div().flex_1().bg(color(2)).child(long)),
+        // 文字容器 min_w(0.0)：否则它在 flex 行里不会缩到文字的完整宽度以下
+        .child(@ui.div().flex_1().min_w(0.0).bg(color(2)).child(long)),
       )
       .child(@ui.div().h(10.0).bg(color(3))),
     ),
@@ -600,35 +601,119 @@ test "underline 由子孙文字继承，按文字颜色画在文字下方；波�
 }
 
 ///|
-test "纵向容器里的一行（图标 + 文字）：文字被压窄后折行，行高随之增长" {
-  let window = draw(
-    @ui.div()
-    .w(120.0)
-    .flex_col()
-    .child(
+test "纵向容器里的一行（图标 + 文字）：文字自己不缩窄，溢出行外；文字容器 min_w(0.0) 后折行，行高随之增长" {
+  let app = fonts()
+  let label = "组件 Components 布局"
+  // `narrow`：文字包在一层清零最小宽度的容器里
+  let draw_row = (narrow : Bool) => {
+    let text = if narrow {
+      @ui.div().min_w(0.0).child(label).into_any()
+    } else {
+      @ui.text(label).into_any()
+    }
+    draw(
       @ui.div()
-      .flex_row()
-      .items_center()
-      .gap(10.0)
-      .px(12.0)
-      .py(8.0)
-      .bg(color(1))
-      .child(@ui.div().size(16.0).flex_none().bg(color(2)))
-      .child("组件 Components 布局"),
-    ),
-    app=fonts(),
-  )
-  let row = bounds_of(window, color(1))
-  let sprites = window.scene().sprites()
-  let mut bottom : Float = 0.0
-  for s in sprites {
-    bottom = bottom.max(s.bounds.bottom())
+      .w(120.0)
+      .flex_col()
+      .child(
+        @ui.div()
+        .flex_row()
+        .items_center()
+        .gap(10.0)
+        .px(12.0)
+        .py(8.0)
+        .bg(color(1))
+        .child(@ui.div().size(16.0).flex_none().bg(color(2)))
+        .child(text),
+      ),
+      app~,
+    )
   }
-  // 文字放不下一行：行高超过一行文字加内边距，最后一行字形仍在背景以内
-  assert_true(row.height > 14.0 * 1.4 + 16.0 + 1.0)
+  let line_height = @ui.default_text.style.line_height
+  let full = app.text_system().layout(label, @ui.default_text.style)
+
+  // 直接放在行里：最小内容宽度就是文字的完整宽度，行放不下也不折行
+  let plain = draw_row(false)
+  let row = bounds_of(plain, color(1))
+  // 布局结果取整到整像素
+  assert_eq(row.height, (full.height() + 16.0).round())
+  let (left, right, _) = text_align_extent(plain, @ui.default_text.color)
+  assert_true(
+    right > row.x + row.width,
+    msg="文字右端 \{right} 没有超出行的右端 \{row.x + row.width}",
+  )
+  assert_true((left - (row.x + 12.0 + 16.0 + 10.0)).abs() <= 1.0)
+
+  // 文字容器 min_w(0.0)：缩到行里剩下的宽度，文字折行，最后一行字形仍在背景以内
+  let narrow = draw_row(true)
+  let row = bounds_of(narrow, color(1))
+  assert_true(row.height > line_height + 16.0 + 1.0)
+  let mut bottom : Float = 0.0
+  for s in narrow.scene().sprites() {
+    bottom = bottom.max(s.bounds.bottom())
+    assert_true(
+      s.bounds.x + s.bounds.width <= row.x + row.width + 1.0,
+      msg="字形右端 \{s.bounds.x + s.bounds.width} 超出行右端 \{row.x + row.width}",
+    )
+  }
   assert_true(
     bottom <= row.bottom(),
     msg="字形底边 \{bottom} 超出行底边 \{row.bottom()}",
+  )
+}
+
+///|
+test "文字的最小内容宽度等于最大内容宽度：按 min-content、max-content 单独布局的结果相同，宽度确定时才折行" {
+  let app = fonts()
+  let long = "I need to write this in Chinese, include the required line, and lay out a table with three data rows, followed by a moonbit code block."
+  let style = @ui.default_text.style
+  let full = app.text_system().layout(long, style)
+  // 单独布局 `element`（可用空间 `w` x `h`），返回根容器的尺寸
+  let measure = (
+    element : @ui.AnyElement,
+    w : @ui.AvailableSpace,
+    h : @ui.AvailableSpace,
+  ) => {
+    let size : Ref[(Float, Float)] = Ref((0.0, 0.0))
+    draw(
+      @ui.div().child(
+        hosted(_ => @ui.LayoutRoot::new(), element, width=w, height=h, size~),
+      ),
+      app~,
+    )
+    |> ignore
+    size.val
+  }
+  let unwrapped = (full.width().ceil(), full.height().ceil())
+  assert_true(full.line_count() == 1)
+  for
+    element in [
+      @ui.text(long).into_any(),
+      @ui.styled_text(long).into_any(),
+      // 截短同样只在宽度确定时生效
+      @ui.div().truncate().child(long).into_any(),
+      @ui.div().flex().flex_row().child(long).into_any(),
+    ] {
+    let max_content = measure(element, MaxContent, MaxContent)
+    assert_eq(max_content, unwrapped)
+    assert_eq(measure(element, MinContent, MaxContent), unwrapped)
+    assert_eq(measure(element, MinContent, MinContent), unwrapped)
+  }
+  // 宽度确定：按这个宽度折行，或截短
+  let width : Float = 300.0
+  let wrapped = app.text_system().layout(long, style, wrap_width=width)
+  assert_true(wrapped.line_count() > 1)
+  assert_eq(
+    measure(@ui.text(long).into_any(), Definite(width), MaxContent),
+    (width, wrapped.height().ceil()),
+  )
+  assert_eq(
+    measure(
+      @ui.div().truncate().child(long).into_any(),
+      Definite(width),
+      MaxContent,
+    ),
+    (width, full.height().ceil()),
   )
 }
 

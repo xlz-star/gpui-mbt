@@ -213,13 +213,9 @@ pub impl @ui.RenderOnce for Radio with fn render(self, window, app) {
   }
   root.child(indicator) |> ignore
   if has_content {
-    let column = v_flex()
-      .flex_1()
-      .min_w(0.0)
-      .line_height(text_size * 1.25)
-      .gap(rem(0.25))
+    let column = v_flex().w_full().line_height(text_size * 1.25).gap(rem(0.25))
     if self.label is Some(label) {
-      column.child(label) |> ignore
+      column.child(@ui.div().size_full().child(label)) |> ignore
     }
     root.child(column.children(self.children)) |> ignore
   }

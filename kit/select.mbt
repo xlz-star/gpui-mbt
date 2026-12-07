@@ -573,6 +573,7 @@ impl[V] @ui.Render for SelectState[V] with fn render(self, window, cx) {
     .w_full()
     .min_w(0.0)
     .overflow_hidden()
+    .whitespace_nowrap()
     .justify_between()
     .gap(4.0)
     .child(

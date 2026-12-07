@@ -437,8 +437,6 @@ impl @ui.Render for AppMenu with fn render(self, window, cx) {
   let app = cx.app()
   let root = @ui.div()
     .id("app-menu-\{self.ix}")
-    // 菜单栏放不下时横向滚动，菜单名不能被挤窄
-    .flex_none()
     .on_hover(
       cx.listener((this, hovered, window, cx) => {
         this.handle_hover(hovered, window, cx)

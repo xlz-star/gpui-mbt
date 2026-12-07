@@ -76,9 +76,11 @@ fn text_mode_key(resolved : ResolvedText) -> String {
 }
 
 ///|
-/// 测量时文字可用的宽度：已知的宽度优先，其次是确定的可用宽度。最小内容宽度时
-/// 折行在每个断点都换行，得到最长的不可断片段宽度；截短只剩省略号；不换行的文字
-/// 不看这个宽度。最大内容宽度不设限。
+/// 测量时文字可用的宽度：已知的宽度优先，其次是确定的可用宽度；最小内容宽度
+/// 和最大内容宽度都不设限，文字排成一行（与 GPUI 相同）。于是在 flex 行里，
+/// 文字的最小内容宽度就是它的完整宽度，装它的容器不加 `min_w(0.0)`（或
+/// `overflow_hidden`、确定的宽度）就不会被压窄折行。截短（省略号）同样只在宽度
+/// 已知或确定时生效；不换行的文字不看这个宽度。
 fn text_available_width(
   known_width : Float?,
   available_width : AvailableSpace,
@@ -88,8 +90,7 @@ fn text_available_width(
     None =>
       match available_width {
         Definite(w) => Some(w)
-        MinContent => Some(0.0)
-        MaxContent => None
+        MinContent | MaxContent => None
       }
   }
 }

@@ -24,25 +24,5 @@ fn[C] ChicleTree::unrounded_layout(
   if !node_ref.alive {
     raise InvalidNodeId(node)
   }
-  let layout = node_ref.unrounded_layout
-  match self.parents[node] {
-    None => layout
-    Some(parent_id) => {
-      let parent = match self.nodes.get(parent_id) {
-        Some(p) => p
-        None => raise InvalidNodeId(parent_id)
-      }
-      if !parent.alive {
-        raise InvalidNodeId(parent_id)
-      }
-      let parent_layout = parent.unrounded_layout
-      {
-        ..layout,
-        location: Point(
-          x=layout.location.x - parent_layout.location.x,
-          y=layout.location.y - parent_layout.location.y,
-        ),
-      }
-    }
-  }
+  node_ref.unrounded_layout
 }

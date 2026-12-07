@@ -106,7 +106,7 @@ Windows / Linux / Web 留好接口，后续再接。
 - [x] `ui` 包：`Element` trait 三阶段 `request_layout` / `prepaint` / `paint`，元素是可变对象，阶段间状态存在字段里
 - [x] `AnyElement`、`IntoElement`（`Div`、`Text`、`String`）、`ParentElement`、`Render`（`view`）、`RenderOnce`（`component`）
 - [x] `Window`：每帧新建布局树，驱动三阶段；文字样式沿元素树继承；裁剪区域栈；逻辑像素 → 设备像素
-- [x] 接入 `chicle`；文字叶子通过测量回调参与布局（最小内容宽度 = 在每个断点都折行）
+- [x] 接入 `chicle`；文字叶子通过测量回调参与布局（最小内容宽度原先是在每个断点都折行，现在和 GPUI 一样等于完整宽度，见“文字测量和 GPUI 对齐”）
 - [x] `div` 和样式 builder：flex 行 / 列、对齐与分布、gap、尺寸、内外边距、绝对定位、背景、边框、圆角、多层阴影、`overflow_hidden`、`overflow_y_scroll(ScrollHandle)`
 - [x] `text` 元素：单一样式，按最终宽度自动换行
 - [x] 演示画面改成元素树（侧栏、按钮组件、统计卡片、可滚动列表、文字卡片）
@@ -376,7 +376,6 @@ Windows / Linux / Web 留好接口，后续再接。
   - 表头的叶子行和表体一样逐格放置；gpui-kit 用宽度随滚动变化的占位块，在 chicle 能缓存子树之前，占位块的宽度一变就要整窗重排
   - 表格的 Shift+滚轮由表格自己转成横向（gpui-kit 交给平台），滚到头时不再交给外层
   - 回弹见下一节（gpui-kit 的 `ScrollBounce`）
-  - 列表测样本行时，没定尺寸的方向按 max-content 量（gpui-kit 按 min-content）：这里的文字在 min-content 下每个断点都折行，GPUI 的文字只在宽度确定时折行
   - 列表的分区尾部按第 0 个分区量出的高度占位，没有尾部的分区也占（与 gpui-kit 相同）
 
 ### 滚到头回弹（gpui-kit 的 `ScrollBounce`）✅
@@ -392,6 +391,28 @@ Windows / Linux / Web 留好接口，后续再接。
   - 计时都用 app 的时钟（gpui-kit 不走滚轮的模式用真实时间）
   - 锁轴的手势间隔 28 ms 取自 gpui-kit `component/src/carousel/state.rs` 的 `SCROLL_EVENT_SEPARATION`
 - 没做的：没在真实窗口里用触控板试手感（离屏只能发合成的事件）
+
+### chicle 的节点布局缓存 ✅
+
+- [x] 节点位置相对父节点存（和 Taffy 相同）：没被标脏、请求和上次完整布局相同的节点直接沿用，不再进子树，放在哪里、有几个子节点都一样。原先位置是绝对坐标，只有位于原点、最多一个子节点的容器能沿用，父元素一重排，别的子树都跟着重排。取整按绝对坐标取整每条边、再减去父节点取整后的位置，像素和原先相同
+- [x] 缓存的键：容器精确比较。原先的三条放宽（已知尺寸等于缓存量出的尺寸算相同、某一维已知时不比较可用空间、数值近似相等）在随机差分测试里让沿用出来的布局和新建的树不一样（例如网格容器按量出的宽度再排一遍，子项位置不同）。测量叶子保留 Taffy 的前两条，测量函数的约定保证结果不变
+- [x] 尺寸请求、隐藏布局重排子树前清掉整次布局的缓存，完整布局排完再存；父节点读的子节点基线跟着尺寸缓存走
+- [x] 验收：chicle 1836 个测试（新增 `tree/final_layout_cache_wbtest.mbt`），`ui/layout_keyed_test.mbt` 加窗口树和 `LayoutRoot` 里挪动没变的子树；随机差分测试 1499 个种子（flex / block / grid 混合，改样式、换父节点）：沿用和新建只剩 17 处不一致，都在 3 个种子里、改动前原样就有（见“其余待做”的百分比尺寸）；37 个离屏画面、agent_chat 截图逐像素一致
+- [x] table_bench（release，ms / 帧，和改动前交替各两轮）：一万行表格滚 40 像素 4.27 → 3.5；切换加载中 4.1 → 3.4；开关条纹 3.6 → 2.8；折叠面板 1.9 → 1.23；弹出框 2.15 → 1.23；表格页整页刷新 2.8 → 2.6；其余滚动不变
+- 没做的：frame_bench“只重画根视图”0.11 → 0.13 ms、“每帧改窗口宽度”多约 0.02 ms（每次完整布局都要存一条缓存）；一万行表格滚动仍比整页刷新慢约 0.9 ms：外层内容尺寸一变，子节点拿到的可用空间就变，精确比较下要重排
+
+### 文字测量和 GPUI 对齐 ✅
+
+- [x] 宽度不确定（min-content、max-content）时文字不折行，截短也只在宽度已知或确定时生效（GPUI `elements/text.rs`）：flex 行里文字的最小内容宽度等于完整宽度，容器要加 `min_w(0.0)`（GPUI 的 `min_w_0()`）、`overflow_hidden` 或确定的宽度才会被压窄、折行。`TextInput` 多行同样
+- [x] chicle 补丁：flex 子项最终布局给测量叶子传最终的主轴尺寸（和 Taffy 相同）。原先尺寸没变时传“未知”加容器宽度，放不下又缩不窄的文字按容器宽折成几行，行高却还是一行；现在最终布局命中尺寸缓存，文字测量次数约减半（单表滚 8 像素每 200 帧 1100 → 550，切换加载中 4177 → 约 2750）
+- [x] 列表、虚拟列表量样本行改回 gpui-kit 的 min-content
+- [x] kit 组件逐层对照 gpui-kit 源码：button 补内容容器（`w_full().min_w(0.0).overflow_hidden().whitespace_nowrap()`）；checkbox、radio 的标签照 gpui-kit；select、combobox 内层补 `whitespace_nowrap()`；表头去掉多出的一层；表格行、横向滚动区、dialog、tag、tabs 滚动区、app_menu_bar 菜单项删掉多余的 `min_w(0.0)` / `flex_none()`
+- [x] 自己的示例（showcase、motion、组件库表单、agent_chat 消息气泡）加 `min_w(0.0)`，画面不变
+- [x] 验收：37 个离屏画面、agent_chat 18 张截图逐像素一致；缩到 0.8 倍只有单选组一个标签从 3 行变 2 行（gpui-kit `radio.rs:261` 的 `w_full()`），缩到 0.6 倍 showcase 和组件库的表头按 GPUI 的行为溢出、不再折行；测试覆盖最小内容宽度等于完整宽度、flex 行里不加 `min_w(0.0)` 溢出加了折行、截短只在宽度确定时生效
+- 和 gpui-kit 的差别
+  - 图标上多了 `flex_none()`（accordion、select、combobox、spinner）：图标定尺寸，结果相同
+  - button 的内容容器用 `w_full()`，gpui-kit 是 `size_full()`：换成 `size_full()` 时没有固定高度的“链接”“文字”按钮变高 12 px（见“其余待做”的百分比尺寸）
+  - `Popup`、`DropdownMenu` 的根多了 `.flex().flex_none()`（见“其余待做”）
 
 ### Agent 聊天（`examples/agent_chat`）
 
@@ -557,8 +578,8 @@ P1：已完成。（@ 引用文件、/ 命令菜单、用量显示、Commit / Pu
 - 真实窗口里没测到的：拼音输入法组字（要切换系统输入法、把窗口拿到前台）；审批卡只用离屏驱动在真实 Claude Code 上验过，没有在真实窗口里点；Codex 的审批请求没碰到（模型网关不通），OpenCode 这次也没发权限请求
 - 组件库还没有移植的（gpui-kit 有）：Sheet、Sidebar、Notification、Dock、Resizable、Tree、Form、完整的 Input（代码编辑、搜索、多种输入类型）、日期和时间选择、Command、Pagination、Breadcrumb、Avatar、Stepper、Carousel、Chart、Color Picker、Description List、Hover Card、Rating、Setting、Title Bar、Toolbar、Status Bar 等
 - 框架里 GPUI 有、这里还没有的：多键序列的按键绑定（如 `cmd-k cmd-s`）、绑定来源优先级和 `Unbind`；无障碍树
-- 布局：chicle 的节点布局缓存（位置改成相对父节点存，没变的子树直接沿用，不再只有布局根能沿用）
-- `ui` 的文字测量和 GPUI 对齐：宽度不确定（min-content、max-content）时不折行
+- 布局：chicle 的百分比尺寸和 Taffy 对齐。折行的 flex 容器里，子项的百分比高度可能按整个容器而不是所在的行解析（button 内容容器因此没用 `size_full()`）；百分比尺寸放在尺寸按内容定的父节点里时，增量布局和整树重排结果不同（随机差分测试 17 处，改动前就有）
+- kit：`Popup`、`DropdownMenu` 的根按 gpui-kit 改回块级。gpui-kit 是 `div().id(id)`，GPUI 的 `div()` 默认 `Display::Block`（gpui-pre 0.3.15 `style.rs:774`），这里多了 `.flex().flex_none()`
 
 暂不做（agent 聊天用不到）：多窗口、菜单、托盘；无障碍（AccessKit 平台适配）；Windows / Linux / Web 后端；完整的代码编辑器
 

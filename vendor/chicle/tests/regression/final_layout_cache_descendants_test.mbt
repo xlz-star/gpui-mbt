@@ -24,8 +24,8 @@ fn fixed_size(width : Double, height : Double) -> @regression.Style {
 test "a subtree moved away from the origin and back is laid out where it is" {
   let chicle : @regression.ChicleTree[Unit] = ChicleTree()
   // Row: a spacer, then a box holding an absolutely positioned filler whose
-  // only child grows to fill it. The box has one child, so at the origin its
-  // final layout is cached.
+  // only child grows to fill it. The box keeps its cached final layout
+  // wherever the spacer puts it.
   let fill = chicle.new_leaf(@regression.Style::default().with_flex_grow(1.0))
   let filler = chicle.new_with_children(
     @regression.Style::default()

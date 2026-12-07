@@ -26,7 +26,6 @@ fn[C] compute_grid_relative_children_final_placement(
   row_gap_effective : Double,
   start_x : Double,
   start_y : Double,
-  absolute_origin : Point[Double],
   border : Rect[Double],
   padding : Rect[Double],
   content_width : Double,
@@ -36,8 +35,8 @@ fn[C] compute_grid_relative_children_final_placement(
   col_count : Int32,
 ) -> Unit raise ChicleError {
   let tree = view.tree
-  let base_x = absolute_origin.x + border.left + padding.left
-  let base_y = absolute_origin.y + border.top + padding.top
+  let base_x = border.left + padding.left
+  let base_y = border.top + padding.top
   let row_baseline_before_max : Array[Double] = Array::make(row_count, 0.0)
   let row_baseline_after_max : Array[Double] = Array::make(row_count, 0.0)
   for i in 0..<placement_count {
@@ -174,7 +173,7 @@ fn[C] compute_grid_relative_children_final_placement(
     let child_id = item.node
     let child_style = item.style
     match child_style.display {
-      DisplayNone => compute_hidden_layout(tree, child_id, Point::zero())
+      DisplayNone => compute_hidden_layout(tree, child_id)
       _ => {
         if !item.is_in_bounds(row_count, col_count) {
           continue

@@ -16,18 +16,13 @@
 fn[C] compute_hidden_layout(
   tree : ChicleTree[C],
   node_id : NodeId,
-  absolute_origin : Point[Double],
 ) -> Unit raise ChicleError {
   match tree.nodes.get(node_id) {
     Some(_) => ()
     None => raise InvalidNodeId(node_id)
   }
   tree.nodes[node_id].cache.clear()
-  tree.set_unrounded_layout(node_id, {
-    ..Layout::zero(),
-    location: absolute_origin,
-    size: Size::zero(),
-  })
+  tree.set_unrounded_layout(node_id, { ..Layout::zero(), size: Size::zero(), })
   tree.nodes[node_id].effective_margin_top = 0.0
   tree.nodes[node_id].effective_margin_bottom = 0.0
   tree.nodes[node_id].effective_margin_top_max_pos = 0.0
@@ -35,12 +30,13 @@ fn[C] compute_hidden_layout(
   tree.nodes[node_id].effective_margin_bottom_max_pos = 0.0
   tree.nodes[node_id].effective_margin_bottom_min_neg = 0.0
   for child_id in tree.children[node_id] {
-    compute_hidden_layout(tree, child_id, absolute_origin)
+    compute_hidden_layout(tree, child_id)
   }
 }
 
 ///|
-fn[C] offset_subtree(
+/// 把节点自己挪 (`dx`, `dy`)。位置相对父节点存放，子节点跟着它走，不用动。
+fn[C] offset_layout(
   tree : ChicleTree[C],
   node_id : NodeId,
   dx : Double,
@@ -55,9 +51,6 @@ fn[C] offset_subtree(
     ..layout,
     location: { x: layout.location.x + dx, y: layout.location.y + dy, },
   })
-  for child_id in tree.children[node_id] {
-    offset_subtree(tree, child_id, dx, dy)
-  }
 }
 
 ///|

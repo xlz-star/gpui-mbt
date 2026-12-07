@@ -18,8 +18,6 @@
 // - 没有 `h_virtual_list`。回弹靠外面套 `ScrollBounce`（`List` 是这么做的），也没有
 //   gpui-kit 的滚轮认领（`paint_scroll_claim`）：没包回弹的虚拟列表滚到头时把滚轮
 //   交给外层，gpui-kit 里列表自己认领滚轮、到头也拦住。
-// - 量样本项时没有确定值的方向用 max-content，不是 min-content：GPUI 的文字在
-//   min-content 下不换行，这里的文字会在每个可断点处换行，量出来就窄了。
 
 ///|
 /// 滚到某一项时放在哪里。
@@ -260,7 +258,7 @@ fn VirtualList::size_layout(self : VirtualList, gap : Float) -> ItemSizeLayout {
 
 ///|
 /// 单独布局样本项（第 `item_to_measure_index` 项），量出列表按内容的宽度：宽度
-/// 按上一帧的内容宽度，还没画过时按内容（max-content）。
+/// 按上一帧的内容宽度，还没画过时按 min-content（与 gpui-kit 相同）。
 fn VirtualList::measure_item(self : VirtualList, window : @ui.Window) -> Float {
   let count = self.sizes.length()
   if count == 0 {
@@ -271,12 +269,12 @@ fn VirtualList::measure_item(self : VirtualList, window : @ui.Window) -> Float {
   guard items.pop() is Some(item) else { return 0.0 }
   let width : @ui.AvailableSpace = match self.handle.last_content_width {
     Some(w) if w != 0.0 => Definite(w)
-    _ => MaxContent
+    _ => MinContent
   }
   let (measured, _) = item.layout_as_root(
     self.handle.measure_root,
     width,
-    MaxContent,
+    MinContent,
     window,
   )
   measured

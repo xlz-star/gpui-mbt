@@ -18,11 +18,8 @@ fn[C] compute_grid_layout(
   node_id : NodeId,
   known_dimensions : Size[Double?],
   available_space : Size[AvailableSpace],
-  absolute_origin : Point[Double],
-  is_layout_root : Bool,
 ) -> Unit raise ChicleError {
   let tree = view.tree
-  ignore(is_layout_root)
   let node = match tree.nodes.get(node_id) {
     Some(n) => n
     None => raise InvalidNodeId(node_id)
@@ -627,7 +624,7 @@ fn[C] compute_grid_layout(
   }
   tree.set_unrounded_layout(node_id, {
     ..Layout::zero(),
-    location: absolute_origin,
+    location: Point::zero(),
     size: Size(width=border_box_width, height=border_box_height),
   })
 
@@ -840,9 +837,8 @@ fn[C] compute_grid_layout(
   }
   compute_grid_relative_children_final_placement(
     view, node_id, grid_items, placement_count, col_tracks, row_tracks, col_sizes,
-    row_sizes, col_gap_effective, row_gap_effective, start_x, start_y, absolute_origin,
-    border, padding, content_width, default_align_items, default_justify_items, row_count,
-    col_count,
+    row_sizes, col_gap_effective, row_gap_effective, start_x, start_y, border, padding,
+    content_width, default_align_items, default_justify_items, row_count, col_count,
   )
   compute_grid_absolute_placement(
     view,
@@ -854,7 +850,6 @@ fn[C] compute_grid_layout(
     row_gap_effective,
     start_x,
     start_y,
-    absolute_origin,
     border,
     padding,
     border_box_width,

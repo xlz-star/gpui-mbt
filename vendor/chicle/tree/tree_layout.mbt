@@ -26,6 +26,7 @@ pub type NodeId = Int32
 ///|
 pub(all) struct Layout {
   order : Int32
+  /// 相对父节点边框盒左上角的位置
   location : Point[Double]
   size : Size[Double]
   content_size : Size[Double]
@@ -169,16 +170,20 @@ type LeafMeasureCacheEntry = CacheEntry[Size[Double]]
 
 ///|
 priv struct NodeLayoutCacheEntry {
-  known_dimensions : Size[Double?]
-  available_space : Size[AvailableSpace]
-  content : LayoutOutput
-  layout : Layout
-  effective_margin_top : Double
-  effective_margin_bottom : Double
-  effective_margin_top_max_pos : Double
-  effective_margin_top_min_neg : Double
-  effective_margin_bottom_max_pos : Double
-  effective_margin_bottom_min_neg : Double
+  mut known_dimensions : Size[Double?]
+  mut available_space : Size[AvailableSpace]
+  mut content : LayoutOutput
+  /// 节点自己的布局，位置只含 `position: relative` 的偏移（父节点给的位置不存）
+  mut layout : Layout
+  mut effective_margin_top : Double
+  mut effective_margin_bottom : Double
+  mut effective_margin_top_max_pos : Double
+  mut effective_margin_top_min_neg : Double
+  mut effective_margin_bottom_max_pos : Double
+  mut effective_margin_bottom_min_neg : Double
+  mut is_layout_root : Bool
+  /// 尺寸请求排完时节点自己的基线（从它的子树算出来的），只给尺寸缓存用
+  mut baseline : Double?
 }
 
 ///|
@@ -241,22 +246,17 @@ pub fn LayoutOutput::outer_size(self : LayoutOutput) -> Size[Double] {
 
 ///|
 priv struct Cache {
+  /// 上一次完整布局的结果：节点没被标脏过、已知尺寸和可用空间都相同时沿用。位置
+  /// 相对父节点存放，所以节点被放到哪里都能沿用，子树不用再排。它只恢复节点
+  /// 自己，前提是子节点还保持那一次排出来的位置和尺寸；子树被尺寸请求或隐藏布局
+  /// 重排过就作废，见 `ChicleView::compute_child_layout`。
   mut final_layout_entry : NodeLayoutCacheEntry?
   /// Size-only results of leaves, at most `size_cache_capacity` entries.
   measure_entries : Array[LeafMeasureCacheEntry]
   mut measure_next : Int32
   /// Size-only results of nodes with children, bounded like `measure_entries`.
-  container_measure_entries : Array[ContainerMeasureCacheEntry]
+  container_measure_entries : Array[NodeLayoutCacheEntry]
   mut container_measure_next : Int32
-}
-
-///|
-/// A container's `ComputeSize` result plus the node state its parent may read
-/// afterwards. `origin` is the absolute origin the entry was computed at, so a
-/// hit at another origin can translate the stored location.
-priv struct ContainerMeasureCacheEntry {
-  entry : NodeLayoutCacheEntry
-  origin : Point[Double]
 }
 
 ///|
@@ -276,6 +276,9 @@ struct NodeData {
   mut unrounded_layout : Layout
   mut final_layout : Layout
   mut first_baselines : Point[Double?]
+  /// 上一次尺寸请求排完时它的基线。尺寸请求命中缓存时不重排子树，基线从缓存
+  /// 恢复；节点自己再被排过就清掉，重新从子树算，见 `baseline_offset_y`
+  mut cached_baseline : Double?
   cache : Cache
   mut effective_margin_top : Double
   mut effective_margin_bottom : Double
@@ -294,6 +297,8 @@ pub struct ChicleTree[C] {
   priv parents : Array[NodeId?]
   priv node_context_data : Array[C?]
   priv config : ChicleConfig
+  /// 定最终布局用的栈，留在树里，容量下次接着用
+  priv finalize_stack : Array[Pending]
 }
 
 ///|
