@@ -1641,6 +1641,8 @@ test "正文区：内容比最大高度高时在里面滚动，标题和底栏�
       delta_x: 0.0,
       delta_y: -60.0,
       modifiers: @ui.Modifiers::none(),
+      precise: true,
+      touch_phase: Moved,
     }),
   )
   h.draw()

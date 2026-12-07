@@ -375,9 +375,23 @@ Windows / Linux / Web 留好接口，后续再接。
 - 和 gpui-kit 的差别
   - 表头的叶子行和表体一样逐格放置；gpui-kit 用宽度随滚动变化的占位块，在 chicle 能缓存子树之前，占位块的宽度一变就要整窗重排
   - 表格的 Shift+滚轮由表格自己转成横向（gpui-kit 交给平台），滚到头时不再交给外层
-  - 回弹沿用原来的橡皮筋（超出部分乘 0.3），表格和列表都没有移植 gpui-kit 的 `ScrollBounce` 弹簧
+  - 回弹见下一节（gpui-kit 的 `ScrollBounce`）
   - 列表测样本行时，没定尺寸的方向按 max-content 量（gpui-kit 按 min-content）：这里的文字在 min-content 下每个断点都折行，GPUI 的文字只在宽度确定时折行
   - 列表的分区尾部按第 0 个分区量出的高度占位，没有尾部的分区也占（与 gpui-kit 相同）
+
+### 滚到头回弹（gpui-kit 的 `ScrollBounce`）✅
+
+- [x] kit：移植 `scroll_bounce.rs`、`overscroll.rs`。触控板拖过边缘时按 tracking 曲线拉出（桌面 0.075，最多 36 px），松手沿弹簧回到 0（响应 502.655 ms）；惯性滚动撞边抛出去再回来；逻辑上的滚动偏移始终夹紧，位移只在预绘制时加上（`AnyElement::prepaint_offset`），回弹的帧不重新布局。触屏参数 `ScrollBounceMotion::touch()`，默认按 `enabled_by_default`（macOS 开），系统“减少动态效果”时不位移
+- [x] 接到数据表格（替换原来超出部分乘 0.3 的橡皮筋）、`List`、`v_virtual_list`、下拉选择和组合框的列表；`DataTable::scroll_bounce`、`List::scroll_bounce`、`Select::scroll_bounce` 关掉
+- [x] 框架：滚轮事件带 `precise`（触控板 / 按行）和 `touch_phase`（Started / Moved / Ended，与 GPUI 相同：macOS 上取消和惯性滚动都是 Moved）；`vendor/window` 补丁让阶段只取手指的 `phase`。`Window::current_view` / `redraw_view` 让遮罩、回弹只重画所在的视图
+- [x] `ScrollableMask` 与 gpui-kit 对齐：`vertical_wheel` 只接按行的滚动；触控板按一次手势锁轴，斜着扫不会中途换轴
+- [x] 验收：引擎 15 个测试、`ScrollBounce` 10 个（拉伸曲线和上限、弹簧回到 0 不越过、拖动中反向、惯性撞边只抛一次、按行滚动不拉伸、嵌套、关掉后到头交给外层、减少动态效果、回弹中不重新测量）、列表 / 下拉选择 / 表格各自的回弹；37 个离屏画面和改动前逐像素一致
+- [x] table_bench 新增“滚过头回弹”：拉伸的帧约 1.2 ms，松手后 44 帧（约 700 ms）回到 0，每帧 1.2–1.3 ms，和普通重画相同；其余场景不变
+- 和 gpui-kit 的差别
+  - 关掉回弹的区域照常滚动，到头把滚轮交给外层（gpui-kit 留着）；没有 `ScrollKey` / `paint_scroll_claim`，单独的 `v_virtual_list` 到头也交给外层
+  - 计时都用 app 的时钟（gpui-kit 不走滚轮的模式用真实时间）
+  - 锁轴的手势间隔 28 ms 取自 gpui-kit `component/src/carousel/state.rs` 的 `SCROLL_EVENT_SEPARATION`
+- 没做的：没在真实窗口里用触控板试手感（离屏只能发合成的事件）
 
 ### Agent 聊天（`examples/agent_chat`）
 
@@ -545,7 +559,6 @@ P1：已完成。（@ 引用文件、/ 命令菜单、用量显示、Commit / Pu
 - 框架里 GPUI 有、这里还没有的：多键序列的按键绑定（如 `cmd-k cmd-s`）、绑定来源优先级和 `Unbind`；无障碍树
 - 布局：chicle 的节点布局缓存（位置改成相对父节点存，没变的子树直接沿用，不再只有布局根能沿用）
 - `ui` 的文字测量和 GPUI 对齐：宽度不确定（min-content、max-content）时不折行
-- gpui-kit 的 `ScrollBounce` 弹簧回弹（表格、列表）
 
 暂不做（agent 聊天用不到）：多窗口、菜单、托盘；无障碍（AccessKit 平台适配）；Windows / Linux / Web 后端；完整的代码编辑器
 

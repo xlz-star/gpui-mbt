@@ -205,10 +205,12 @@ static void mbw_window_box_destroy(MBWWindowBox *box);
       scroll_delta_kind = event.hasPreciseScrollingDeltas ? 2 : 1;
       delta_x = (double)event.scrollingDeltaX;
       delta_y = (double)event.scrollingDeltaY;
-      phase = mbw_nsevent_phase_to_native(event.momentumPhase);
+      // gpui-mbt 补丁：和 GPUI 一样只看手指的 phase。手指离开触控板以后的惯性
+      // 滚动（momentumPhase）不带阶段，当作普通的数据包（Moved）。winit 把它报成
+      // Started / Moved / Ended，滚动回弹就没法把惯性和手指的拖动分开。
+      phase = mbw_nsevent_phase_to_native(event.phase);
       if (phase == 0) {
-        int32_t event_phase = mbw_nsevent_phase_to_native(event.phase);
-        phase = event_phase == 0 ? 2 : event_phase;
+        phase = 2;
       }
     }
     break;

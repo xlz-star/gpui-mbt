@@ -763,7 +763,7 @@ fn Div::register_mouse_listeners(
 ) -> Unit {
   let ia = self.interactivity
   // 按下和滚动的状态变了时，只让本元素所在的视图重画
-  let view = window.current_view
+  let view = window.painting_view
   // 可获得焦点的元素在按下时获得焦点，除非有人阻止了默认动作（`Window::
   // prevent_default`）。它最先登记，冒泡时（后登记的先收到）排在本元素自己的
   // `on_mouse_down` 之后，所以元素可以在自己的按下回调里阻止自己获得焦点；获得焦点后
@@ -962,7 +962,7 @@ fn register_scrollbar_drag(
   hitbox : HitboxId,
   window : Window,
 ) -> Unit {
-  let view = window.current_view
+  let view = window.painting_view
   window.on_mouse_event((event, phase, window, _) => {
     guard phase is Capture else { return }
     match event {
@@ -1037,7 +1037,7 @@ fn register_scrollbar_drag_x(
   hitbox : HitboxId,
   window : Window,
 ) -> Unit {
-  let view = window.current_view
+  let view = window.painting_view
   window.on_mouse_event((event, phase, window, _) => {
     guard phase is Capture else { return }
     match event {

@@ -106,7 +106,7 @@ pub impl Element for Deferred with fn prepaint(self, bounds, window) {
     bounds,
     layout: window.layout_state,
     element_ids: window.element_ids.copy(),
-    view: window.current_view,
+    view: window.painting_view,
     transform: window.transform,
     parent: window.parent_bounds.last(),
     text: window.text_style(),
@@ -166,7 +166,7 @@ fn Window::prepaint_deferred(self : Window) -> Unit {
     self.deferred_order.push(i)
     self.layout_state = draw.layout
     self.enter_element_path(draw.element_ids)
-    self.current_view = draw.view
+    self.painting_view = draw.view
     self.deferred_floor = Some(draw.priority)
     // 原位置的父元素：树已经预绘制完，栈是空的，换成登记时记下的
     self.parent_bounds.clear()
@@ -184,7 +184,7 @@ fn Window::prepaint_deferred(self : Window) -> Unit {
   self.parent_bounds.clear()
   self.deferred_floor = None
   self.element_ids.clear()
-  self.current_view = -1
+  self.painting_view = -1
   self.layout_state = layout
 }
 
@@ -194,7 +194,7 @@ fn Window::paint_deferred(self : Window) -> Unit {
   for i in self.deferred_order {
     let draw = self.deferred_draws[i]
     self.enter_element_path(draw.element_ids)
-    self.current_view = draw.view
+    self.painting_view = draw.view
     self.dispatch_current = draw.dispatch_parent
     // 还原原位置的文字样式和绘制阶段的文字颜色栈：推迟绘制的内容继承祖先的
     // 文字颜色（包括悬停等状态样式改的），和画在原位置时一样
@@ -208,6 +208,6 @@ fn Window::paint_deferred(self : Window) -> Unit {
     self.text_styles.pop() |> ignore
   }
   self.element_ids.clear()
-  self.current_view = -1
+  self.painting_view = -1
   self.dispatch_current = 0
 }

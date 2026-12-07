@@ -13,11 +13,12 @@
 // 会被只能纵向滚的外层当成纵向滚动）。内容放得下（没有可滚的距离）时，只要事件
 // 带纵向分量，横向遮罩就让给外层。
 //
-// 和 gpui-kit 的不同（框架的滚轮事件只有两个分量，没有“按行 / 精确”和触摸阶段）：
-// - 没有按一次手势锁定轴：每个事件单独比较两个分量，大的那个算数；
-// - `vertical_wheel` 分不出普通滚轮和触控板，没有横向分量的事件都当作普通滚轮；
-// - 没有给每个遮罩单独的 id；
-// - 滚动后重画整个窗口（遮罩拿不到所在的视图）。
+// 精确的滚动（触控板）按一次手势锁定轴（`OngoingScroll`，和 `ScrollBounce` 共用），
+// 斜着扫的时候不会从这个事件到下一个换轴；按行的滚动（普通鼠标滚轮）没有阶段，
+// 每个事件单独比较两个分量，大的那个算数。
+//
+// 和 gpui-kit 的不同：没有给每个遮罩单独的 id，锁轴的状态按遮罩在元素编号路径里
+// 的位置和轴区分，同一个元素下同一种轴的两个遮罩共用一份。
 
 ///|
 /// 一次把横向遮罩的内容真正拨动了的滚动：见 `last_horizontal_scroll_claim`。
@@ -44,6 +45,11 @@ let last_horizontal_claim : Ref[HorizontalScrollClaim?] = Ref(None)
 ///|
 /// 和边缘的距离小于它就当作没动，免得停在边缘的零头被当成还有空间可滚。
 let claim_epsilon : Float = 0.5
+
+///|
+/// 遮罩按一次手势锁轴的状态（见 `OngoingScroll`），按遮罩在元素编号路径里的位置
+/// 和轴保存。
+let mask_ongoing_scrolls : @ui.KeyedState[OngoingScroll] = @ui.KeyedState::new()
 
 ///|
 /// 最近一次横向遮罩用来拨动内容的滚动步，即真的改变了（夹紧后的）偏移、不是顶着
@@ -113,6 +119,16 @@ pub impl @ui.Element for ScrollableMask with fn paint(self, _bounds, window) {
   let horizontal = self.axis is Horizontal
   let handle = self.handle
   let vertical_wheel = self.vertical_wheel
+  let view = window.current_view()
+  let ongoing = window.use_keyed_state(
+    mask_ongoing_scrolls,
+    if horizontal {
+      "scrollable-mask-horizontal"
+    } else {
+      "scrollable-mask-vertical"
+    },
+    () => OngoingScroll::new(),
+  )
   window.on_mouse_event((event, phase, window, app) => {
     guard phase is Capture &&
       event is ScrollWheel(e) &&
@@ -135,12 +151,13 @@ pub impl @ui.Element for ScrollableMask with fn paint(self, _bounds, window) {
       }
     }
     if vertical_wheel {
-      // 普通滚轮：只有竖向的事件才拨，拨到头就让给父元素
-      guard e.delta_x == 0.0 && e.delta_y != 0.0 else { return }
+      // 普通滚轮：只有按行的竖向事件才拨，拨到头就让给父元素。触控板的滑动是
+      // 精确的位移，只有竖向分量时也不横着拨
+      guard !e.precise && e.delta_x == 0.0 && e.delta_y != 0.0 else { return }
       let next = (current - e.delta_y).max(0.0).min(max)
       guard next != current else { return }
       set(next)
-      window.refresh()
+      window.redraw_view(view)
       window.stop_propagation()
       return
     }
@@ -148,9 +165,16 @@ pub impl @ui.Element for ScrollableMask with fn paint(self, _bounds, window) {
     if horizontal && e.delta_y != 0.0 && max <= 0.0 {
       return
     }
+    // 精确的滚动按手势锁轴，斜着扫不会从这个事件到下一个换掉响应的遮罩；按行的
+    // 滚动没有阶段，不看它
+    let (locked_x, locked_y) = if e.precise {
+      ongoing.lock(e.delta_x, e.delta_y, e.touch_phase, app.now())
+    } else {
+      (e.delta_x, e.delta_y)
+    }
+    let mut dx = locked_x
+    let mut dy = locked_y
     // 一次只许一个方向：两个分量都有时只留大的那个
-    let mut dx = e.delta_x
-    let mut dy = e.delta_y
     if dx != 0.0 && dy != 0.0 {
       if dx.abs() > dy.abs() {
         dy = 0.0
@@ -163,7 +187,7 @@ pub impl @ui.Element for ScrollableMask with fn paint(self, _bounds, window) {
       // 到头了或者没有可滚的：交给外层
       guard next != current else { return }
       set(next)
-      window.refresh()
+      window.redraw_view(view)
       window.stop_propagation()
       return
     }
@@ -177,7 +201,7 @@ pub impl @ui.Element for ScrollableMask with fn paint(self, _bounds, window) {
     // 到头了也吃掉事件，不让它冒泡出去被外层当成纵向滚动
     if next != raw {
       set(next)
-      window.refresh()
+      window.redraw_view(view)
     }
     window.stop_propagation()
   })

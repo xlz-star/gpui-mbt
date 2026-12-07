@@ -107,6 +107,27 @@ fn AnyElement::place(
 }
 
 ///|
+/// 第二阶段的另一种写法：按布局结果算出来的位置 `bounds` 预绘制，再整体挪开
+/// (`dx`, `dy`)。元素的边界、它的子元素和登记的命中区域都在挪开后的位置上，
+/// 布局不变。包装元素直接交回子元素的布局节点（自己不占布局节点）、又要让
+/// 子元素偏离布局位置时用，例如回弹（`kit` 的 `ScrollBounce`）。
+pub fn AnyElement::prepaint_offset(
+  self : AnyElement,
+  bounds : @scene.Bounds,
+  dx : Float,
+  dy : Float,
+  window : Window,
+) -> Unit {
+  self.bounds = @scene.Bounds::new(
+    bounds.x + dx,
+    bounds.y + dy,
+    bounds.width,
+    bounds.height,
+  )
+  self.element.prepaint(self.bounds, window)
+}
+
+///|
 /// 第三阶段：绘制。
 pub fn AnyElement::paint(self : AnyElement, window : Window) -> Unit {
   self.element.paint(self.bounds, window)

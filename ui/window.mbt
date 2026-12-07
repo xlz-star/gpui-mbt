@@ -109,7 +109,7 @@ struct Window {
   mut next_input_handler : (Int32, InputHandler)?
   /// 正在预绘制或绘制的元素所在的视图（实体编号），不在任何视图里时是 -1。
   /// 命中区域、按下和滚动按它记，这些状态变了只让这个视图重画
-  mut current_view : Int32
+  mut painting_view : Int32
   // ---- 跨帧保留的交互状态 ----
   mut mouse_position : Point?
   /// 鼠标下的命中区域，最上层在前
@@ -208,7 +208,7 @@ pub fn Window::new(app : App) -> Window {
     next_rendered_views: @hashset.HashSet([]),
     input_handler: None,
     next_input_handler: None,
-    current_view: -1,
+    painting_view: -1,
     mouse_position: None,
     hovered: [],
     modifiers: Modifiers::none(),

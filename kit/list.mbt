@@ -10,7 +10,9 @@
 //   换行，行就量高了。
 // - 搜索在 `perform_search` 里同步完成（没有异步任务）；搜索框右边的转圈在搜索
 //   开始后保持 100 毫秒，避免闪烁。
-// - 没有 `scroll_bounce`（过度滚动回弹）和 `scrollbar_visible`：滚动条由容器画。
+// - 没有 `scrollbar_visible`：滚动条由容器画。回弹（`scroll_bounce`）由
+//   `ScrollBounce` 提供，和 gpui-kit 的不同见 `scroll_bounce.mbt` 开头：关掉回弹的
+//   列表到头把滚轮交给外层，嵌套时不会拦住它。
 
 ///|
 /// 列表的按键：Esc 取消，回车确认，⌘ 回车次要确认，上下方向键移动光标。
@@ -185,6 +187,8 @@ priv struct ListOptions {
   mut hold_items_height : Bool
   /// 行区域四周的内边距
   mut padding : Float
+  /// 纵向到头时是否回弹；没设置时按平台默认，见 `ScrollBounce::enabled_by_default`
+  mut scroll_bounce : Bool?
 }
 
 ///|
@@ -196,6 +200,7 @@ fn ListOptions::new() -> ListOptions {
     record_items_height: false,
     hold_items_height: false,
     padding: 0.0,
+    scroll_bounce: None,
   }
 }
 
@@ -945,7 +950,9 @@ fn[D : ListDelegate] ListState::render_items(
     Some(position) => position
     None => rows_cache.first_entry_position().unwrap_or(0)
   }
-  area.child(
+  let bounce = ScrollBounce::new(
+    "list-scroll-bounce",
+    self.scroll.base_handle(),
     v_virtual_list(
       container,
       self.scroll,
@@ -974,7 +981,11 @@ fn[D : ListDelegate] ListState::render_items(
       item_to_measure_index~,
     ),
   )
-  |> ignore
+  let bounce = match self.options.scroll_bounce {
+    Some(enabled) => bounce.enabled(enabled)
+    None => bounce
+  }
+  area.child(bounce) |> ignore
   area.into_any()
 }
 
@@ -1189,6 +1200,14 @@ pub fn[D] List::padding(self : List[D], padding : Float) -> List[D] {
 }
 
 ///|
+/// 纵向到头时回弹，macOS 上默认开（`ScrollBounce::enabled_by_default`）；系统的
+/// “减少动态效果”关掉位移。关掉以后列表自己滚，到头把滚轮交给外层。
+pub fn[D] List::scroll_bounce(self : List[D], enabled : Bool) -> List[D] {
+  self.options.scroll_bounce = Some(enabled)
+  self
+}
+
+///|
 /// 记下行区域第一次画出来的高度，`hold` 为真时行区域不会比它矮：搜索筛掉了
 /// 一些行，向上弹出的菜单也不会缩小、跟着挪位置。用 `reset_held_items_height`
 /// 忘掉记下的高度。
@@ -1224,6 +1243,7 @@ pub impl[D : ListDelegate] @ui.RenderOnce for List[D] with fn render(
     state.options.hold_items_height = options.hold_items_height
     state.options.padding = options.padding
     state.options.search_placeholder = options.search_placeholder
+    state.options.scroll_bounce = options.scroll_bounce
   })
   let root = @ui.div().id("list")
   if options.max_height is Some(_) {

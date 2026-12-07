@@ -1,5 +1,6 @@
 // 滚动遮罩的测试：gpui-kit 的 `scrollable_mask.rs` 里的行为测试移植成走真实滚轮
-// 事件的测试（框架的滚轮事件没有“按行 / 精确”之分，见 `scrollable_mask.mbt` 开头）。
+// 事件的测试。`mask_wheel` 默认发普通鼠标滚轮的事件（按行、不带阶段）；触控板的
+// 滑动是精确的位移，用 `precise=true` 和 `phase` 给出。
 
 ///|
 fn mask_wheel(
@@ -8,6 +9,8 @@ fn mask_wheel(
   y : Float,
   dx : Float,
   dy : Float,
+  precise~ : Bool = false,
+  phase~ : @ui.TouchPhase = Moved,
 ) -> Unit {
   window.dispatch_mouse_event(
     ScrollWheel({
@@ -15,6 +18,8 @@ fn mask_wheel(
       delta_x: dx,
       delta_y: dy,
       modifiers: @ui.Modifiers::none(),
+      precise,
+      touch_phase: phase,
     }),
   )
 }
@@ -436,4 +441,61 @@ test "菜单栏：窄得放不下时，竖向滚轮和横向滚动都能把菜�
   let menu = bar.read(app).open_menu(app).unwrap()
   menu_click_item(window, menu, 0)
   assert_eq(log, ["paste"])
+}
+
+///|
+test "滚动遮罩：普通滚轮的遮罩只拨按行的滚动，触控板精确的竖向滑动交给外层" {
+  let window = kit_window()
+  let strip = @ui.ScrollHandle::new()
+  let outer = @ui.ScrollHandle::new()
+  let tree = () => {
+    mask_in_list(
+      outer,
+      mask_strip(strip, 5, Some(@kit.ScrollableMask::vertical_wheel(strip))),
+    )
+  }
+  frame(window, tree())
+  // 触控板竖着滑：条不横着走，页面照常滚
+  mask_wheel(window, 10.0, 10.0, 0.0, -30.0, precise=true)
+  assert_eq((strip.offset_x(), outer.offset()), (0.0, 30.0))
+  // 普通鼠标滚轮：条横着走
+  mask_wheel(window, 10.0, 10.0, 0.0, -30.0)
+  assert_eq((strip.offset_x(), outer.offset()), (30.0, 30.0))
+}
+
+///|
+test "滚动遮罩：触控板的滑动按一次手势锁定轴，隔开或者重新按下才开始新的手势" {
+  let window = kit_window()
+  let strip = @ui.ScrollHandle::new()
+  let outer = @ui.ScrollHandle::new()
+  let now = Ref(100.0)
+  window.app().set_clock(() => now.val)
+  let tree = () => {
+    mask_in_list(
+      outer,
+      mask_strip(strip, 5, Some(@kit.ScrollableMask::new(Horizontal, strip))),
+    )
+  }
+  frame(window, tree())
+  // 横向占优的一下：这次手势锁定横向
+  mask_wheel(window, 10.0, 10.0, -40.0, -10.0, precise=true)
+  assert_eq((strip.offset_x(), outer.offset()), (40.0, 0.0))
+  // 同一次手势里变成竖向占优：还归横条，页面不滚
+  mask_wheel(window, 10.0, 10.0, -10.0, -40.0, precise=true)
+  assert_eq((strip.offset_x(), outer.offset()), (50.0, 0.0))
+  // 隔了不到一次手势的间隔又扫：接着锁定
+  now.val = 120.0
+  mask_wheel(window, 10.0, 10.0, -10.0, -40.0, precise=true)
+  assert_eq((strip.offset_x(), outer.offset()), (60.0, 0.0))
+  // 停下来再扫：新的手势按这一次的方向算，横条让给页面
+  now.val = 200.0
+  mask_wheel(window, 10.0, 10.0, -10.0, -40.0, precise=true)
+  assert_eq((strip.offset_x(), outer.offset()), (60.0, 40.0))
+  // 手指重新按下也是新的手势
+  mask_wheel(window, 10.0, 10.0, -40.0, -10.0, precise=true, phase=Started)
+  mask_wheel(window, 10.0, 10.0, -10.0, -40.0, precise=true)
+  assert_eq((strip.offset_x(), outer.offset()), (110.0, 40.0))
+  now.val = 210.0
+  mask_wheel(window, 10.0, 10.0, -10.0, -40.0, precise=true, phase=Started)
+  assert_eq((strip.offset_x(), outer.offset()), (110.0, 80.0))
 }

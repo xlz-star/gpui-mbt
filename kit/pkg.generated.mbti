@@ -1073,6 +1073,7 @@ pub fn[D] List::max_h(Self[D], Float) -> Self[D]
 pub fn[D] List::new(@ui.Entity[ListState[D]]) -> Self[D]
 pub fn[D] List::padding(Self[D], Float) -> Self[D]
 pub fn[D] List::refine(Self[D], (@ui.Div) -> @ui.Div) -> Self[D]
+pub fn[D] List::scroll_bounce(Self[D], Bool) -> Self[D]
 pub fn[D] List::search_placeholder(Self[D], String) -> Self[D]
 pub fn[D] List::small(Self[D]) -> Self[D]
 pub fn[D] List::with_size(Self[D], Size) -> Self[D]
@@ -1410,6 +1411,30 @@ pub fn[V : @ui.Render] Root::from_view(@ui.Entity[V]) -> Self
 pub fn Root::new(() -> @ui.AnyElement) -> Self
 pub impl @ui.Render for Root
 
+pub struct ScrollBounce {
+  // private fields
+}
+pub fn ScrollBounce::enabled(Self, Bool) -> Self
+pub fn ScrollBounce::enabled_by_default() -> Bool
+pub fn ScrollBounce::motion(Self, ScrollBounceMotion) -> Self
+pub fn ScrollBounce::new(String, @ui.ScrollHandle, @ui.AnyElement) -> Self
+pub fn ScrollBounce::on_scroll(Self, (@ui.Window, @ui.App) -> Unit) -> Self
+pub fn ScrollBounce::scroll_wheel(Self, Bool) -> Self
+pub impl @ui.Element for ScrollBounce
+pub impl @ui.IntoElement for ScrollBounce
+
+pub struct ScrollBounceMotion {
+  // private fields
+}
+pub fn ScrollBounceMotion::max_stretch(Self) -> Float?
+pub fn ScrollBounceMotion::new() -> Self
+pub fn ScrollBounceMotion::response(Self) -> Double
+pub fn ScrollBounceMotion::touch() -> Self
+pub fn ScrollBounceMotion::tracking(Self) -> Float
+pub fn ScrollBounceMotion::with_max_stretch(Self, Float) -> Self
+pub fn ScrollBounceMotion::with_response(Self, Double) -> Self
+pub fn ScrollBounceMotion::with_tracking(Self, Float) -> Self
+
 pub struct ScrollableMask {
   // private fields
 }
@@ -1531,6 +1556,7 @@ pub struct SearchableListState[V] {
   mut disabled : Bool
   mut appearance : Bool
   mut empty : ((@ui.Window, @ui.App) -> @ui.AnyElement)?
+  mut scroll_bounce : Bool?
 }
 pub fn[V] SearchableListState::add_by_item(Self[V], IndexPath, SearchableItem[V]) -> Unit
 pub fn[V] SearchableListState::add_selected_index(Self[V], IndexPath, @ui.App) -> Bool
@@ -1573,6 +1599,7 @@ pub fn[V] Select::menu_width(Self[V], Float) -> Self[V]
 pub fn[V] Select::new(@ui.Entity[SelectState[V]]) -> Self[V]
 pub fn[V] Select::placeholder(Self[V], String) -> Self[V]
 pub fn[V] Select::refine(Self[V], (@ui.Div) -> @ui.Div) -> Self[V]
+pub fn[V] Select::scroll_bounce(Self[V], Bool) -> Self[V]
 pub fn[V] Select::search_placeholder(Self[V], String) -> Self[V]
 pub fn[V] Select::small(Self[V]) -> Self[V]
 pub fn[V] Select::title_prefix(Self[V], String) -> Self[V]
@@ -2482,6 +2509,7 @@ pub fn ValueMapping::custom((Double) -> Double, (Double) -> Double) -> Self
 pub struct VirtualListHandle {
   // private fields
 }
+pub fn VirtualListHandle::base_handle(Self) -> @ui.ScrollHandle
 pub fn VirtualListHandle::built_range(Self) -> (Int32, Int32)
 pub fn VirtualListHandle::max_offset(Self) -> Float
 pub fn VirtualListHandle::new() -> Self

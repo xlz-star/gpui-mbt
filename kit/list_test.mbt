@@ -287,6 +287,8 @@ test "列表：虚拟化：一万行只构建看得见的，滚轮滚动后构�
       delta_x: 0.0,
       delta_y: -6000.0,
       modifiers: @ui.Modifiers::none(),
+      precise: true,
+      touch_phase: Moved,
     }),
   )
   list_draw(window)
@@ -629,4 +631,83 @@ test "列表：搜索框的提示文字是输入框自己的占位文字，随 s
   window.refresh()
   list_draw(window)
   assert_eq(input.read(app).placeholder(), "搜索")
+}
+
+///|
+/// 一页（300 x 200）能滚动：上面 50 高的空白，中间是 300 宽、150 高的列表（回弹按
+/// `bounce` 设置），下面还有 300 高的空白。鼠标在 (100, 120) 落在列表上。
+priv struct ListInPage {
+  list : @ui.Entity[@kit.ListState[ListProbe]]
+  outer : @ui.ScrollHandle
+  bounce : Ref[Bool]
+}
+
+///|
+impl @ui.Render for ListInPage with fn render(self, _window, _cx) {
+  @ui.div()
+  .w(300.0)
+  .h(200.0)
+  .overflow_y_scroll(self.outer)
+  .child(@ui.div().w(300.0).h(50.0))
+  .child(
+    @ui.div()
+    .w(300.0)
+    .h(150.0)
+    .child(@kit.List::new(self.list).scroll_bounce(self.bounce.val)),
+  )
+  .child(@ui.div().w(300.0).h(300.0))
+  .into_any()
+}
+
+///|
+fn list_gesture(
+  window : @ui.Window,
+  dy : Float,
+  phase : @ui.TouchPhase,
+) -> Unit {
+  window.dispatch_mouse_event(
+    ScrollWheel({
+      position: pt(100.0, 120.0),
+      delta_x: 0.0,
+      delta_y: dy,
+      modifiers: @ui.Modifiers::none(),
+      precise: true,
+      touch_phase: phase,
+    }),
+  )
+  list_draw(window)
+}
+
+///|
+test "列表：拖过顶边时行跟着出来，反向拖动先把拉出来的收回来；关掉 scroll_bounce 以后到底把滚轮交给外层" {
+  let bounce = Ref(true)
+  let window = kit_window()
+  let app = window.app()
+  let list = app.new_entity(cx => {
+    @kit.ListState::new(list_probe([10000]), window, cx)
+  })
+  let outer = @ui.ScrollHandle::new()
+  window.set_root(app.new_entity(_ => ListInPage::{ list, outer, bounce, }))
+  list_draw(window)
+  let offset = () => list.read(app).scroll_handle().offset()
+  // 往上拖 50：顶上没有可滚的，拉出约 3.6 像素，滚动位置不动
+  list_gesture(window, 0.0, Started)
+  list_gesture(window, 50.0, Moved)
+  assert_eq(offset(), 0.0)
+  // 往回拖 60：先收回拖过顶边的 50（折成约 3.6 像素），其余的 10 才滚动
+  list_gesture(window, -60.0, Moved)
+  assert_eq(offset(), 10.0)
+  list_gesture(window, 0.0, Ended)
+  // 滚到底再拖：默认回弹，列表拿下整个手势，页面不滚
+  list_gesture(window, -1000000.0, Started)
+  list_gesture(window, -50.0, Moved)
+  assert_eq(outer.offset(), 0.0)
+  list_gesture(window, 0.0, Ended)
+  // 关掉回弹：到底以后滚轮交给页面
+  bounce.val = false
+  window.refresh()
+  list_draw(window)
+  list_gesture(window, 0.0, Started)
+  list_gesture(window, -50.0, Moved)
+  assert_eq(outer.offset(), 50.0)
 }

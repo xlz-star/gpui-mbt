@@ -69,7 +69,10 @@ pub fn[D] DataTable::stripe(self : DataTable[D], stripe : Bool) -> DataTable[D] 
 }
 
 ///|
-/// 纵向滚到头时是否像橡皮筋一样把行拉出一点（表头和滚动条不动），默认开。
+/// 表体纵向滚到头时回弹（`ScrollBounce`）：触控板拖过顶上或底下时把行拉出一点，
+/// 表头、冻结行和滚动条不动，松手后沿弹簧回到原位；惯性滚动撞到边缘时抛出去再
+/// 回来。macOS 上默认开，系统的“减少动态效果”关掉位移。关掉以后表格照常滚动，
+/// 到头把滚轮交给外层。
 pub fn[D] DataTable::scroll_bounce(
   self : DataTable[D],
   enabled : Bool,

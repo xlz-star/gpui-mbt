@@ -15,8 +15,9 @@
 // - 只能纵向滚动：容器的子元素在预绘制时才构建（`Div::lazy_children`），只给出
 //   纵向的滚动范围。样本项量到的宽度只用来定列表按内容的宽度，不撑出横向滚动
 //   范围；纵向列表的项撑满内容宽度，gpui-kit 里这个范围也总是 0。
-// - 没有 `h_virtual_list`、`ScrollBounce` 和滚轮归属（`paint_scroll_claim`）：滚轮
-//   由容器处理。
+// - 没有 `h_virtual_list`。回弹靠外面套 `ScrollBounce`（`List` 是这么做的），也没有
+//   gpui-kit 的滚轮认领（`paint_scroll_claim`）：没包回弹的虚拟列表滚到头时把滚轮
+//   交给外层，gpui-kit 里列表自己认领滚轮、到头也拦住。
 // - 量样本项时没有确定值的方向用 max-content，不是 min-content：GPUI 的文字在
 //   min-content 下不换行，这里的文字会在每个可断点处换行，量出来就窄了。
 
@@ -147,6 +148,14 @@ pub fn VirtualListHandle::scroll_to_item(
 /// 下一帧滚到最后一项。
 pub fn VirtualListHandle::scroll_to_bottom(self : VirtualListHandle) -> Unit {
   self.scroll_to_item((self.items_count - 1).max(0), Top)
+}
+
+///|
+/// 它底下的滚动句柄，也就是纵向滚动容器用的那个：套 `ScrollBounce` 时交给它。
+pub fn VirtualListHandle::base_handle(
+  self : VirtualListHandle,
+) -> @ui.ScrollHandle {
+  self.scroll
 }
 
 ///|

@@ -636,6 +636,8 @@ test "菜单：可滚动的菜单有最大高度，滚轮滚动；键盘移到�
       delta_x: 0.0,
       delta_y: -40.0,
       modifiers: @ui.Modifiers::none(),
+      precise: true,
+      touch_phase: Moved,
     }),
   )
   menu_frame(window, menu_root(menu, log))
@@ -694,6 +696,8 @@ test "菜单：可滚动但装得下的菜单没有东西可滚（移植自 gpui
       delta_x: 0.0,
       delta_y: -40.0,
       modifiers: @ui.Modifiers::none(),
+      precise: true,
+      touch_phase: Moved,
     }),
   )
   menu_frame(window, menu_root(menu, log))
@@ -745,6 +749,8 @@ test "菜单：应用菜单描述建出来的菜单：动作、分隔线、子�
       delta_x: 0.0,
       delta_y: -40.0,
       modifiers: @ui.Modifiers::none(),
+      precise: true,
+      touch_phase: Moved,
     }),
   )
   menu_frame(window, menu_root(long, log2))

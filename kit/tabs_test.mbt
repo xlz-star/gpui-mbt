@@ -52,6 +52,8 @@ fn tabs_wheel(window : @ui.Window, x : Float, y : Float, dy : Float) -> Unit {
       delta_x: 0.0,
       delta_y: dy,
       modifiers: @ui.Modifiers::none(),
+      precise: false,
+      touch_phase: Moved,
     }),
   )
 }

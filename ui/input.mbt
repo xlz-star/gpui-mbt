@@ -54,13 +54,30 @@ pub(all) struct MouseMoveEvent {
 }
 
 ///|
-/// 滚轮事件。`delta_y` 为正表示内容应该向下移动（向上翻），单位是逻辑像素。
+/// 滚轮事件。`delta_y` 为正表示内容应该向下移动（向上翻），单位是逻辑像素：
+/// 精确的滚动就是移动的距离，按行的滚动已经按每行的高度折算。
 #derive(Eq, Debug)
 pub(all) struct ScrollWheelEvent {
   position : Point
   delta_x : Float
   delta_y : Float
   modifiers : Modifiers
+  /// 是不是精确的滚动（触控板、平滑滚动的鼠标）：普通鼠标滚轮按行滚动，折算成
+  /// 像素以后为假。到头时要不要回弹、能不能把竖向滚动拨成横向，都看它
+  precise : Bool
+  /// 手势的阶段，见 `TouchPhase`
+  touch_phase : TouchPhase
+}
+
+///|
+/// 滚动手势的阶段（与 GPUI 的 `TouchPhase` 相同）：触控板上手指按下是 `Started`，
+/// 移动是 `Moved`，抬起是 `Ended`。其余的数据包都是 `Moved`：手指离开以后的惯性
+/// 滚动、鼠标滚轮，以及被系统取消的手势。
+#derive(Eq, Debug)
+pub(all) enum TouchPhase {
+  Started
+  Moved
+  Ended
 }
 
 ///|

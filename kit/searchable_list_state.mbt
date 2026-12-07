@@ -129,6 +129,8 @@ pub struct SearchableListState[V] {
   mut disabled : Bool
   mut appearance : Bool
   mut empty : ((@ui.Window, @ui.App) -> @ui.AnyElement)?
+  /// 下拉列表纵向到头时是否回弹；没设置时按平台默认（`List::scroll_bounce`）
+  mut scroll_bounce : Bool?
 }
 
 ///|
@@ -201,6 +203,7 @@ pub fn[V, P] SearchableListState::new(
     disabled: false,
     appearance: true,
     empty: None,
+    scroll_bounce: None,
   }
 }
 

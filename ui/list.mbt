@@ -352,7 +352,7 @@ impl Element for List with fn paint(self, bounds, window) {
     register_scrollbar_drag(scroll, track, thumb, hitbox, window)
   }
   // 滚轮：里面还能滚动的元素先处理；滚动只让列表所在的视图重画
-  let view = window.current_view
+  let view = window.painting_view
   window.on_mouse_event((event, phase, window, _) => {
     if phase is Bubble &&
       event is ScrollWheel(e) &&

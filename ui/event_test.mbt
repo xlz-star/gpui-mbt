@@ -37,6 +37,8 @@ fn wheel_at(window : @ui.Window, x : Float, y : Float, delta_y : Float) -> Unit 
       delta_x: 0.0,
       delta_y,
       modifiers: @ui.Modifiers::none(),
+      precise: true,
+      touch_phase: Moved,
     }),
   )
 }

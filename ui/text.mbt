@@ -463,7 +463,7 @@ pub impl Element for StyledText with fn paint(self, bounds, window) {
     }
     found
   }
-  let view = window.current_view
+  let view = window.painting_view
   window.on_mouse_event((event, phase, window, app) => {
     guard phase is Bubble else { return }
     match event {

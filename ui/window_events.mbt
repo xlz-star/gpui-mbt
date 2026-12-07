@@ -146,9 +146,17 @@ fn Window::invalidate_view(self : Window, id : Int32) -> Unit {
 }
 
 ///|
-/// 视图 `view`（`current_view` 记下的）里的元素外观变了：重绘，缓存视图里只有
-/// 包含它的重画。不在任何视图里、或者上一帧没渲染过它时全部重画。
-fn Window::redraw_view(self : Window, view : Int32) -> Unit {
+/// 正在预绘制或绘制的元素所在的视图（实体编号）；在组件里（`RenderOnce`）是 -1，
+/// 沿用外层的视图。元素的监听者在绘制时记下它，之后改了外观就用
+/// `Window::redraw_view` 只让这个视图重画。
+pub fn Window::current_view(self : Window) -> Int32 {
+  self.painting_view
+}
+
+///|
+/// 视图 `view`（绘制时 `Window::current_view` 记下的）里的元素外观变了：重绘，
+/// 缓存视图里只有包含它的重画。不在任何视图里、或者上一帧没渲染过它时全部重画。
+pub fn Window::redraw_view(self : Window, view : Int32) -> Unit {
   if view >= 0 && self.rendered_views.contains(view) {
     self.invalidate_view(view)
   } else {
@@ -161,10 +169,10 @@ fn Window::redraw_view(self : Window, view : Int32) -> Unit {
 /// 的。`view` 为 -1（组件）时沿用外层的视图。
 fn Window::in_view(self : Window, view : Int32, f : () -> Unit) -> Unit {
   guard view >= 0 else { return f() }
-  let outer = self.current_view
-  self.current_view = view
+  let outer = self.painting_view
+  self.painting_view = view
   f()
-  self.current_view = outer
+  self.painting_view = outer
 }
 
 ///|
@@ -263,7 +271,7 @@ pub fn Window::insert_hitbox(
     clip,
     occlude,
     cursor,
-    view: self.current_view,
+    view: self.painting_view,
   })
   HitboxId(id)
 }

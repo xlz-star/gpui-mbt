@@ -1705,6 +1705,7 @@ fn main {
 - **改颜色用 `Theme::update`**：主题把颜色存了两份，`theme.colors` 是纯色，`theme.tokens` 是组件画底色用的令牌（`ThemeToken`：代表色加可以是渐变的背景）。`Theme::update(app, theme => { theme.colors.primary = ... })` 改完让两份重新一致并重画；在 `colors` 上改过的颜色会换掉对应令牌里的渐变，只在令牌上改的把代表色写回 `colors`。
 - **自定义主题**：`ThemeConfig::new(名字, 模式, 颜色表)` 后 `apply_config`。颜色表的键和值的写法与 gpui-kit 的主题文件相同（`"primary.background": "blue-600"`、`"#3b82f6"`、`"neutral-200/60"`），没给的颜色按 gpui-kit 的规则从基础色推出来，例如按钮的主色取 `primary`、悬停色取它加深后的颜色。底色类的键还可以写渐变，如 `"primary.background": "linear-gradient(90deg, blue-500, violet-500)"`（角度写 `135deg` 或 `to right`，色标可以带百分比）：主要按钮、开关、进度条、Folder 标签这些按令牌画底色的组件就画出渐变，而 `theme.colors.primary` 仍是纯色（渐变起点色标的颜色），文字、边框用它。
 - **尺寸**：`rem(n)` 按主题的基准字号（默认 16）换算；组件的 `xsmall()`、`small()`、`large()` 对应 gpui-kit 的四档尺寸。多数组件有 `refine`，在组件自己的样式之后再追加样式（如 `w_full`）。
+- **滚到头回弹**：数据表格、`List` 和下拉框、组合框里的列表在触控板拖过上下边缘时把内容拉出一点，松手沿弹簧回到原位；惯性滚动撞到边缘时抛出去再回来，和 macOS 自己的滚动区域一样（gpui-kit 的 `ScrollBounce`）。macOS 上默认开，系统的“减少动态效果”关掉位移；普通鼠标滚轮和平滑滚动的鼠标只滚动。用 `DataTable::scroll_bounce(false)`、`List::scroll_bounce(false)`、`Select::scroll_bounce(false)` 关掉：照常滚动，到头把滚轮交给外层。自己的滚动区域要回弹时用 `ScrollBounce::new(id, scroll_handle, 元素)` 包住它，`scroll_handle` 是那个区域的滚动句柄；位移只在预绘制时加上，回弹的每一帧都不重新布局。拖多远跟多少、多快回来由 `ScrollBounceMotion` 定，用 `ScrollBounce::motion` 换。
 - **输入框**用 `@ui.TextInput`（输入法、撤销、选词都在它里面），`@kit.input_style()` 给出当前主题下的外观；切换主题后要重新 `set_style`。
 
 对话框和下拉菜单的写法：
@@ -1897,6 +1898,7 @@ moon info && moon fmt                               # 更新 .mbti 接口文件�
 
 - `unmarkText` 按原样提交还在预编辑的文字。原先它发出一个空的预编辑，和取消组字分不清，客户端只能把正在输入的文字删掉。
 - 事件循环的定时唤醒补回了 winit 的 `CFRunLoopTimer`。原先设定唤醒时间时只是立刻唤醒一次，空闲窗口里请求的定时重绘不会按时发生，光标闪烁和图片的加载提示都受影响。
+- 滚轮事件的手势阶段和 GPUI 一样只看手指的 `phase`（`native_appkit_window.m`）。手指离开触控板以后的惯性滚动不带阶段；上游照 winit 把它报成 `Started`、`Moved`、`Ended`，滚动回弹就分不开惯性和手指的拖动。
 - 其余文件的差异只是派生语法换成了当前工具链的 `#derive(...)` 写法。上游的 `examples/` 没有带进来；`macos` 包的系统框架链接参数原来由上游模块的 `build.js` 给出，现在由本仓库根目录的 `build.js` 给出。
 
 **moon_cosmic**：改了 `attrs.mbt`、`glyph_cache.mbt`、`layout.mbt`、`shape.mbt`、`swash.mbt`。

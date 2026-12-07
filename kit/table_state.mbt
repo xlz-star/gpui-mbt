@@ -5,7 +5,8 @@
 // 状态是一个实体：`app.new_entity(cx => TableState::new(delegate, cx))`，
 // 数据由委托（`TableDelegate`）提供，事件从 `TableState::events` 订阅。
 // 与 gpui-kit 的不同：滚动偏移存在状态里（框架的 `ScrollHandle` 只有纵向），
-// 都用正数表示已经滚过的距离。
+// 都用正数表示已经滚过的距离。纵向的滚轮由表体的 `ScrollBounce` 接管，滚到头
+// 回弹（`scroll_bounce.mbt`）；Shift + 竖向滚轮拨成横向，由表格自己处理。
 
 ///|
 #derive(Eq)
@@ -152,9 +153,6 @@ pub struct TableState[D] {
   /// 这一帧要画的横向滚动列：第一个预绘制的数据行算出来，其余的行沿用；每帧
   /// 预绘制开始时清掉（gpui-kit 的 `visible_body_cols`）
   priv mut visible_body_cols : VisibleBodyCols?
-  /// 滚过头的橡皮筋偏移（`scroll_bounce`）和最后一次滚过头的时间
-  priv mut overscroll : Float
-  priv mut overscroll_time : Double?
   priv mut selected_row : Int32?
   priv mut selection_mode : SelectionMode
   priv mut right_clicked_row : Int32?
@@ -214,8 +212,6 @@ pub fn[D : TableDelegate] TableState::new(
     cell_roots: @ui.LayoutRoots::new(),
     head_roots: @ui.LayoutRoots::new(),
     visible_body_cols: None,
-    overscroll: 0.0,
-    overscroll_time: None,
     selected_row: None,
     selection_mode: Row,
     right_clicked_row: None,
@@ -2014,57 +2010,27 @@ fn[D : TableDelegate] TableState::update_visible_range_if_need(
 }
 
 ///|
-/// 鼠标滚轮：纵向滚行，横向滚列（按着 Shift 时纵向的滚动变成横向）。返回要不要
-/// 拦住事件：真的滚动了才拦。滚到头还往外推时，开了 `scroll_bounce` 的表格把行
-/// 橡皮筋式地拉出一点。拨成横向的滚动在能横向滚的表格里到头了也拦住：表体的
-/// 虚拟列表自己处理滚轮时不看 Shift，会把它当成纵向滚动。
-fn[D : TableDelegate] TableState::on_scroll_wheel(
+/// 按着 Shift 的竖向滚轮拨成横向（普通的横向滚轮由 `ScrollableMask` 拨句柄）。
+/// 返回要不要拦住事件：能横向滚的表格到头了也拦住，表体的回弹元素和两个遮罩只看
+/// 纵向分量，会把剩下的滚动当成纵向的；不能横向滚的表格交给它们纵向滚。不带
+/// Shift 的滚轮不经过这里：纵向的归表体的 `ScrollBounce`，横向的归遮罩。
+fn[D : TableDelegate] TableState::on_shift_wheel(
   self : TableState[D],
   e : @ui.ScrollWheelEvent,
   window : @ui.Window,
   cx : @ui.Context[TableState[D]],
 ) -> Bool {
-  let app = cx.app()
-  // 按着 Shift 的竖向滚轮拨成横向；普通的横向滚轮由 `ScrollableMask` 拨句柄
-  let shift_horizontal = e.modifiers.shift && e.delta_x == 0.0
-  let dy : Float = if shift_horizontal { 0.0 } else { e.delta_y }
-  let before = (self.scroll_x(), self.scroll_y())
+  if !(e.modifiers.shift && e.delta_x == 0.0) {
+    return false
+  }
   let max_x = self.max_scroll_x(window)
-  if shift_horizontal {
-    self.set_scroll_x((self.scroll_x() - e.delta_y).clamp(min=0.0, max=max_x))
-  }
-  let max_y = self.max_scroll_y(window, app)
-  let target_y = self.scroll_y() - dy
-  let y = target_y.clamp(min=0.0, max=max_y)
-  self.set_scroll_y(y)
-  let mut bounced = false
-  if self.scroll_bounce_enabled() && dy != 0.0 && max_y > 0.0 {
-    // 超出的部分按 0.3 折成橡皮筋偏移，反向滚动时先把它收回来
-    let overshoot = target_y - y
-    if overshoot != 0.0 {
-      self.overscroll = (self.overscroll - overshoot * 0.3).clamp(
-        min=-48.0,
-        max=48.0,
-      )
-      self.overscroll_time = Some(app.now())
-      bounced = true
-    } else if self.overscroll != 0.0 {
-      self.overscroll = 0.0
-      self.overscroll_time = None
-    }
-  }
-  let moved = before != (self.scroll_x(), y) || bounced
-  if moved {
-    let now = app.now()
+  let before = self.scroll_x()
+  self.set_scroll_x((before - e.delta_y).clamp(min=0.0, max=max_x))
+  if self.scroll_x() != before {
+    let now = cx.app().now()
     self.v_scrollbar.last_scroll_time = Some(now)
     self.h_scrollbar.last_scroll_time = Some(now)
     cx.notify()
   }
-  moved || (shift_horizontal && max_x > 0.0)
-}
-
-///|
-/// 是否启用滚过头的橡皮筋效果：没设置时默认启用（macOS）。
-fn[D] TableState::scroll_bounce_enabled(self : TableState[D]) -> Bool {
-  self.options.scroll_bounce.unwrap_or(true)
+  max_x > 0.0
 }

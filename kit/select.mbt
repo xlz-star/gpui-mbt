@@ -9,7 +9,8 @@
 // 与 gpui-kit 的不同：
 //
 // - 值的类型 `V` 直接是类型参数（没有关联类型），见 `SearchableItem`；
-// - 没有 `scroll_bounce`、`accessibility_label`（没有读屏层）；
+// - 没有 `accessibility_label`（没有读屏层）。回弹（`scroll_bounce`）交给列表的
+//   `ScrollBounce`，和 gpui-kit 的不同见 `scroll_bounce.mbt` 开头。
 // - 打开着的下拉框不向 `GlobalState` 登记。
 
 ///|
@@ -619,6 +620,9 @@ impl[V] @ui.Render for SelectState[V] with fn render(self, window, cx) {
     if self.state.search_placeholder is Some(placeholder) {
       list.search_placeholder(placeholder) |> ignore
     }
+    if self.state.scroll_bounce is Some(enabled) {
+      list.scroll_bounce(enabled) |> ignore
+    }
     surface
     .child(list)
     .on_mouse_down_out(
@@ -658,6 +662,8 @@ priv struct SelectOptions {
   mut focus_ring : Bool
   mut refine : ((@ui.Div) -> @ui.Div)?
   mut empty : ((@ui.Window, @ui.App) -> @ui.AnyElement)?
+  /// 下拉列表纵向到头时是否回弹，没设置时按平台默认
+  mut scroll_bounce : Bool?
 }
 
 ///|
@@ -688,6 +694,7 @@ pub fn[V] Select::new(state : @ui.Entity[SelectState[V]]) -> Select[V] {
       focus_ring: true,
       refine: None,
       empty: None,
+      scroll_bounce: None,
     },
   }
 }
@@ -762,6 +769,14 @@ pub fn[V] Select::search_placeholder(
   placeholder : String,
 ) -> Select[V] {
   self.options.search_placeholder = Some(placeholder)
+  self
+}
+
+///|
+/// 下拉列表纵向到头时回弹，macOS 上默认开（`ScrollBounce::enabled_by_default`）；
+/// 系统的“减少动态效果”关掉位移。关掉以后列表自己滚，到头把滚轮交给外层。
+pub fn[V] Select::scroll_bounce(self : Select[V], enabled : Bool) -> Select[V] {
+  self.options.scroll_bounce = Some(enabled)
   self
 }
 
@@ -849,6 +864,7 @@ pub impl[V] @ui.RenderOnce for Select[V] with fn render(self, _window, app) {
     this.state.highlight_matches = options.highlight_matches
     this.state.menu_width = options.menu_width
     this.state.menu_max_h = options.menu_max_h.unwrap_or(rem(20.0))
+    this.state.scroll_bounce = options.scroll_bounce
     this.state.disabled = disabled
     this.state.appearance = options.appearance
     this.focus_ring_enabled = options.focus_ring

@@ -229,17 +229,28 @@ impl @macos.ApplicationHandler for Host with fn window_event(
         },
       )
     }
-    MouseWheel(_, delta, _) =>
+    MouseWheel(_, delta, phase) =>
       if window.mouse_position() is Some(position) {
-        let (delta_x, delta_y) = match delta {
-          // 按行滚动时一行按 20 逻辑像素算
+        // 按行滚动时一行按 20 逻辑像素算；普通鼠标滚轮按行滚动，不是精确的滚动
+        let (delta_x, delta_y, precise) = match delta {
           LineDelta(x, y) =>
-            (Float::from_double(x) * 20.0, Float::from_double(y) * 20.0)
+            (Float::from_double(x) * 20.0, Float::from_double(y) * 20.0, false)
           PixelDelta(p) =>
-            (Float::from_double(p.x) / scale, Float::from_double(p.y) / scale)
+            (
+              Float::from_double(p.x) / scale,
+              Float::from_double(p.y) / scale,
+              true,
+            )
         }
         window.dispatch_mouse_event(
-          ScrollWheel({ position, delta_x, delta_y, modifiers, }),
+          ScrollWheel({
+            position,
+            delta_x,
+            delta_y,
+            modifiers,
+            precise,
+            touch_phase: scroll_phase(phase),
+          }),
         )
       }
     KeyboardInput(_, key_event, _) =>
@@ -519,6 +530,19 @@ fn keystroke(
     _ => None
   }
   Some({ modifiers, key, key_char, })
+}
+
+///|
+/// 滚轮事件的手势阶段换成框架的写法，与 GPUI 的 macOS 后端相同：手指按下是
+/// `Started`，抬起是 `Ended`，其余都是 `Moved`。窗口库报的阶段只来自手指的
+/// `phase`，惯性滚动和鼠标滚轮没有阶段；被系统取消的手势也当作 `Moved`。
+fn scroll_phase(phase : @core.TouchPhase) -> @ui.TouchPhase {
+  match phase {
+    @core.TouchPhase::Started => @ui.TouchPhase::Started
+    @core.TouchPhase::Ended => @ui.TouchPhase::Ended
+    @core.TouchPhase::Moved | @core.TouchPhase::Cancelled =>
+      @ui.TouchPhase::Moved
+  }
 }
 
 ///|

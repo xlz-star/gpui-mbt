@@ -211,6 +211,7 @@ pub fn AnyElement::layout_as_root(Self, LayoutRoot, AvailableSpace, AvailableSpa
 pub fn[E : Element] AnyElement::new(E) -> Self
 pub fn AnyElement::paint(Self, Window) -> Unit
 pub fn AnyElement::prepaint_at(Self, Float, Float, Window) -> Unit
+pub fn AnyElement::prepaint_offset(Self, @scene.Bounds, Float, Float, Window) -> Unit
 pub fn AnyElement::request_layout(Self, Window) -> LayoutId
 pub impl IntoElement for AnyElement
 
@@ -1065,6 +1066,8 @@ pub(all) struct ScrollWheelEvent {
   delta_x : Float
   delta_y : Float
   modifiers : Modifiers
+  precise : Bool
+  touch_phase : TouchPhase
 }
 
 pub struct Sequence[T] {
@@ -1309,6 +1312,13 @@ pub(all) struct TimingSample {
   finished : Bool
 }
 
+#derive(Eq, @debug.Debug)
+pub(all) enum TouchPhase {
+  Started
+  Moved
+  Ended
+}
+
 pub struct Transition {
   duration : Double
   delay : Double
@@ -1343,6 +1353,7 @@ pub fn Window::binding_for_action_in(Self, Action, FocusHandle) -> KeyBinding?
 pub fn Window::blur(Self) -> Unit
 pub fn Window::click_count(Self) -> Int32
 pub fn Window::content_mask(Self) -> @scene.ContentMask
+pub fn Window::current_view(Self) -> Int32
 pub fn Window::cursor_style(Self) -> CursorStyle
 pub fn Window::default_prevented(Self) -> Bool
 pub fn Window::dispatch_action(Self, Action) -> Bool
@@ -1396,6 +1407,7 @@ pub fn Window::paint_text(Self, @text.TextLayout, Float, Float, @scene.Rgba, run
 pub fn Window::paint_underline(Self, Float, Float, Float, @scene.Rgba, thickness? : Float, wavy? : Bool) -> Unit
 pub fn Window::prevent_default(Self) -> Unit
 pub fn Window::propagate(Self) -> Unit
+pub fn Window::redraw_view(Self, Int32) -> Unit
 pub fn Window::refresh(Self) -> Unit
 pub fn Window::release_image(Self, ImageSource) -> Unit
 pub fn Window::render_root(Self, Float, Float, Float) -> Bool

@@ -16,6 +16,8 @@ fn wheel_xy(
       delta_x,
       delta_y,
       modifiers: @ui.Modifiers::none(),
+      precise: true,
+      touch_phase: Moved,
     }),
   )
 }

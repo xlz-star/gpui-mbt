@@ -386,6 +386,8 @@ fn TableRig::wheel(
       delta_x: dx,
       delta_y: dy,
       modifiers: @ui.Modifiers::none(),
+      precise: true,
+      touch_phase: Moved,
     }),
   )
   self.draw()
@@ -1900,6 +1902,30 @@ fn table_counting_rig(
 }
 
 ///|
+/// 在 (`x`, `y`) 发一步触控板的手势（`dy` 纵向，负的往下），再把 400 宽、`height`
+/// 高的窗口画一帧。
+fn table_counting_gesture(
+  window : @ui.Window,
+  x : Float,
+  y : Float,
+  dy : Float,
+  phase : @ui.TouchPhase,
+  height~ : Float = 400.0,
+) -> Unit {
+  window.dispatch_mouse_event(
+    ScrollWheel({
+      position: { x, y, },
+      delta_x: 0.0,
+      delta_y: dy,
+      modifiers: @ui.Modifiers::none(),
+      precise: true,
+      touch_phase: phase,
+    }),
+  )
+  window.render_root(400.0, height, 1.0) |> ignore
+}
+
+///|
 /// 在表体上滚一下（`dx` 横向、`dy` 纵向，负的往右、往下），再画一帧。
 fn table_counting_wheel(window : @ui.Window, dx : Float, dy : Float) -> Unit {
   window.dispatch_mouse_event(
@@ -1908,6 +1934,8 @@ fn table_counting_wheel(window : @ui.Window, dx : Float, dy : Float) -> Unit {
       delta_x: dx,
       delta_y: dy,
       modifiers: @ui.Modifiers::none(),
+      precise: true,
+      touch_phase: Moved,
     }),
   )
   window.render_root(400.0, 400.0, 1.0) |> ignore
@@ -1998,29 +2026,175 @@ test "滚动布局：横向滚过列边界时只测量新露出来那一列的�
 }
 
 ///|
-test "滚动布局：滚过头的橡皮筋在预绘制时把行挪开，不重新测量，停下后弹回原位" {
+
+///|
+/// 按 60 帧每秒推进假时钟 `n` 帧，每帧看时间到点、画出来。
+fn table_counting_frames(
+  window : @ui.Window,
+  now : Ref[Double],
+  n : Int32,
+) -> Unit {
+  for _ in 0..<n {
+    now.val = now.val + 16.0
+    window.advance_time() |> ignore
+    window.render_root(400.0, 400.0, 1.0) |> ignore
+  }
+}
+
+///|
+test "滚动布局：滚过头的回弹在预绘制时把行挪开，不重新测量，松手后沿弹簧回到原位" {
   let now = Ref(10000.0)
   let (window, counts, places) = table_counting_rig(now~)
+  let before = table_copy_counts(counts)
+  let row = places["1:1"]
+  let frozen = places["0:1"]
+  // 手指按下，在顶上继续往上拖 50：按跟踪曲线（0.075，视口 134 高）折成约 3.6 的
+  // 位移，行往下拉，表格的滚动位置不动
+  table_counting_gesture(window, 200.0, 150.0, 0.0, Started)
+  table_counting_gesture(window, 200.0, 150.0, 50.0, Moved)
+  table_counting_frames(window, now, 5)
+  assert_eq(table_measured_keys(before, counts), [])
+  let pulled = places["1:1"].y - row.y
+  assert_true(pulled > 3.0 && pulled < 4.0)
+  assert_eq(places["0:1"], frozen)
+  // 停住再松手（不带速度）：沿弹簧回到原位，回到一半时也没有重新测量
+  table_counting_gesture(window, 200.0, 150.0, 0.0, Ended)
+  table_counting_frames(window, now, 3)
+  let halfway = places["1:1"].y - row.y
+  assert_true(halfway > 0.5 && halfway < pulled)
+  assert_eq(table_measured_keys(before, counts), [])
+  table_counting_frames(window, now, 60)
+  assert_eq(places["1:1"], row)
+  assert_eq(table_measured_keys(before, counts), [])
+  // 新的一次手势再拖出去；反过来拖时先把拉出来的收回去，多出来的 10 像素才滚动
+  table_counting_gesture(window, 200.0, 150.0, 0.0, Started)
+  table_counting_gesture(window, 200.0, 150.0, 50.0, Moved)
+  table_counting_gesture(window, 200.0, 150.0, -60.0, Moved)
+  assert_true((places["1:1"].y - (row.y - 10.0)).abs() < 0.01)
+  assert_eq(table_measured_keys(before, counts), [])
+  table_counting_gesture(window, 200.0, 150.0, 0.0, Ended)
+}
+
+///|
+/// 能滚动的一页（400 x 300）：上面 50 高的空白，中间是 400 宽、200 高的表格，下面
+/// 还有 300 高的空白，整页放在 300 高的滚动区域里。鼠标在 (200, 150) 时正落在表格
+/// 的表体上。
+priv struct TableCountingScrolledPage {
+  state : @ui.Entity[@kit.TableState[TableCountingDelegate]]
+  outer : @ui.ScrollHandle
+  bounce : Ref[Bool]
+}
+
+///|
+impl @ui.Render for TableCountingScrolledPage with fn render(self, _window, _cx) {
+  @ui.div()
+  .w(400.0)
+  .h(300.0)
+  .overflow_y_scroll(self.outer)
+  .child(@ui.div().w(400.0).h(50.0))
+  .child(
+    @ui.div()
+    .w(400.0)
+    .h(200.0)
+    .child(@kit.DataTable::new(self.state).scroll_bounce(self.bounce.val)),
+  )
+  .child(@ui.div().w(400.0).h(300.0))
+  .into_any()
+}
+
+///|
+/// 同 `table_counting_rig` 的表格，放在能滚动的一页里。
+fn table_counting_scrolled_rig(
+  now : Ref[Double],
+) -> (
+  @ui.Window,
+  Map[String, @scene.Bounds],
+  @ui.ScrollHandle,
+  Ref[Bool],
+  @ui.Entity[TableCountingScrolledPage],
+) {
+  let app = @ui.App::new()
+  app.set_clock(() => now.val)
+  @kit.setup(app)
+  @kit.Theme::change(Light, app)
+  let window = @ui.Window::new(app)
+  let counts = Map([])
+  let places = Map([])
+  let state = app.new_entity(cx => {
+    @kit.TableState::new({ columns: table_columns(10), counts, places, }, cx)
+  })
+  let outer = @ui.ScrollHandle::new()
+  let bounce = Ref(true)
+  let page = app.new_entity(_ => TableCountingScrolledPage::{
+    state,
+    outer,
+    bounce,
+  })
+  window.set_root(page)
+  for _ in 0..<4 {
+    window.render_root(400.0, 300.0, 1.0) |> ignore
+  }
+  (window, places, outer, bounce, page)
+}
+
+///|
+test "回弹：鼠标在表体上时表格拿下整个手势，滚到底再拖只拉出一点；关掉 scroll_bounce 以后到头把滚轮交给外层" {
+  let now = Ref(10000.0)
+  let (window, places, outer, bounce, page) = table_counting_scrolled_rig(now)
   let frames = (n : Int32) => {
     for _ in 0..<n {
       now.val = now.val + 16.0
       window.advance_time() |> ignore
-      window.render_root(400.0, 400.0, 1.0) |> ignore
+      window.render_root(400.0, 300.0, 1.0) |> ignore
     }
   }
-  let before = table_copy_counts(counts)
-  let row = places["1:1"]
-  let frozen = places["0:1"]
-  // 在顶部继续往上滚 50：过头的部分折成 15 的橡皮筋偏移，行往下拉
-  table_counting_wheel(window, 0.0, 50.0)
+  // 先把表格滚到底
+  table_counting_gesture(window, 200.0, 150.0, -100000.0, Moved, height=300.0)
+  let row = places["98:1"]
+  assert_eq(outer.offset(), 0.0)
+  // 触控板拖过底边：行往上拉出约 3.6 像素，外层不动
+  table_counting_gesture(window, 200.0, 150.0, 0.0, Started, height=300.0)
+  table_counting_gesture(window, 200.0, 150.0, -50.0, Moved, height=300.0)
+  assert_eq(outer.offset(), 0.0)
+  let pulled = row.y - places["98:1"].y
+  assert_true(pulled > 3.0 && pulled < 4.0)
+  // 停住再松手：回到原位
   frames(5)
-  assert_eq(table_measured_keys(before, counts), [])
-  assert_true(places["1:1"].y > row.y + 10.0)
-  assert_eq(places["0:1"], frozen)
-  // 停下一会儿弹回原位；拉开时被挤出可视区域的第 5 行重新露出来，要重新布局
+  table_counting_gesture(window, 200.0, 150.0, 0.0, Ended, height=300.0)
   frames(60)
-  assert_eq(places["1:1"], row)
-  assert_eq(table_measured_keys(before, counts), [
-    "5:0", "5:1", "5:2", "5:3", "5:9",
-  ])
+  assert_true((places["98:1"].y - row.y).abs() < 0.01)
+  // 关掉回弹：到底以后再往下拖，表格不动，页面接着滚
+  bounce.val = false
+  page.update(window.app(), (_, cx) => cx.notify())
+  table_counting_gesture(window, 200.0, 150.0, 0.0, Started, height=300.0)
+  table_counting_gesture(window, 200.0, 150.0, -50.0, Moved, height=300.0)
+  assert_eq(outer.offset(), 50.0)
+  assert_true((places["98:1"].y - (row.y - 50.0)).abs() < 0.01)
+}
+
+///|
+test "Shift + 滚轮：竖向滚动拨成横向，到头也拦住、不带着纵向滚；不能横向滚的表格照常纵向滚" {
+  let wheel = (rig : TableRig, dy : Float) => {
+    rig.window.dispatch_mouse_event(
+      ScrollWheel({
+        position: { x: 100.0, y: 100.0, },
+        delta_x: 0.0,
+        delta_y: dy,
+        modifiers: { ..@ui.Modifiers::none(), shift: true, },
+        precise: true,
+        touch_phase: Moved,
+      }),
+    )
+    rig.draw()
+  }
+  let wide = table_rig(TableTestDelegate::new(1000, table_columns(10)))
+  wheel(wide, -300.0)
+  assert_eq(wide.table().scroll_offset(), (300.0, 0.0))
+  wheel(wide, -100000.0)
+  let (x, y) = wide.table().scroll_offset()
+  assert_true(x > 300.0)
+  assert_eq(y, 0.0)
+  let narrow = table_rig(TableTestDelegate::new(1000, table_columns(1)))
+  wheel(narrow, -300.0)
+  assert_eq(narrow.table().scroll_offset(), (0.0, 300.0))
 }

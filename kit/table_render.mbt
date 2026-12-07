@@ -7,7 +7,8 @@
 // 在外层布局里只是一个节点（`TableRowCells`），预绘制时才构建看得见的列，每格
 // 单独布局，放到列的位置减去横向偏移处。表头的横向滚动区域是真的滚动容器，叶子
 // 列同样单独布局。滚动时外层的布局树不变，还看得见的行和格子沿用自己的布局，
-// 只有新露出来的要布局。
+// 只有新露出来的要布局。滚到头的回弹（`scroll_bounce.mbt` 的 `ScrollBounce`）包在
+// 表体的虚拟列表外面，位移同样只在预绘制时加上。
 
 ///|
 /// 调宽手柄在列边界两侧各伸出的抓取范围：两侧一样宽，边界在正中。
@@ -189,43 +190,9 @@ impl[D : TableDelegate] @ui.IntoElement for TableRowCells[D] with fn into_any(
 }
 
 ///|
-/// 表体滚过头时的橡皮筋位移（gpui-kit 的 `ScrollBounce`）：布局上撑满所在区域，
-/// 预绘制时把里面的虚拟列表挪开 `offset`（正的往下），裁掉挪出去的部分。位移只
-/// 在预绘制时加上，不改布局样式。
-priv struct TableScrollBounce {
-  offset : Float
-  child : @ui.AnyElement
-}
-
-///|
-impl @ui.Element for TableScrollBounce with fn request_layout(self, window) {
-  let style = @ui.Style::new()
-  style.width = @ui.Length::Fraction(1.0)
-  style.height = @ui.Length::Fraction(1.0)
-  window.request_layout(style, [self.child.request_layout(window)])
-}
-
-///|
-impl @ui.Element for TableScrollBounce with fn prepaint(self, bounds, window) {
-  window.with_content_mask(bounds, () => {
-    self.child.prepaint_at(bounds.x, bounds.y + self.offset, window)
-  })
-}
-
-///|
-impl @ui.Element for TableScrollBounce with fn paint(self, _bounds, window) {
-  self.child.paint(window)
-}
-
-///|
-impl @ui.IntoElement for TableScrollBounce with fn into_any(self) {
-  @ui.AnyElement::new(self)
-}
-
-///|
-/// 表格自己的滚轮：盖在表格上，在横向的 `ScrollableMask` 之后登记，捕获阶段处理，
-/// 抢在表体的虚拟列表（它自己也处理滚轮，但不看 Shift，也没有橡皮筋）之前。
-/// `on_wheel` 返回要不要拦住事件。
+/// 表格自己的滚轮：盖在表格上，最先登记（根元素的第一个子元素），捕获阶段处理
+/// 按着 Shift 的竖向滚轮，抢在表体的回弹元素和两个 `ScrollableMask` 之前：它们
+/// 只看纵向分量。`on_wheel` 返回要不要拦住事件。
 priv struct TableWheel {
   on_wheel : (@ui.ScrollWheelEvent, @ui.Window, @ui.App) -> Bool
   mut hitbox : @ui.HitboxId?
@@ -1314,7 +1281,6 @@ impl[D : TableDelegate] @ui.Render for TableState[D] with fn render(
   let app = cx.app()
   let theme = Theme::global()
   let entity = cx.entity()
-  let now = app.now()
   let rows_count = self.delegate.rows_count(app)
   let loading = self.delegate.loading(app)
   // 表格量出大小之后才能执行的滚动
@@ -1377,6 +1343,14 @@ impl[D : TableDelegate] @ui.Render for TableState[D] with fn render(
     },
   })
   |> ignore
+  // 按着 Shift 的竖向滚轮拨成横向，见 `TableState::on_shift_wheel`
+  root.child(TableWheel::{
+    on_wheel: (e, window, app) => {
+      entity.update(app, (this, cx) => this.on_shift_wheel(e, window, cx))
+    },
+    hitbox: None,
+  })
+  |> ignore
   if loading {
     root.child(self.delegate.render_loading(self.options.size, window, cx))
     |> ignore
@@ -1411,31 +1385,6 @@ impl[D : TableDelegate] @ui.Render for TableState[D] with fn render(
       )
       |> ignore
     } else if render_rows_count > 0 {
-      // 滚过头的橡皮筋偏移：停止滚动一小会儿后弹回 0
-      let bounce = if self.scroll_bounce_enabled() {
-        let active = match self.overscroll_time {
-          Some(t) => now - t < 120.0
-          None => false
-        }
-        if self.overscroll_time is Some(t) && active {
-          window.request_frame_at(t + 120.0)
-        }
-        if !active {
-          self.overscroll = 0.0
-          self.overscroll_time = None
-        }
-        window.transition(
-          "table-bounce",
-          if active {
-            self.overscroll
-          } else {
-            0.0
-          },
-          @ui.Transition::new(if active { 60.0 } else { 320.0 }),
-        )
-      } else {
-        0.0
-      }
       // 表体是虚拟列表（gpui-kit 的 `uniform_list`）：在预绘制时、按滚动偏移只
       // 构建看得见的行，各自单独布局；滚动不改布局样式
       let list = @ui.div()
@@ -1469,6 +1418,12 @@ impl[D : TableDelegate] @ui.Render for TableState[D] with fn render(
           })
           rows
         })
+      // 滚到头再拖过去的回弹（gpui-kit 的 `ScrollBounce`）：纵向滚轮由它接管，
+      // 位移在预绘制时加上，不改布局样式
+      let bounce = ScrollBounce::new("table-scroll-bounce", self.v_scroll, list)
+      if self.options.scroll_bounce is Some(enabled) {
+        bounce.enabled(enabled) |> ignore
+      }
       inner.child(
         @ui.div()
         .id("table-body")
@@ -1476,7 +1431,7 @@ impl[D : TableDelegate] @ui.Render for TableState[D] with fn render(
         .flex_1()
         .min_h(0.0)
         .overflow_hidden()
-        .child(TableScrollBounce::{ offset: bounce, child: list, }),
+        .child(bounce),
       )
       |> ignore
     }
@@ -1505,15 +1460,12 @@ impl[D : TableDelegate] @ui.Render for TableState[D] with fn render(
   // 横向的滚轮：盖在表格上的遮罩拨同一个滚动句柄（gpui-kit 里是 `ScrollableMask`），
   // 表头的滚动区域和表体的单元格都读它的偏移
   root.child(ScrollableMask::new(Horizontal, self.h_scroll)) |> ignore
-  // 滚轮：纵向滚行；按着 Shift 的竖向滚轮拨成横向；真的滚动了才拦住事件，滚到头
-  // 时让外层接着滚。捕获阶段、在横向遮罩之后处理，抢在表体的虚拟列表之前
-  root.child(TableWheel::{
-    on_wheel: (e, window, app) => {
-      entity.update(app, (this, cx) => this.on_scroll_wheel(e, window, cx))
-    },
-    hitbox: None,
-  })
-  |> ignore
+  // 纵向的滚轮：表头、冻结行和空白处也在表格上，滚轮照样滚表体（gpui-kit 里同样
+  // 盖一层纵向的 `ScrollableMask`）；到头了让外层接着滚。鼠标在表体上时它自己包着
+  // 的回弹元素先处理
+  if !loading && scrollable_rows > 0 {
+    root.child(ScrollableMask::new(Vertical, self.v_scroll)) |> ignore
+  }
   // 右键：点到哪一行就记下哪一行，空白处和表头是 `None`；单元格自己会拦住事件
   root.on_mouse_down(
     Right,
