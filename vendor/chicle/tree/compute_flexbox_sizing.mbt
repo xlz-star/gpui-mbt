@@ -49,12 +49,16 @@ fn[C] resolve_flex_auto_min_main(
   }
   let original_style = child.style
   let original_layout = child.unrounded_layout
+  let original_baseline = child.cached_baseline
   let cleared_size = if is_col {
     Size(width=original_style.size.width, height=DimAuto)
   } else {
     Size(width=DimAuto, height=original_style.size.height)
   }
   tree.nodes[child_id].style = { ..original_style, size: cleared_size, }
+  // 按清掉尺寸的样式量出来的结果留在尺寸缓存里的话，之后同样的请求会拿到它：
+  // 一直带着缓存的树和新建的树排出来不一样
+  view.cleared_style_node.val = child_id
   let min_content_space = if is_col {
     Size(width=parent_available_for_children.width, height=AvailMinContent)
   } else {
@@ -73,8 +77,12 @@ fn[C] resolve_flex_auto_min_main(
     },
     Line(start=false, end=false),
   )
+  view.cleared_style_node.val = -1
   tree.nodes[child_id].style = original_style
   tree.set_unrounded_layout(child_id, original_layout)
+  // 基线也跟着那一次的布局存取（见 `baseline_offset_y`），一起恢复。只恢复布局的
+  // 话，父节点接着读到的基线是按清掉尺寸的那一次算的。
+  tree.nodes[child_id].cached_baseline = original_baseline
   let mut clamped = min_content_main
   match main_from_size {
     Some(v) => clamped = @util.min_double(clamped, v)

@@ -307,4 +307,8 @@ priv struct ChicleView[C] {
   measure_function : (Size[Double?], Size[AvailableSpace], NodeId, C?, Style) -> Size[
     Double,
   ]
+  /// 正被临时清掉尺寸去量的节点（`resolve_flex_auto_min_main`），-1 表示没有。它
+  /// 这一次量出来的尺寸不能进尺寸缓存，也不能拿缓存里的当结果：样式马上就恢复，
+  /// 缓存键里看不出这一次的样式和保存时不一样。
+  cleared_style_node : Ref[NodeId]
 }

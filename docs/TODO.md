@@ -411,8 +411,14 @@ Windows / Linux / Web 留好接口，后续再接。
 - [x] 验收：37 个离屏画面、agent_chat 18 张截图逐像素一致；缩到 0.8 倍只有单选组一个标签从 3 行变 2 行（gpui-kit `radio.rs:261` 的 `w_full()`），缩到 0.6 倍 showcase 和组件库的表头按 GPUI 的行为溢出、不再折行；测试覆盖最小内容宽度等于完整宽度、flex 行里不加 `min_w(0.0)` 溢出加了折行、截短只在宽度确定时生效
 - 和 gpui-kit 的差别
   - 图标上多了 `flex_none()`（accordion、select、combobox、spinner）：图标定尺寸，结果相同
-  - button 的内容容器用 `w_full()`，gpui-kit 是 `size_full()`：换成 `size_full()` 时没有固定高度的“链接”“文字”按钮变高 12 px（见“其余待做”的百分比尺寸）
+  - button 的内容容器原先用 `w_full()`，已改回 gpui-kit 的 `size_full()`（见下一节的百分比尺寸）
   - `Popup`、`DropdownMenu` 的根原先多了 `.flex().flex_none()`，已改回 gpui-kit 的块级 `div().id(id)`（GPUI 的 `div()` 默认 `Display::Block`，gpui-pre 0.3.15 `style.rs:774`）：放在纵向容器里时触发元素占满一行，和 gpui-kit 在 GPUI 下相同；展示页里嵌套弹出框的里层照 gpui-kit 的 story 放进横排。用 Taffy 0.15.0（gpui-pre 0.3.15 锁定的版本）跑同样的树核对过：块级容器放在 flex 行里宽度按内容、放在纵向容器里撑满，两种情况和 `ui` 的结果相同（`ui/layout_test.mbt`）
+
+### chicle 的百分比尺寸 ✅
+
+- [x] 百分比按父节点的尺寸解析（Taffy 的 `parent_size`），不再按上一层传下来的可用空间：父节点在这一维的尺寸由内容决定时百分比当作 auto；单行容器里被拉伸的子项按拉伸后的尺寸算。原先折行容器里落在第二行的子项按整个容器的可用高度算，button 内容容器用 `size_full()` 时没有固定高度的“链接”“文字”按钮会变高 12 px；量尺寸和最终排版算出的百分比也不一样
+- [x] 两处缓存修复：量自动最小尺寸时临时清掉主轴尺寸量出的结果不再进尺寸缓存；每个有子节点的节点都记自己的基线并随缓存存取
+- [x] 验收：随机差分测试收进 chicle（`tests/regression/cache_reuse_random_test.mbt`，1499 个种子、每个改 7 轮），带缓存的树和新建的树改前有 3 个种子不同（139、803、1013），改后全部相同；`percent_in_indefinite_parent_test.mbt` 4 个；button 改回 `size_full()` 后 37 个离屏画面、agent_chat 截图逐像素不变
 
 ### Agent 聊天（`examples/agent_chat`）
 
@@ -578,7 +584,8 @@ P1：已完成。（@ 引用文件、/ 命令菜单、用量显示、Commit / Pu
 - 真实窗口里没测到的：拼音输入法组字（要切换系统输入法、把窗口拿到前台）；审批卡只用离屏驱动在真实 Claude Code 上验过，没有在真实窗口里点；Codex 的审批请求没碰到（模型网关不通），OpenCode 这次也没发权限请求
 - 组件库还没有移植的（gpui-kit 有）：Sheet、Sidebar、Notification、Dock、Resizable、Tree、Form、完整的 Input（代码编辑、搜索、多种输入类型）、日期和时间选择、Command、Pagination、Breadcrumb、Avatar、Stepper、Carousel、Chart、Color Picker、Description List、Hover Card、Rating、Setting、Title Bar、Toolbar、Status Bar 等
 - 框架里 GPUI 有、这里还没有的：多键序列的按键绑定（如 `cmd-k cmd-s`）、绑定来源优先级和 `Unbind`；无障碍树
-- 布局：chicle 的百分比尺寸和 Taffy 对齐。折行的 flex 容器里，子项的百分比高度可能按整个容器而不是所在的行解析（button 内容容器因此没用 `size_full()`）；百分比尺寸放在尺寸按内容定的父节点里时，增量布局和整树重排结果不同（随机差分测试 17 处，改动前就有）
+- 布局：chicle 和 Taffy 0.15.0 在随机树上的整体差异。拿随机差分测试的树（百分比 1000%–10000%，比真实界面极端）在 Taffy 里新建一遍，抽样的 20 个种子里只有约一成的节点和 Taffy 相同，改百分比前后一样，根节点尺寸就已不同（种子 139 第 6 轮 Taffy 80×75、chicle 92×69），原因没查；要先改用 0–100% 的百分比重新抽样，排除极端取值的影响。种子 817 第 2 轮改百分比后离 Taffy 更远（尺寸按 min-content / max-content 定的容器里放超过 1000% 的百分比，节点 10 宽 285 → 11669，Taffy 149）
+- 布局：chicle 仍和 Taffy 不同的百分比规则：测量叶子自己在尺寸不确定方向上的百分比仍按传下来的空间算（为了文字照旧折行）；最大尺寸仍当作百分比的基数；叶子的百分比最小 / 最大尺寸在最终排版时按容器内容尺寸算；以上只改了 flex，block 和 grid 没动
 - 布局：块级容器里没有给 inset 的绝对定位子元素，Taffy 放在静态位置（前一个兄弟之后），`ui` 放在父元素原点：块级交给 chicle 时按纵向 flex 算，chicle 的 flex 按 `justify_content` 定这个位置（`compute_flexbox_absolute.mbt`）。`Positioner` 按父元素边界定位，弹出层不受影响
 
 暂不做（agent 聊天用不到）：多窗口、菜单、托盘；无障碍（AccessKit 平台适配）；Windows / Linux / Web 后端；完整的代码编辑器

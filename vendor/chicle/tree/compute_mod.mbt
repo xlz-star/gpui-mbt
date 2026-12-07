@@ -538,7 +538,8 @@ fn[C] ChicleView::compute_child_layout(
   // size request lays out the whole subtree. Without this cache the cost of a
   // container grows exponentially with nesting depth.
   let can_use_measure_cache = run_mode is ComputeSize &&
-    tree.children[node_id].length() > 0
+    tree.children[node_id].length() > 0 &&
+    self.cleared_style_node.val != node_id
   if can_use_measure_cache {
     match
       find_container_measure_cache(
@@ -641,6 +642,12 @@ fn[C] ChicleView::compute_child_layout(
     tree.nodes[node_id].unrounded_layout,
     tree.nodes[node_id].first_baselines,
   )
+  // 基线跟着布局走：上层按基线对齐时会一路读到子树深处（见 `baseline_offset_y`）。
+  // 命中的缓存只恢复这个节点自己，子树里还是上一次的位置，所以每个有子节点的节点
+  // 排完都把自己的基线记下来，之后一律读记下的那一个。
+  if tree.children[node_id].length() > 0 {
+    tree.nodes[node_id].cached_baseline = Some(baseline_offset_y(tree, node_id))
+  }
   save_node_layout_cache(
     tree,
     node_id,
@@ -651,15 +658,6 @@ fn[C] ChicleView::compute_child_layout(
     is_layout_root,
   )
   if can_use_measure_cache {
-    // 父节点按基线对齐这个节点时，量完尺寸就会读它的基线。命中缓存的尺寸请求
-    // 不重排子树，基线跟着那条缓存存取，见 `baseline_offset_y`
-    let baseline = if aligned_to_baseline(tree, node_id) {
-      let baseline = baseline_offset_y(tree, node_id)
-      tree.nodes[node_id].cached_baseline = Some(baseline)
-      Some(baseline)
-    } else {
-      None
-    }
     store_container_measure_cache(
       tree.nodes[node_id].cache,
       node_layout_cache_entry(
@@ -669,7 +667,7 @@ fn[C] ChicleView::compute_child_layout(
         inputs.available_space,
         output,
         false,
-        baseline~,
+        baseline=tree.nodes[node_id].cached_baseline,
       ),
     )
   }
@@ -852,7 +850,7 @@ fn[C] restore_node_layout_from_cache(
     ) {
     Some(entry) => {
       tree.set_unrounded_layout(node_id, entry.layout)
-      node.cached_baseline = None
+      node.cached_baseline = entry.baseline
       tree.nodes[node_id].effective_margin_top = entry.effective_margin_top
       tree.nodes[node_id].effective_margin_bottom = entry.effective_margin_bottom
       tree.nodes[node_id].effective_margin_top_max_pos = entry.effective_margin_top_max_pos
@@ -985,30 +983,19 @@ fn[C] save_node_layout_cache(
       entry.effective_margin_bottom_max_pos = node.effective_margin_bottom_max_pos
       entry.effective_margin_bottom_min_neg = node.effective_margin_bottom_min_neg
       entry.is_layout_root = is_layout_root
-      entry.baseline = None
+      entry.baseline = node.cached_baseline
     }
     None =>
       node.cache.final_layout_entry = Some(
         node_layout_cache_entry(
-          tree, node_id, known_dimensions, available_space, output, is_layout_root,
+          tree,
+          node_id,
+          known_dimensions,
+          available_space,
+          output,
+          is_layout_root,
+          baseline=node.cached_baseline,
         ),
       )
-  }
-}
-
-///|
-/// 父节点会不会按基线对齐这个节点：横向的 flex 容器按 `align_self`，没给时按
-/// 容器的 `align_items`。只有这时父节点才读它的基线。
-fn[C] aligned_to_baseline(tree : ChicleTree[C], node_id : NodeId) -> Bool {
-  let node = tree.nodes[node_id]
-  match node.style.align_self {
-    Some(ItemsBaseline) => true
-    Some(_) => false
-    None =>
-      match tree.parents[node_id] {
-        Some(parent) =>
-          tree.nodes[parent].style.align_items is Some(ItemsBaseline)
-        None => false
-      }
   }
 }

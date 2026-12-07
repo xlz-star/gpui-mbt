@@ -1022,7 +1022,7 @@ pub impl @ui.RenderOnce for Button with fn render(self, window, app) {
   }
   let content = h_flex()
     .flex_row_dir(app)
-    .w_full()
+    .size_full()
     .min_w(0.0)
     .overflow_hidden()
     .whitespace_nowrap()

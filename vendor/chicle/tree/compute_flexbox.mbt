@@ -86,10 +86,20 @@ fn[C] compute_flexbox_layout(
     Some(h) => Some(h)
     None => style_height
   }
-  let width_def_for_percent = known_dimensions.width is Some(_) ||
-    style_width is Some(_)
-  let height_def_for_percent = known_dimensions.height is Some(_) ||
-    style_height is Some(_)
+  // 父节点传进来的已知尺寸，只有在同一方向的可用空间也是确定值时才算确定的尺寸，
+  // 里面的百分比才能按它算。最终排版时，高度只是按内容分下来的子项会拿到一个
+  // 最大内容高度的可用空间：它的高度定了，但不是确定的尺寸（见下面的
+  // `final_child_height_is_definite`），里面的百分比高度仍然当作 auto。
+  let width_def_for_percent = style_width is Some(_) ||
+    (
+      known_dimensions.width is Some(_) &&
+      available_space.width is AvailDefinite(_)
+    )
+  let height_def_for_percent = style_height is Some(_) ||
+    (
+      known_dimensions.height is Some(_) &&
+      available_space.height is AvailDefinite(_)
+    )
   let tentative_border_box_width = match specified_width {
     Some(w) => @util.max_double(w, horiz_non_scroll_inset)
     None => horiz_inset
@@ -125,7 +135,18 @@ fn[C] compute_flexbox_layout(
         AvailDefinite(@util.max_double(m - inset, 0.0))
     }
   }
-  let parent_available_for_children = Size(
+  let limited = (
+    available : @geometry.AvailableSpace,
+    max : @style.Dimension,
+    inset : Double,
+  ) => {
+    match (available, @util.resolve_optional_dimension(max, available)) {
+      (AvailMinContent, _) => available
+      (_, Some(m)) => AvailDefinite(@util.max_double(m - inset, 0.0))
+      _ => AvailMaxContent
+    }
+  }
+  let child_measure_available = Size(
     width=if width_def_for_percent {
       @geometry.AvailDefinite(tentative_content_width)
     } else {
@@ -135,6 +156,24 @@ fn[C] compute_flexbox_layout(
       AvailDefinite(tentative_content_height)
     } else {
       cap(available_space.height, node.style.max_size.height, vert_inset)
+    },
+  )
+  // 给子项量尺寸用的可用空间（上面这个）和给子项算百分比用的基数（下面这个）
+  // 是两回事。百分比按父节点的尺寸算（taffy 的 parent_size）：本容器这一维的
+  // 尺寸不确定时，百分比当作 auto，不能接着用上一层传下来的可用空间。原先接着
+  // 用，于是自动高度的容器里，高度 100% 的子项被撑到上一层的高度那么高；折行
+  // 容器里，被挤到第二行的子项按整个容器的可用高度算，比它自己那一行高得多。
+  // 只保留最大尺寸这一条限制（见 `cap` 上面那段）。
+  let parent_available_for_children = Size(
+    width=if width_def_for_percent {
+      child_measure_available.width
+    } else {
+      limited(available_space.width, node.style.max_size.width, horiz_inset)
+    },
+    height=if height_def_for_percent {
+      child_measure_available.height
+    } else {
+      limited(available_space.height, node.style.max_size.height, vert_inset)
     },
   )
   let flow_children : Array[NodeId] = []
@@ -235,15 +274,9 @@ fn[C] compute_flexbox_layout(
     _ => AvailMaxContent
   }
   let intrinsic_available_for_children = if is_col {
-    Size(
-      width=parent_available_for_children.width,
-      height=intrinsic_main_available,
-    )
+    Size(width=child_measure_available.width, height=intrinsic_main_available)
   } else {
-    Size(
-      width=intrinsic_main_available,
-      height=parent_available_for_children.height,
-    )
+    Size(width=intrinsic_main_available, height=child_measure_available.height)
   }
   for i in 0..<flow_count {
     let child_id = flow_children[i]
@@ -319,18 +352,22 @@ fn[C] compute_flexbox_layout(
     } else {
       resolved_margin.bottom
     }
-    let child_intrinsic_available = if is_col {
-      match (specified_width, child.style.size.width) {
-        (None, DimPercent(_)) =>
-          Size(
-            width=match parent_available_for_children.width {
-              AvailMinContent => @geometry.AvailMinContent
-              _ => AvailMaxContent
-            },
-            height=intrinsic_available_for_children.height,
-          )
-        _ => intrinsic_available_for_children
-      }
+    // 本容器交叉方向的尺寸不确定时，带测量函数的叶子仍按上一层传下来的宽度量
+    // （文字照旧在那一宽度折行）；其余子项拿到的是不算百分比的基数，它们自己的
+    // 百比尺寸当作 auto。
+    let child_measured = tree.node_context_data[child_id] is Some(_)
+    let child_intrinsic_available = if is_col &&
+      !width_def_for_percent &&
+      !child_measured {
+      Size(
+        width=parent_available_for_children.width,
+        height=intrinsic_available_for_children.height,
+      )
+    } else if !is_col && !height_def_for_percent && !child_measured {
+      Size(
+        width=intrinsic_available_for_children.width,
+        height=parent_available_for_children.height,
+      )
     } else {
       intrinsic_available_for_children
     }
@@ -878,7 +915,7 @@ fn[C] compute_flexbox_layout(
       let line_main_sizes = resolve_wrap_line_main_sizes(
         view, flow_children, indices, is_col, container_main, gap_main, base_sizes,
         flex_grow, flex_shrink, margin_main_start, margin_main_end, min_main_sizes,
-        max_main_sizes, main_available_pre, percent_main_available, parent_available_for_children,
+        max_main_sizes, main_available_pre, percent_main_available, child_measure_available,
       )
       let mut line_used = 0.0
       for idx in indices {
@@ -1204,11 +1241,23 @@ fn[C] compute_flexbox_layout(
         } else {
           Point(x=base_x + main_pos, y=base_y + cross_offset)
         }
+        let child_available = if final_child_height_is_definite(
+            tree.children[child_id].length() > 0,
+            is_col,
+            height_def_for_percent,
+            cross_is_auto[idx],
+            align,
+            main_size_is_known_constraint[idx],
+          ) {
+          child_available_for_final
+        } else {
+          Size(width=child_available_for_final.width, height=AvailMaxContent)
+        }
         view.layout_child(
           run_mode,
           child_id,
           Size(width=known_width, height=known_height),
-          child_available_for_final,
+          child_available,
           child_origin,
         )
       }
@@ -1362,7 +1411,7 @@ fn[C] compute_flexbox_layout(
             view,
             flow_children[i],
             is_col,
-            parent_available_for_children,
+            child_measure_available,
             percent_main_available,
           )
           min_main_sizes[i] = auto_min
@@ -1888,11 +1937,23 @@ fn[C] compute_flexbox_layout(
       } else {
         Point(x=base_x + main_pos, y=base_y + cross_offset)
       }
+      let child_available = if final_child_height_is_definite(
+          tree.children[child_id].length() > 0,
+          is_col,
+          height_def_for_percent,
+          cross_is_auto[i],
+          align,
+          main_size_is_known_constraint[i],
+        ) {
+        child_available_for_final
+      } else {
+        Size(width=child_available_for_final.width, height=AvailMaxContent)
+      }
       view.layout_child(
         run_mode,
         child_id,
         Size(width=known_width, height=known_height),
-        child_available_for_final,
+        child_available,
         child_origin,
       )
     }
@@ -2288,4 +2349,27 @@ fn[C] compute_flexbox_layout(
     margin_collapse_state_from(resolved_margin.top),
     margin_collapse_state_from(resolved_margin.bottom),
   )
+}
+
+///|
+/// 最终排版时子项的高度算不算确定的尺寸（taffy 的
+/// `known_dimensions_are_definite.height`）。横向容器里，子项是被拉伸的或者自己
+/// 写了高度才算；纵向容器里，容器的高度确定或者子项的基准尺寸确定才算。只是
+/// 被分到一段按内容定出来的高度不算：拿这个高度去算它里面的百分比，量尺寸时
+/// 和最终排版时会得到两个不同的结果，而 Taffy 两次都当作 auto。只对有子节点的
+/// 项有意义：叶子里面没有百分比要算。
+fn final_child_height_is_definite(
+  has_children : Bool,
+  is_col : Bool,
+  container_height_definite : Bool,
+  cross_is_auto : Bool,
+  align : @style.AlignItems,
+  main_is_known_constraint : Bool,
+) -> Bool {
+  has_children &&
+  (if is_col {
+    container_height_definite || main_is_known_constraint
+  } else {
+    !cross_is_auto || align is ItemsStretch
+  })
 }
