@@ -402,7 +402,11 @@ pub impl Element for Div with fn request_layout(self, window) {
       window.parent_borders.pop() |> ignore
     })
   })
-  self.layout_id = window.request_layout(self.style, ids)
+  self.layout_id = window.request_keyed_layout(
+    self.style,
+    ids,
+    window.layout_key(self.interactivity.id),
+  )
   self.layout_id
 }
 

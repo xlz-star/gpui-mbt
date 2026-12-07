@@ -1,8 +1,10 @@
 ///|
-/// 表格滚动的每帧耗时：单独一张一万行、30 列的数据表格，和组件库展示页的表格页
-/// （六张表格同时在屏幕上）。分别测整页刷新（不改布局）、纵向滚轮（每帧滚 2、
-/// 8、40、400 像素）、横向滚轮（Shift + 滚轮）和鼠标在行上移动。每项连续画
-/// 200 帧，前 100 帧往一个方向滚，后 100 帧滚回来。
+/// 表格滚动和结构变化的每帧耗时：单独一张一万行、30 列的数据表格，和组件库展示
+/// 页的表格页（六张表格同时在屏幕上）。分别测整页刷新（不改布局）、纵向滚轮
+/// （每帧滚 2、8、40、400 像素）、横向滚轮（Shift + 滚轮）和鼠标在行上移动，
+/// 以及经由真实点击让元素树结构变化的几种情况：表格页的“切换加载中”“关闭条纹”，
+/// 展示页第一页的折叠面板和弹出框。每项连续画 200 帧，滚动的前 100 帧往一个
+/// 方向滚，后 100 帧滚回来；点击的每帧点一次。
 ///
 /// 用法：`moon run examples/table_bench --target native --release`
 fn main {
@@ -11,6 +13,7 @@ fn main {
   @kit.setup(app)
   standalone(app)
   gallery(app)
+  disclosure(app)
 }
 
 ///|
@@ -82,6 +85,18 @@ fn back_and_forth(i : Int32, delta : Float) -> Float {
   } else {
     delta
   }
+}
+
+///|
+/// 在 (`x`, `y`) 处按下再松开左键。
+fn click(window : @ui.Window, x : Float, y : Float) -> Unit {
+  let none = @ui.Modifiers::none()
+  window.dispatch_mouse_event(
+    Down({ button: Left, position: { x, y, }, modifiers: none, }),
+  )
+  window.dispatch_mouse_event(
+    Up({ button: Left, position: { x, y, }, modifiers: none, }),
+  )
 }
 
 ///|
@@ -212,4 +227,49 @@ fn gallery(app : @ui.App) -> Unit {
       }),
     )
   })
+  // 坐标取自 `kit/7` 的截图：两个按钮在主表格下面
+  run_case(
+    "切换加载中（骨架屏和数据），每帧点一次",
+    window,
+    width,
+    height,
+    _ => click(window, 143.0, 481.0),
+  )
+  run_case("开关条纹，每帧点一次", window, width, height, _ => {
+    click(window, 52.0, 481.0)
+  })
+}
+
+///|
+/// 展示页第一页（按内容加高到整页）：点折叠面板的第一项让内容出现、消失，点
+/// 弹出框的触发按钮打开、关闭弹出框。用假时钟，每帧往前走一秒，弹簧动画在一两
+/// 帧内走完，每次点击都让元素树的结构变化。坐标取自 `kit/0` 的截图。
+fn disclosure(app : @ui.App) -> Unit {
+  let now = Ref(0.0)
+  app.set_clock(() => now.val)
+  let window = @ui.Window::new(app)
+  @kit_gallery.kit_gallery_root(app, window) |> ignore
+  let width : Float = 1180.0
+  let height : Float = 1313.0
+  window.render_root(width, height, scale) |> ignore
+  println("展示页第一页（\{width.to_int()}x\{height.to_int()}）")
+  let toggle = (x : Float, y : Float) => {
+    click(window, x, y)
+    now.val = now.val + 1000.0
+    window.advance_time() |> ignore
+  }
+  run_case(
+    "折叠面板第一项展开、收起，每帧点一次",
+    window,
+    width,
+    height,
+    _ => toggle(700.0, 996.0),
+  )
+  run_case(
+    "弹出框打开、关闭，每帧点一次",
+    window,
+    width,
+    height,
+    _ => toggle(672.0, 949.0),
+  )
 }

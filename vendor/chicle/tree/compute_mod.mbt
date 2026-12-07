@@ -520,6 +520,16 @@ fn[C] ChicleView::compute_child_layout(
       None => ()
     }
   }
+  // The final layout entry only restores this node: it stays valid while the
+  // descendants still hold the layouts of the run that saved it. Laying the
+  // subtree out again (to size it, or at another origin, where the entry is
+  // not used) rewrites the descendants, so drop the entry unless this run saves
+  // a fresh one. Otherwise a later run at the origin would put this node back
+  // over descendants positioned and sized for the other run.
+  if tree.children[node_id].length() > 0 &&
+    !(run_mode is PerformLayout && can_use_layout_cache) {
+    tree.nodes[node_id].cache.final_layout_entry = None
+  }
   let original_style = node.style
   let uses_content_box = original_style.box_sizing is ContentBox
   if uses_content_box {

@@ -1789,6 +1789,7 @@ fn file_actions() -> @ui.Div {
 - `render` 里不做 I/O 和重计算。需要的数据先算好，存在状态里。
 - 条目多时用 `uniform_list` 或 `list`。
 - 滚动偏移、拖动中的位置这类每帧都变的量，在 `prepaint` 里用 `prepaint_at` 加上，不要写进布局样式（`top`、`left`、`margin`）：布局样式一变，所在的整棵布局树都要重新计算。
+- 会出现、消失或换位置的元素（弹出的内容、展开的项、可以排序的行）给一个 `id`。布局树跨帧保留，节点按元素编号认回上一帧的自己，插入、删除一块内容时只有它所在的父元素到根的那条路径重新计算；没有编号的元素按在同一个父元素里的位置认，插在前面会让后面没有编号的兄弟都重新排版。
 - 大块、不常变的子树用 `cached_view`；动画不要放进大块的缓存视图里。
 - 状态变了只对相关的实体 `notify`，不要靠刷新整个窗口。
 - 测性能用 `--release`。设置环境变量 `GPUI_MBT_TRACE_LATENCY=1`，程序会每 30 帧输入打印一次从输入到上屏的延迟统计。
@@ -1882,7 +1883,7 @@ moon info && moon fmt                               # 更新 .mbti 接口文件�
 
 ### 改了什么
 
-**chicle**：改了 `tree/` 下的 `compute_flexbox.mbt`、`compute_mod.mbt`、`tree_cache.mbt`、`tree_layout.mbt`；回归测试是 `tests/regression/` 下新增的 `measure_cache_nested_flex_test.mbt` 和 `stretch_measured_leaf_indefinite_cross_test.mbt`。
+**chicle**：改了 `tree/` 下的 `compute_flexbox.mbt`、`compute_mod.mbt`、`tree_cache.mbt`、`tree_layout.mbt`；回归测试是 `tests/regression/` 下新增的 `measure_cache_nested_flex_test.mbt`、`stretch_measured_leaf_indefinite_cross_test.mbt` 和 `final_layout_cache_descendants_test.mbt`。
 
 - 有子节点的节点加了尺寸缓存。原先 flex 每测一次子元素的尺寸，都要把整棵子树完整布局一遍。
 - flex 求子元素的内容尺寸时改用尺寸请求，不再做完整布局。
@@ -1890,6 +1891,7 @@ moon info && moon fmt                               # 更新 .mbti 接口文件�
 - 交叉轴拉伸：只在交叉轴尺寸确定以后才按拉伸后的宽度测量；容器子项和测量叶子一样按拉伸后的尺寸测量。原先 `items_center` 下的块级文字会被拉满整行，纵向容器里一行图标加文字的行高会测小。折行容器不这样测：子项拉伸到的是所在行的高度，要分完行才知道，原先每一项都被测成和整个容器一样高，第二行画到了容器外面。
 - 伸缩改变了子项的主轴尺寸以后，按最终尺寸重新求交叉轴尺寸（CSS Flexbox §9.4），容器的交叉轴尺寸随之调整：文字被压窄、折成两行时，所在的行会变高；`flex_1` 的子项先按基准尺寸量出的高度偏大时（例如折行容器里的标签先被量得比实际窄、多折了几行），伸到最终宽度后高度也会改小（有基线对齐的项时只增不减）。回归测试在 `ui/layout_test.mbt`（“flex_1 的折行容器”）。
 - 尺寸不确定的 flex 容器给子项的可用空间不超过自己的最大尺寸：放在带 `max_w` 的气泡里的文字才会折行，并把气泡撑高。
+- 只有一个子节点、位于布局原点的容器会缓存整次布局的结果，下次直接沿用，不再重排里面的子元素。现在只在子元素还是那一次排出来的样子时才沿用：子树在别处排过（容器从原点挪开又挪回来），或者为了量尺寸按别的约束重排过，就不再沿用。原先这两种情况下容器回到原点，只有容器自己恢复了缓存，里面的子元素还停在别处排出的位置和尺寸上，例如标签栏换了样式以后，量第一个标签位置的探针落在了第二个标签上。回归测试还有 `ui/layout_keyed_test.mbt`（“没变的子树在原点和别处之间来回挪”）。
 
 **window**：改了 `macos/` 下的 `view.mbt`、`native_appkit_window.m`、`observer.mbt`、`ffi.mbt`、`native_appkit_observers.m`。
 

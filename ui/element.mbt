@@ -156,7 +156,13 @@ impl Element for Lazy with fn request_layout(self, window) {
   window.with_element_id(self.path_id(), () => {
     let child = (self.build)(window)
     self.child = Some(child)
-    child.request_layout(window)
+    let id = child.request_layout(window)
+    // 视图的节点就是它的子元素的节点：子元素没有编号时，按视图在编号路径里的
+    // 那一段配对（见 `layout_nodes.mbt`）
+    if self.view >= 0 {
+      window.key_layout_node(id)
+    }
+    id
   })
 }
 
