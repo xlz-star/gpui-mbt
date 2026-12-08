@@ -13,860 +13,733 @@
 // limitations under the License.
 
 ///|
+/// 网格布局（Taffy 0.15.0 的 `compute_grid_layout`，CSS Grid Level 1 的部分实现
+/// https://www.w3.org/TR/css-grid-1），分几个阶段：解析显式网格、放置网格项（顺带
+/// 定下隐式网格）、算轨道尺寸、对齐和最终摆放网格项。不支持的只有具名的线和
+/// `grid-template-areas`、`calc()`，GPUI 写不出这些。
+///
+/// `parent_size` 是网格容器自己的包含块（父节点的内容盒）的尺寸，容器自己的百分比
+/// 按它算；`available_space` 是能量容器的地方，两者不是一回事。只求尺寸
+/// （`run_mode` 是 `ComputeSize`）时：尺寸都知道了就直接返回；只求宽度时算完列就
+/// 返回，不算行（行高不影响列宽）。求内容尺寸（`sizing_mode` 是 `ContentSize`）时不看
+/// 容器自己的 `size`，只有已知尺寸算数
 fn[C] compute_grid_layout(
   view : ChicleView[C],
   node_id : NodeId,
   known_dimensions : Size[Double?],
+  parent_size : Size[Double?],
   available_space : Size[AvailableSpace],
+  run_mode : RunMode,
+  axis : RequestedAxis,
+  sizing_mode : SizingMode,
 ) -> Unit raise ChicleError {
   let tree = view.tree
   let node = match tree.nodes.get(node_id) {
     Some(n) => n
     None => raise InvalidNodeId(node_id)
   }
+  let style = node.style
+  let constants = grid_compute_container_constants(
+    style, known_dimensions, parent_size, available_space, sizing_mode,
+  )
+  let border = constants.border
+  let padding = constants.padding
+  let padding_border_size = constants.padding_border_size
+  let min_size = constants.min_size
+  let max_size = constants.max_size
+  let scrollbar_gutter = constants.scrollbar_gutter
+  let content_box_inset = constants.content_box_inset
+  let content_box_inset_sum = grid_rect_sum_axes(content_box_inset)
+  let align_content = constants.align_content
+  let justify_content = constants.justify_content
+  let align_items = constants.align_items
+  let justify_items = constants.justify_items
+  let available_grid_space = constants.available_grid_space
+  let outer_node_size = constants.outer_node_size
+  let inner_min_size = constants.inner_min_size
+  let inner_max_size = constants.inner_max_size
+  let grid_template_columns = style.grid_template_columns
+  let grid_template_rows = style.grid_template_rows
+  let grid_auto_columns = style.grid_auto_columns
+  let grid_auto_rows = style.grid_auto_rows
 
-  let padding = @util.resolve_rect_width_basis(
-    node.style.padding,
-    available_space,
-  )
-  let border = @util.resolve_rect_width_basis(
-    node.style.border,
-    available_space,
-  )
-  let scrollbar_w = node.style.scrollbar_width
-  let scrollbar_x = match node.style.overflow.x {
-    OverflowScroll => scrollbar_w
-    _ => 0.0
-  }
-  let scrollbar_y = match node.style.overflow.y {
-    OverflowScroll => scrollbar_w
-    _ => 0.0
-  }
-  let horiz_non_scroll_inset = padding.left +
-    padding.right +
-    border.left +
-    border.right
-  let vert_non_scroll_inset = padding.top +
-    padding.bottom +
-    border.top +
-    border.bottom
-  // Overflow::Scroll reserves scrollbar space inside the border box.
-  // Horizontal scrollbar consumes cross (vertical) space; vertical scrollbar consumes main (horizontal) space.
-  let horiz_inset = horiz_non_scroll_inset + scrollbar_y
-  let vert_inset = vert_non_scroll_inset + scrollbar_x
-  let style_width = @util.resolve_optional_dimension(
-    node.style.size.width,
-    available_space.width,
-  )
-  let style_height = @util.resolve_optional_dimension(
-    node.style.size.height,
-    available_space.height,
-  )
-  let specified_width = match known_dimensions.width {
-    Some(w) => Some(w)
-    None => style_width
-  }
-  let specified_height = match known_dimensions.height {
-    Some(h) => Some(h)
-    None => style_height
-  }
-
-  // If the container size is definite, resolve track sizing against the content box.
-  // Otherwise fall back to a simplified "fixed only" resolution.
-  let mut content_width = 0.0
-  let mut content_height = 0.0
-  let mut border_box_width = 0.0
-  let mut border_box_height = 0.0
-  let definite_width = grid_definite_axis_border_content_size(
-    specified_width,
-    node.style.min_size.width,
-    node.style.max_size.width,
-    available_space.width,
-    horiz_inset,
-    horiz_non_scroll_inset,
-  )
-  border_box_width = definite_width.0
-  content_width = definite_width.1
-  let definite_height = grid_definite_axis_border_content_size(
-    specified_height,
-    node.style.min_size.height,
-    node.style.max_size.height,
-    available_space.height,
-    vert_inset,
-    vert_non_scroll_inset,
-  )
-  border_box_height = definite_height.0
-  content_height = definite_height.1
-
-  // Grid gaps: treat `gap.width` as column gap, and `gap.height` as row gap.
-  // For `percent` gaps, follow CSS semantics and resolve against the container's inline content size (width).
-  // If that basis is not yet known (intrinsic sizing), percent gaps are deferred and handled after sizing.
-  let gap_width_percent = match node.style.gap.width {
-    DimPercent(p) => Some(p)
-    _ => None
-  }
-  let gap_height_percent = match node.style.gap.height {
-    DimPercent(p) => Some(p)
-    _ => None
-  }
-  let gap_inline_basis = match specified_width {
-    Some(_) => content_width
-    None =>
-      match available_space.width {
-        AvailDefinite(v) => @util.max_double(v - horiz_inset, 0.0)
-        _ => 0.0
+  // 只求尺寸而容器的尺寸已经定了：直接返回，子节点不用排
+  if run_mode is ComputeSize {
+    match (outer_node_size.width, outer_node_size.height) {
+      (Some(width), Some(height)) => {
+        grid_finish_early(
+          view,
+          node_id,
+          style,
+          parent_size,
+          Size(width~, height~),
+        )
+        return
       }
-  }
-  let mut col_gap = match gap_width_percent {
-    Some(p) => gap_inline_basis * p
-    None => @util.resolve_dimension(node.style.gap.width, available_space.width)
-  }
-  let mut row_gap = match gap_height_percent {
-    Some(p) => gap_inline_basis * p
-    None =>
-      @util.resolve_dimension(node.style.gap.height, available_space.height)
-  }
-
-  // Expand `@style_helpers.repeat(...)` in grid templates.
-  let col_expanded = expand_grid_template_axis(
-    node.style.grid_template_columns,
-    content_width,
-    col_gap,
-  )
-  let row_expanded = expand_grid_template_axis(
-    node.style.grid_template_rows,
-    content_height,
-    row_gap,
-  )
-  let mut explicit_col_template = col_expanded.0
-  let mut explicit_row_template = row_expanded.0
-  let mut non_auto_fit_col_count = col_expanded.1
-  let has_auto_fit_cols = col_expanded.2
-  let mut non_auto_fit_row_count = row_expanded.1
-  let has_auto_fit_rows = row_expanded.2
-
-  // If an axis has no explicit tracks, treat it as having a single implicit `auto` track.
-  // This handles column-only and row-only templates consistently.
-  if explicit_col_template.length() == 0 {
-    explicit_col_template = [DimAuto]
-    non_auto_fit_col_count = 1
-  }
-  if explicit_row_template.length() == 0 {
-    explicit_row_template = [DimAuto]
-    non_auto_fit_row_count = 1
-  }
-  let explicit_col_count = explicit_col_template.length()
-  let explicit_row_count = explicit_row_template.length()
-
-  let track_counts = compute_grid_size_estimate(
-    tree,
-    tree.children[node_id],
-    explicit_col_count,
-    explicit_row_count,
-  )
-  let col_counts = track_counts.0
-  let row_counts = track_counts.1
-  let negative_cols = col_counts.negative_implicit
-  let negative_rows = row_counts.negative_implicit
-
-  // Build an initial implicit grid from templates + auto tracks.
-  let auto_cols = axis_auto_track_list(node.style.grid_auto_columns)
-  let auto_rows = axis_auto_track_list(node.style.grid_auto_rows)
-  let mut col_tracks = initialize_grid_tracks(
-    col_counts, explicit_col_template, auto_cols,
-  )
-  let mut row_tracks = initialize_grid_tracks(
-    row_counts, explicit_row_template, auto_rows,
-  )
-
-  let placement_count = tree.children[node_id].length()
-  let grid_items = make_grid_items(tree, tree.children[node_id])
-  let occ = matrix_make(row_tracks.length(), col_tracks.length())
-
-  // Placement algorithm: CSS Grid auto-placement for explicit and implicit tracks.
-  let primary_is_col = match node.style.grid_auto_flow {
-    Row | RowDense => true
-    Column | ColumnDense => false
-  }
-  let dense = match node.style.grid_auto_flow {
-    RowDense | ColumnDense => true
-    _ => false
-  }
-
-  // Pass 1: both axes definite.
-  for i in 0..<placement_count {
-    let item = grid_items[i]
-    if item.participates_in_grid() {
-      let def = item.placement_indexes_and_spans(
-        explicit_col_count, explicit_row_count, negative_cols, negative_rows,
-      )
-      match (def.0, def.2) {
-        (Some(r), Some(c)) =>
-          mark_grid_item_placed(
-            grid_items,
-            occ,
-            row_tracks,
-            col_tracks,
-            auto_rows,
-            auto_cols,
-            negative_rows,
-            negative_cols,
-            explicit_row_count,
-            explicit_col_count,
-            i,
-            r,
-            c,
-            def.1,
-            def.3,
-          )
-        _ => ()
-      }
+      _ => ()
     }
   }
 
-  // Pass 2: definite in secondary axis only.
-  for i in 0..<placement_count {
-    if grid_items[i].placed {
+  // 2. 解析显式网格。`auto-fill` / `auto-fit` 重复几次看容器的内容盒尺寸：
+  // 有确定的尺寸或者最大尺寸时取不溢出的最多重复次数，只有最小尺寸时取刚好溢出
+  // 的最少重复次数，都没有就只重复一次
+  let size_or_max = grid_opt_or_size(outer_node_size, max_size)
+  let auto_fit_container_size = grid_size_sub(
+    grid_size_max(
+      grid_size_clamp(
+        grid_opt_or_size(size_or_max, min_size),
+        min_size,
+        max_size,
+      ),
+      padding_border_size,
+    ),
+    content_box_inset_sum,
+  )
+  let (col_auto_repetition_count, grid_template_col_count) = grid_compute_explicit_grid_size_in_axis(
+    grid_template_columns,
+    style.gap.width,
+    auto_fit_container_size.width,
+    if size_or_max.width is Some(_) {
+      GridRepeatMaxThatDoNotOverflow
+    } else {
+      GridRepeatMinThatDoOverflow
+    },
+  )
+  let (row_auto_repetition_count, grid_template_row_count) = grid_compute_explicit_grid_size_in_axis(
+    grid_template_rows,
+    style.gap.height,
+    auto_fit_container_size.height,
+    if size_or_max.height is Some(_) {
+      GridRepeatMaxThatDoNotOverflow
+    } else {
+      GridRepeatMinThatDoOverflow
+    },
+  )
+  let explicit_col_count = grid_min_int(
+    grid_template_col_count,
+    MAX_GRID_TRACKS,
+  )
+  let explicit_row_count = grid_min_int(
+    grid_template_row_count,
+    MAX_GRID_TRACKS,
+  )
+
+  // 3. 按文档顺序建网格项，把 `grid-row` / `grid-column` 的线号换成原点零坐标。
+  // 绝对定位的子节点不参加网格放置，也不撑出隐式轨道，所以不算进来
+  let items : Array[GridItem] = []
+  let placements : Array[GridItemPlacement] = []
+  for child_node in tree.children[node_id] {
+    let child = match tree.nodes.get(child_node) {
+      Some(c) => c
+      None => raise InvalidNodeId(child_node)
+    }
+    if child.style.display is DisplayNone || child.style.position is PosAbsolute {
       continue
     }
-    let item = grid_items[i]
-    if item.participates_in_grid() {
-      let def = item.placement_indexes_and_spans(
-        explicit_col_count, explicit_row_count, negative_cols, negative_rows,
+    placements.push({
+      horizontal: grid_placement_line_into_origin_zero(
+        grid_item_placement_line(
+          child.style.grid_column,
+          child.style.grid_column_start,
+        ),
+        explicit_col_count,
+      ),
+      vertical: grid_placement_line_into_origin_zero(
+        grid_item_placement_line(
+          child.style.grid_row,
+          child.style.grid_row_start,
+        ),
+        explicit_row_count,
+      ),
+    })
+    items.push(
+      GridItem::new(child_node, child.style, align_items, justify_items),
+    )
+  }
+
+  // 4. 估计隐式网格有多少行、列，好让占用矩阵一开始就够大
+  let estimates = grid_compute_size_estimate(
+    explicit_col_count, explicit_row_count, placements,
+  )
+  // 5. 放置网格项：给每个网格项一个确定的位置（起点、终点的线号）
+  let cell_occupancy_matrix = CellOccupancyMatrix::with_track_counts(
+    estimates.0,
+    estimates.1,
+  )
+  grid_place_grid_items(
+    cell_occupancy_matrix,
+    items,
+    placements,
+    style.grid_auto_flow,
+  )
+  // 自动放置可能加轨道，轨道数从放置的结果里取
+  let final_col_counts = cell_occupancy_matrix.columns.copy()
+  let final_row_counts = cell_occupancy_matrix.rows.copy()
+
+  // 5. 建轨道（显式的和隐式的）和间距，解析每条轨道的最小、最大尺寸函数
+  let columns : Array[GridTrack] = []
+  let rows : Array[GridTrack] = []
+  grid_initialize_grid_tracks(
+    columns,
+    final_col_counts,
+    grid_template_columns,
+    grid_auto_columns,
+    style.gap.width,
+    col_auto_repetition_count,
+    fn(index) { cell_occupancy_matrix.column_is_occupied(index) },
+  )
+  grid_initialize_grid_tracks(
+    rows,
+    final_row_counts,
+    grid_template_rows,
+    grid_auto_rows,
+    style.gap.height,
+    row_auto_repetition_count,
+    fn(index) { cell_occupancy_matrix.row_is_occupied(index) },
+  )
+
+  // 6. 轨道尺寸。位置换算成轨道向量里的下标，再看每个网格项有没有跨到弹性的、
+  // 固有尺寸的轨道
+  grid_resolve_item_track_indexes(items, final_col_counts, final_row_counts)
+  grid_determine_item_track_crossings(items, columns, rows)
+  let mut has_baseline_aligned_item = false
+  for item in items {
+    if item.participates_in_baseline_alignment() {
+      has_baseline_aligned_item = true
+    }
+  }
+  // 列（行内轴）。量行高时列的估计尺寸用列的最大尺寸函数的定值
+  let max_sizing_function_estimate = fn(
+    track : GridTrack,
+    parent_size : Double?,
+  ) -> Double? {
+    track.max_track_sizing_function.definite_value(parent_size)
+  }
+  // 量列宽时行的估计尺寸用行已经算出来的基础尺寸
+  let base_size_estimate = fn(
+    track : GridTrack,
+    _parent_size : Double?,
+  ) -> Double? {
+    Some(track.base_size)
+  }
+  grid_track_sizing_algorithm(
+    view,
+    Inline,
+    inner_min_size.width,
+    inner_max_size.width,
+    justify_content,
+    align_content,
+    available_grid_space,
+    constants.inner_node_size,
+    columns,
+    rows,
+    items,
+    max_sizing_function_estimate,
+    has_baseline_aligned_item,
+  )
+  let initial_column_sum = grid_track_base_size_sum(columns)
+  // 只求宽度：列宽不受行高影响，行不用算
+  if run_mode is ComputeSize && axis is RequestedHorizontal {
+    let width = @util.max_double(
+      grid_num_clamp(
+        initial_column_sum + content_box_inset_sum.width,
+        min_size.width,
+        max_size.width,
+      ),
+      padding_border_size.width,
+    )
+    grid_finish_early(
+      view,
+      node_id,
+      style,
+      parent_size,
+      Size(width~, height=0.0),
+    )
+    return
+  }
+  let mut inner_node_size = constants.inner_node_size
+  // 容器的宽度原来不确定的话，现在就是列宽之和
+  inner_node_size = match inner_node_size.width {
+    Some(_) => inner_node_size
+    None => { ..inner_node_size, width: Some(initial_column_sum), }
+  }
+  for item in items {
+    item.grid_area_size_cache = None
+  }
+  // 行（块轴）
+  grid_track_sizing_algorithm(
+    view,
+    Block,
+    inner_min_size.height,
+    inner_max_size.height,
+    align_content,
+    justify_content,
+    available_grid_space,
+    inner_node_size,
+    rows,
+    columns,
+    items,
+    base_size_estimate,
+    false,
+  )
+  let initial_row_sum = grid_track_base_size_sum(rows)
+
+  // 6. 容器的尺寸：写了的用写的（按最小、最大尺寸夹过），没写的就是轨道之和加上
+  // 内边距、边框
+  let resolved_style_size = grid_opt_or_size(
+    known_dimensions,
+    constants.preferred_size,
+  )
+  let mut container_border_box = grid_container_size(
+    resolved_style_size, initial_column_sum, initial_row_sum, content_box_inset_sum,
+    padding_border_size, min_size, max_size,
+  )
+  let mut container_content_box = grid_content_box(
+    container_border_box, content_box_inset_sum,
+  )
+  // 只求尺寸就到这里：容器定了尺寸以后网格项的贡献可能变，列、行要重算，但那只在
+  // 完整布局时做
+  if run_mode is ComputeSize {
+    grid_finish_early(view, node_id, style, parent_size, container_border_box)
+    return
+  }
+
+  // 容器的尺寸定了，再算轨道尺寸时百分比就能按内容盒解析了。容器原来就写了尺寸的
+  // 话这和刚才的 `inner_node_size` 一样
+  let inner_node_size = grid_size_some(container_content_box)
+  // 列要重算一次，如果：容器的宽度原来不确定而有列用了百分比；或者跨着固有尺寸的
+  // 列的网格项的最小内容贡献变了
+  let mut has_percentage_column = false
+  for track in columns {
+    if track.uses_percentage() {
+      has_percentage_column = true
+    }
+  }
+  let mut has_percentage_row = false
+  for track in rows {
+    if track.uses_percentage() {
+      has_percentage_row = true
+    }
+  }
+  let parent_width_indefinite = outer_node_size.width is None
+  let mut rerun_column_sizing = parent_width_indefinite && has_percentage_column
+  let mut intrinsic_row_contribution_changed = false
+  // 行要重算一次，如果：容器的高度原来不确定而有行用了百分比；或者列重算过，
+  // 跨着固有尺寸的行的网格项的最小内容贡献变了
+  let mut rerun_row_sizing = outer_node_size.height is None &&
+    has_percentage_row
+  let intrinsic_column_contribution_changed = if rerun_column_sizing {
+    for item in items {
+      item.grid_area_size_cache = None
+      item.min_content_contribution_cache = {
+        ..item.min_content_contribution_cache,
+        width: None,
+      }
+      item.max_content_contribution_cache = {
+        ..item.max_content_contribution_cache,
+        width: None,
+      }
+      item.minimum_contribution_cache = {
+        ..item.minimum_contribution_cache,
+        width: None,
+      }
+    }
+    false
+  } else {
+    // 每个网格项都要走到：顺手更新它们的缓存
+    let mut any_changed = false
+    for item in items {
+      if !item.crosses_intrinsic_column {
+        continue
+      }
+      let grid_area_size = item.grid_area_size(
+        Inline,
+        columns,
+        rows,
+        inner_node_size,
+        base_size_estimate,
       )
-      if primary_is_col {
-        // Flow rows: primary axis is columns, secondary axis is rows.
-        match (def.0, def.2) {
-          (Some(r), None) => {
-            let row_span = def.1
-            let col_span = def.3
-            let mut c = 0
-            while true {
-              ensure_rows(
-                occ,
-                row_tracks,
-                auto_rows,
-                negative_rows,
-                explicit_row_count,
-                r + row_span - 1,
-              )
-              ensure_cols(
-                occ,
-                col_tracks,
-                auto_cols,
-                negative_cols,
-                explicit_col_count,
-                c + col_span - 1,
-              )
-              if region_is_free(occ, r, c, row_span, col_span) {
-                mark_grid_item_placed(
-                  grid_items, occ, row_tracks, col_tracks, auto_rows, auto_cols,
-                  negative_rows, negative_cols, explicit_row_count, explicit_col_count,
-                  i, r, c, row_span, col_span,
-                )
-                break
-              }
-              c = c + 1
-            }
-          }
-          _ => ()
-        }
-      } else {
-        // Flow columns: primary axis is rows, secondary axis is columns.
-        match (def.0, def.2) {
-          (None, Some(c)) => {
-            let row_span = def.1
-            let col_span = def.3
-            let mut r = 0
-            while true {
-              ensure_rows(
-                occ,
-                row_tracks,
-                auto_rows,
-                negative_rows,
-                explicit_row_count,
-                r + row_span - 1,
-              )
-              ensure_cols(
-                occ,
-                col_tracks,
-                auto_cols,
-                negative_cols,
-                explicit_col_count,
-                c + col_span - 1,
-              )
-              if region_is_free(occ, r, c, row_span, col_span) {
-                mark_grid_item_placed(
-                  grid_items, occ, row_tracks, col_tracks, auto_rows, auto_cols,
-                  negative_rows, negative_cols, explicit_row_count, explicit_col_count,
-                  i, r, c, row_span, col_span,
-                )
-                break
-              }
-              r = r + 1
-            }
-          }
-          _ => ()
-        }
+      let new_min_content_contribution = item.min_content_contribution(
+        view,
+        Inline,
+        grid_area_size,
+      )
+      if Some(new_min_content_contribution) !=
+        item.min_content_contribution_cache.width {
+        any_changed = true
+      }
+      item.grid_area_size_cache = Some(grid_area_size)
+      item.min_content_contribution_cache = {
+        ..item.min_content_contribution_cache,
+        width: Some(new_min_content_contribution),
+      }
+      item.max_content_contribution_cache = {
+        ..item.max_content_contribution_cache,
+        width: None,
+      }
+      item.minimum_contribution_cache = {
+        ..item.minimum_contribution_cache,
+        width: None,
+      }
+    }
+    any_changed
+  }
+  if !rerun_column_sizing {
+    rerun_column_sizing = intrinsic_column_contribution_changed
+  }
+  if rerun_row_sizing {
+    for item in items {
+      item.grid_area_size_cache = None
+      item.min_content_contribution_cache = {
+        ..item.min_content_contribution_cache,
+        height: None,
+      }
+      item.max_content_contribution_cache = {
+        ..item.max_content_contribution_cache,
+        height: None,
+      }
+      item.minimum_contribution_cache = {
+        ..item.minimum_contribution_cache,
+        height: None,
       }
     }
   }
-
-  // Pass 3: remaining items (auto-placement in the flow direction).
-  // Dense: restart the scan for each item, filling earlier holes.
-  // Sparse: resume placement from the last cursor position.
-  let mut cursor_sec = 0
-  let mut cursor_prim = 0
-  for i in 0..<placement_count {
-    if grid_items[i].placed {
-      continue
-    }
-    let item = grid_items[i]
-    if item.participates_in_grid() {
-      let def = item.placement_indexes_and_spans(
-        explicit_col_count, explicit_row_count, negative_cols, negative_rows,
-      )
-      let row_span = def.1
-      let col_span = def.3
-      let mut sec = if dense { 0 } else { cursor_sec }
-      while true {
-        if primary_is_col {
-          // Auto-flow rows: scan row-by-row
-          let fixed_col = def.2
-          match fixed_col {
-            Some(c0) =>
-              while true {
-                if !dense && sec == cursor_sec && c0 < cursor_prim {
-                  sec = sec + 1
-                }
-                ensure_rows(
-                  occ,
-                  row_tracks,
-                  auto_rows,
-                  negative_rows,
-                  explicit_row_count,
-                  sec + row_span - 1,
-                )
-                ensure_cols(
-                  occ,
-                  col_tracks,
-                  auto_cols,
-                  negative_cols,
-                  explicit_col_count,
-                  c0 + col_span - 1,
-                )
-                if region_is_free(occ, sec, c0, row_span, col_span) {
-                  mark_grid_item_placed(
-                    grid_items, occ, row_tracks, col_tracks, auto_rows, auto_cols,
-                    negative_rows, negative_cols, explicit_row_count, explicit_col_count,
-                    i, sec, c0, row_span, col_span,
-                  )
-                  if !dense {
-                    cursor_sec = sec
-                    cursor_prim = c0 + col_span
-                    if cursor_prim >= col_tracks.length() {
-                      cursor_sec = cursor_sec + 1
-                      cursor_prim = 0
-                    }
-                  }
-                  sec = -1
-                  break
-                }
-                sec = sec + 1
-              }
-            None => {
-              ensure_cols(
-                occ,
-                col_tracks,
-                auto_cols,
-                negative_cols,
-                explicit_col_count,
-                col_span - 1,
-              )
-              while true {
-                ensure_rows(
-                  occ,
-                  row_tracks,
-                  auto_rows,
-                  negative_rows,
-                  explicit_row_count,
-                  sec + row_span - 1,
-                )
-                let mut prim = if dense || sec != cursor_sec {
-                  0
-                } else {
-                  cursor_prim
-                }
-                let max_prim = col_tracks.length() - col_span + 1
-                let mut found = false
-                while prim < max_prim {
-                  if region_is_free(occ, sec, prim, row_span, col_span) {
-                    mark_grid_item_placed(
-                      grid_items, occ, row_tracks, col_tracks, auto_rows, auto_cols,
-                      negative_rows, negative_cols, explicit_row_count, explicit_col_count,
-                      i, sec, prim, row_span, col_span,
-                    )
-                    if !dense {
-                      cursor_sec = sec
-                      cursor_prim = prim + col_span
-                      if cursor_prim >= col_tracks.length() {
-                        cursor_sec = cursor_sec + 1
-                        cursor_prim = 0
-                      }
-                    }
-                    found = true
-                    break
-                  }
-                  prim = prim + 1
-                }
-                if found {
-                  sec = -1
-                  break
-                }
-                sec = sec + 1
-              }
-            }
-          }
-          if sec == -1 {
-            break
-          }
-        } else {
-          // Auto-flow columns: scan col-by-col
-          let fixed_row = def.0
-          match fixed_row {
-            Some(r0) =>
-              while true {
-                if !dense && sec == cursor_sec && r0 < cursor_prim {
-                  sec = sec + 1
-                }
-                ensure_cols(
-                  occ,
-                  col_tracks,
-                  auto_cols,
-                  negative_cols,
-                  explicit_col_count,
-                  sec + col_span - 1,
-                )
-                ensure_rows(
-                  occ,
-                  row_tracks,
-                  auto_rows,
-                  negative_rows,
-                  explicit_row_count,
-                  r0 + row_span - 1,
-                )
-                if region_is_free(occ, r0, sec, row_span, col_span) {
-                  mark_grid_item_placed(
-                    grid_items, occ, row_tracks, col_tracks, auto_rows, auto_cols,
-                    negative_rows, negative_cols, explicit_row_count, explicit_col_count,
-                    i, r0, sec, row_span, col_span,
-                  )
-                  if !dense {
-                    cursor_sec = sec
-                    cursor_prim = r0 + row_span
-                    if cursor_prim >= row_tracks.length() {
-                      cursor_sec = cursor_sec + 1
-                      cursor_prim = 0
-                    }
-                  }
-                  sec = -1
-                  break
-                }
-                sec = sec + 1
-              }
-            None => {
-              ensure_rows(
-                occ,
-                row_tracks,
-                auto_rows,
-                negative_rows,
-                explicit_row_count,
-                row_span - 1,
-              )
-              while true {
-                ensure_cols(
-                  occ,
-                  col_tracks,
-                  auto_cols,
-                  negative_cols,
-                  explicit_col_count,
-                  sec + col_span - 1,
-                )
-                let mut prim = if dense || sec != cursor_sec {
-                  0
-                } else {
-                  cursor_prim
-                }
-                let max_prim = row_tracks.length() - row_span + 1
-                let mut found = false
-                while prim < max_prim {
-                  if region_is_free(occ, prim, sec, row_span, col_span) {
-                    mark_grid_item_placed(
-                      grid_items, occ, row_tracks, col_tracks, auto_rows, auto_cols,
-                      negative_rows, negative_cols, explicit_row_count, explicit_col_count,
-                      i, prim, sec, row_span, col_span,
-                    )
-                    if !dense {
-                      cursor_sec = sec
-                      cursor_prim = prim + row_span
-                      if cursor_prim >= row_tracks.length() {
-                        cursor_sec = cursor_sec + 1
-                        cursor_prim = 0
-                      }
-                    }
-                    found = true
-                    break
-                  }
-                  prim = prim + 1
-                }
-                if found {
-                  sec = -1
-                  break
-                }
-                sec = sec + 1
-              }
-            }
-          }
-          if sec == -1 {
-            break
-          }
+  if rerun_column_sizing {
+    grid_track_sizing_algorithm(
+      view,
+      Inline,
+      inner_min_size.width,
+      inner_max_size.width,
+      justify_content,
+      align_content,
+      available_grid_space,
+      inner_node_size,
+      columns,
+      rows,
+      items,
+      base_size_estimate,
+      has_baseline_aligned_item,
+    )
+    // 列宽可能变了，网格项按内容算的高度贡献得重算（除非行反正要重算，缓存已经清了）
+    if !rerun_row_sizing {
+      let mut any_changed = false
+      for item in items {
+        if !item.crosses_intrinsic_row {
+          continue
+        }
+        let grid_area_size = item.grid_area_size(
+          Block,
+          rows,
+          columns,
+          inner_node_size,
+          base_size_estimate,
+        )
+        let new_min_content_contribution = item.min_content_contribution(
+          view,
+          Block,
+          grid_area_size,
+        )
+        if Some(new_min_content_contribution) !=
+          item.min_content_contribution_cache.height {
+          any_changed = true
+        }
+        item.grid_area_size_cache = Some(grid_area_size)
+        item.min_content_contribution_cache = {
+          ..item.min_content_contribution_cache,
+          height: Some(new_min_content_contribution),
+        }
+        item.max_content_contribution_cache = {
+          ..item.max_content_contribution_cache,
+          height: None,
+        }
+        item.minimum_contribution_cache = {
+          ..item.minimum_contribution_cache,
+          height: None,
         }
       }
+      intrinsic_row_contribution_changed = any_changed
+      rerun_row_sizing = any_changed
     }
   }
-  let mut col_count = col_tracks.length()
-  let mut row_count = row_tracks.length()
-  initialize_grid_item_track_crossings(grid_items, col_tracks, row_tracks)
+  if rerun_row_sizing {
+    grid_track_sizing_algorithm(
+      view,
+      Block,
+      inner_min_size.height,
+      inner_max_size.height,
+      align_content,
+      justify_content,
+      available_grid_space,
+      inner_node_size,
+      rows,
+      columns,
+      items,
+      base_size_estimate,
+      false,
+    )
+  }
+  // 贡献变了、重算之后轨道之和也变了的话，容器的尺寸跟着变（有百分比轨道的不算：
+  // 那是按容器尺寸算出来的，会循环）
+  if (intrinsic_column_contribution_changed && !has_percentage_column) ||
+    (intrinsic_row_contribution_changed && !has_percentage_row) {
+    container_border_box = grid_container_size(
+      resolved_style_size,
+      grid_track_base_size_sum(columns),
+      grid_track_base_size_sum(rows),
+      content_box_inset_sum,
+      padding_border_size,
+      min_size,
+      max_size,
+    )
+    container_content_box = grid_content_box(
+      container_border_box, content_box_inset_sum,
+    )
+  }
 
-  // Compute min-content and max-content contributions for each track.
-  let track_contributions = GridTrackContributions(
-    column_count=col_count,
-    row_count~,
+  // 8. 轨道对齐：在容器的内容盒里按 `justify-content` / `align-content` 摆
+  let inline_size_without_scrollbar = @util.max_double(
+    container_border_box.width - padding_border_size.width,
+    0.0,
+  )
+  let inline_scrollbar_gutter_for_alignment = @util.min_double(
+    scrollbar_gutter.x,
+    inline_size_without_scrollbar,
+  )
+  grid_align_tracks(
+    container_content_box.width,
+    Line(
+      start=padding.left,
+      end=padding.right + inline_scrollbar_gutter_for_alignment,
+    ),
+    Line(start=border.left, end=border.right),
+    columns,
+    justify_content,
+  )
+  grid_align_tracks(
+    container_content_box.height,
+    Line(start=padding.top, end=padding.bottom),
+    Line(start=border.top, end=border.bottom),
+    rows,
+    align_content,
   )
 
-  let justify_content = match node.style.justify_content {
-    Some(v) => v
-    None => AlignStart
-  }
-  let default_align_items_for_contrib = match node.style.align_items {
-    Some(v) => v
-    None => ItemsStretch
-  }
-  let default_justify_items_for_contrib = match node.style.justify_items {
-    Some(v) => v
-    None => ItemsStretch
-  }
-  let initial_sizing = compute_initial_grid_track_sizing(
-    view, grid_items, placement_count, col_tracks, row_tracks, track_contributions,
-    col_gap, row_gap, content_width, content_height, available_space, horiz_inset,
-    vert_inset, specified_width, specified_height, justify_content, default_align_items_for_contrib,
-    default_justify_items_for_contrib,
-  )
-  let mut col_sizes = initial_sizing.0
-  let mut row_sizes = initial_sizing.1
-  let col_min_basis = initial_sizing.2
-  let col_max_basis = initial_sizing.3
-  let col_available_base = initial_sizing.4
-  let row_min_basis = initial_sizing.5
-  let row_max_basis = initial_sizing.6
-  let row_available_base = initial_sizing.7
-  let mut used_cols = grid_axis_used_size(col_sizes, col_gap)
-  let mut used_rows = grid_axis_used_size(row_sizes, row_gap)
-
-  // Container sizing (border-box). If width/height are not specified, size to tracks.
-  if specified_width is None {
-    let auto_width = grid_auto_axis_border_content_size(
-      available_space.width,
-      horiz_inset,
-      horiz_non_scroll_inset,
-      node.style.min_size.width,
-      node.style.max_size.width,
-      col_min_basis,
-      col_max_basis,
-      used_cols,
+  // 9. 定尺寸、对齐、摆放网格项
+  for item in items {
+    // 网格区域是它两条线之间的范围：线是间距的起点，所以区域不含外面隔着的间距
+    let grid_area = Rect(
+      top=rows[item.row_indexes.start + 1].offset,
+      bottom=rows[item.row_indexes.end].offset,
+      left=columns[item.column_indexes.start + 1].offset,
+      right=columns[item.column_indexes.end].offset,
     )
-    border_box_width = auto_width.0
-    content_width = auto_width.1
-  }
-  if specified_height is None {
-    let auto_height = grid_auto_axis_border_content_size(
-      available_space.height,
-      vert_inset,
-      vert_non_scroll_inset,
-      node.style.min_size.height,
-      node.style.max_size.height,
-      row_min_basis,
-      row_max_basis,
-      used_rows,
+    grid_align_and_position_item(
+      view,
+      item,
+      grid_area,
+      justify_items,
+      align_items,
+      item.baseline_shim,
     )
-    border_box_height = auto_height.0
-    content_height = auto_height.1
   }
 
-  // Deferred percentage gaps: if the container inline size was unknown during intrinsic sizing,
-  // re-resolve percentage gaps against the computed inline content size and recompute track sizes.
-  let resolved_gap_rerun = resolve_deferred_grid_percent_gaps(
-    content_width, col_gap, row_gap, gap_width_percent, gap_height_percent,
-  )
-  col_gap = resolved_gap_rerun.0
-  row_gap = resolved_gap_rerun.1
-  let rerun_track_sizing = resolved_gap_rerun.2
-  if rerun_track_sizing {
-    let rerun_result = rerun_grid_track_sizing_after_percent_gap_resolution(
-      view, grid_items, placement_count, col_tracks, row_tracks, track_contributions,
-      col_available_base, row_available_base, col_gap, row_gap, content_height, specified_width,
-      specified_height, justify_content, default_align_items_for_contrib, default_justify_items_for_contrib,
-    )
-    col_sizes = rerun_result.0
-    row_sizes = rerun_result.1
-    used_cols = rerun_result.2
-    used_rows = rerun_result.3
-  }
   tree.set_unrounded_layout(node_id, {
     ..Layout::zero(),
     location: Point::zero(),
-    size: Size(width=border_box_width, height=border_box_height),
+    size: container_border_box,
   })
-
-  // Track alignment within the container's content box.
-  let align_content = match node.style.align_content {
-    Some(v) => v
-    None => AlignStart
-  }
-
-  // `@style_helpers.repeat(auto-fit, ...)` collapses empty tracks.
-  if has_auto_fit_cols || has_auto_fit_rows {
-    let mut max_row_used = 0
-    let mut max_col_used = 0
-    for i in 0..<placement_count {
-      if !grid_items[i].placed {
-        continue
-      }
-      let item = grid_items[i]
-      let row_end = item.row + item.row_span - 1
-      let col_end = item.column + item.column_span - 1
-      if row_end > max_row_used {
-        max_row_used = row_end
-      }
-      if col_end > max_col_used {
-        max_col_used = col_end
-      }
-    }
-    if has_auto_fit_cols {
-      let needed = max_col_used + 1
-      let keep = if needed > non_auto_fit_col_count {
-        needed
-      } else {
-        non_auto_fit_col_count
-      }
-      if keep > 0 && keep < col_count {
-        col_count = keep
-        let truncated : Array[Double] = Array::make(col_count, 0.0)
-        for i in 0..<col_count {
-          truncated[i] = col_sizes[i]
-        }
-        col_sizes = truncated
-        let truncated_tracks : Array[Dimension] = Array::make(
-          col_count,
-          DimAuto,
-        )
-        for i in 0..<col_count {
-          truncated_tracks[i] = col_tracks[i]
-        }
-        col_tracks = truncated_tracks
-        used_cols = 0.0
-        for w in col_sizes {
-          used_cols = used_cols + w
-        }
-        if col_count > 1 {
-          used_cols = used_cols + col_gap * (col_count - 1).to_double()
-        }
-      }
-    }
-    if has_auto_fit_rows {
-      let needed = max_row_used + 1
-      let keep = if needed > non_auto_fit_row_count {
-        needed
-      } else {
-        non_auto_fit_row_count
-      }
-      if keep > 0 && keep < row_count {
-        row_count = keep
-        let truncated : Array[Double] = Array::make(row_count, 0.0)
-        for i in 0..<row_count {
-          truncated[i] = row_sizes[i]
-        }
-        row_sizes = truncated
-        let truncated_tracks : Array[Dimension] = Array::make(
-          row_count,
-          DimAuto,
-        )
-        for i in 0..<row_count {
-          truncated_tracks[i] = row_tracks[i]
-        }
-        row_tracks = truncated_tracks
-        used_rows = 0.0
-        for h in row_sizes {
-          used_rows = used_rows + h
-        }
-        if row_count > 1 {
-          used_rows = used_rows + row_gap * (row_count - 1).to_double()
-        }
-      }
-    }
-  }
-  let leftover_x = content_width - used_cols
-  let leftover_y = content_height - used_rows
-  let mut start_x = 0.0
-  let mut col_gap_effective = col_gap
-  match justify_content {
-    AlignCenter => start_x = leftover_x / 2.0
-    AlignFlexEnd | AlignEnd => start_x = leftover_x
-    AlignFlexStart | AlignStart => ()
-    AlignSpaceBetween =>
-      if col_count > 1 && leftover_x > 0.0 {
-        col_gap_effective = col_gap_effective +
-          leftover_x / (col_count - 1).to_double()
-      }
-    AlignSpaceAround =>
-      if col_count > 0 && leftover_x > 0.0 {
-        let extra = leftover_x / col_count.to_double()
-        if is_near_int(leftover_x) {
-          let gap_extra_floor = extra.floor()
-          let gap_extra = if extra > gap_extra_floor {
-            gap_extra_floor + 1.0
-          } else {
-            gap_extra_floor
-          }
-          col_gap_effective = col_gap_effective + gap_extra
-          start_x = (extra / 2.0).floor()
-        } else {
-          col_gap_effective = col_gap_effective + extra
-          start_x = extra / 2.0
-        }
-      }
-    AlignSpaceEvenly =>
-      if col_count > 0 && leftover_x > 0.0 {
-        let spaces = (col_count + 1).to_double()
-        let extra = leftover_x / spaces
-        if leftover_x > 0.0 && is_near_int(leftover_x) {
-          let start_extra = extra.floor()
-          let gap_extra = if extra > start_extra {
-            start_extra + 1.0
-          } else {
-            start_extra
-          }
-          col_gap_effective = col_gap_effective + gap_extra
-          start_x = start_extra
-        } else {
-          col_gap_effective = col_gap_effective + extra
-          start_x = extra
-        }
-      }
-    AlignStretch =>
-      if col_count > 0 {
-        let extra = leftover_x / col_count.to_double()
-        for i in 0..<col_count {
-          let v = col_sizes[i] + extra
-          col_sizes[i] = if v > 0.0 { v } else { 0.0 }
-        }
-      }
-  }
-  let mut start_y = 0.0
-  let mut row_gap_effective = row_gap
-  match align_content {
-    AlignCenter => start_y = leftover_y / 2.0
-    AlignFlexEnd | AlignEnd => start_y = leftover_y
-    AlignFlexStart | AlignStart => ()
-    AlignSpaceBetween =>
-      if row_count > 1 && leftover_y > 0.0 {
-        row_gap_effective = row_gap_effective +
-          leftover_y / (row_count - 1).to_double()
-      }
-    AlignSpaceAround =>
-      if row_count > 0 && leftover_y > 0.0 {
-        let extra = leftover_y / row_count.to_double()
-        if is_near_int(leftover_y) {
-          let gap_extra_floor = extra.floor()
-          let gap_extra = if extra > gap_extra_floor {
-            gap_extra_floor + 1.0
-          } else {
-            gap_extra_floor
-          }
-          row_gap_effective = row_gap_effective + gap_extra
-          start_y = (extra / 2.0).floor()
-        } else {
-          row_gap_effective = row_gap_effective + extra
-          start_y = extra / 2.0
-        }
-      }
-    AlignSpaceEvenly =>
-      if row_count > 0 && leftover_y > 0.0 {
-        let spaces = (row_count + 1).to_double()
-        let extra = leftover_y / spaces
-        if leftover_y > 0.0 && is_near_int(leftover_y) {
-          let start_extra = extra.floor()
-          let gap_extra = if extra > start_extra {
-            start_extra + 1.0
-          } else {
-            start_extra
-          }
-          row_gap_effective = row_gap_effective + gap_extra
-          start_y = start_extra
-        } else {
-          row_gap_effective = row_gap_effective + extra
-          start_y = extra
-        }
-      }
-    AlignStretch =>
-      if row_count > 0 {
-        let extra = leftover_y / row_count.to_double()
-        for i in 0..<row_count {
-          let v = row_sizes[i] + extra
-          row_sizes[i] = if v > 0.0 { v } else { 0.0 }
-        }
-      }
-  }
-  let default_align_items = match node.style.align_items {
-    Some(v) => v
-    None => ItemsStretch
-  }
-  let default_justify_items = match node.style.justify_items {
-    Some(v) => v
-    None => ItemsStretch
-  }
-  compute_grid_relative_children_final_placement(
-    view, node_id, grid_items, placement_count, col_tracks, row_tracks, col_sizes,
-    row_sizes, col_gap_effective, row_gap_effective, start_x, start_y, border, padding,
-    content_width, default_align_items, default_justify_items, row_count, col_count,
+  // 绝对定位的子节点（位置、尺寸跟轨道无关，等轨道排完再摆）和隐藏的子节点
+  grid_layout_absolute_and_hidden_children(
+    view, node_id, columns, rows, final_col_counts, final_row_counts, border, scrollbar_gutter,
+    container_border_box, justify_items, align_items,
   )
-  compute_grid_absolute_placement(
-    view,
-    tree.children[node_id],
-    node.style,
-    col_sizes,
-    row_sizes,
-    col_gap_effective,
-    row_gap_effective,
-    start_x,
-    start_y,
-    border,
-    padding,
-    border_box_width,
-    border_box_height,
-    explicit_col_count,
-    explicit_row_count,
-    negative_cols,
-    negative_rows,
-  )
-  let resolved_margin = @util.resolve_rect_width_basis(
+  // 容器自己的第一条基线：第一行里的网格项的位置加它的基线（没算过基线就是高度）。
+  // 优先取第一行里参加基线对齐的网格项
+  let mut container_baseline : Double? = None
+  if items.length() > 0 {
+    let mut first_row = items[0].row_indexes.start
+    for item in items {
+      first_row = grid_min_int(first_row, item.row_indexes.start)
+    }
+    let mut chosen : GridItem? = None
+    for item in items {
+      if item.row_indexes.start == first_row {
+        match chosen {
+          None => chosen = Some(item)
+          Some(current) =>
+            // 第一个不参加基线对齐时，找这一行里第一个参加的
+            if !current.participates_in_baseline_alignment() &&
+              item.participates_in_baseline_alignment() {
+              chosen = Some(item)
+            }
+        }
+        if chosen.unwrap().participates_in_baseline_alignment() {
+          break
+        }
+      }
+    }
+    match chosen {
+      Some(item) =>
+        container_baseline = Some(
+          item.y_position + item.baseline.unwrap_or(item.height),
+        )
+      None => ()
+    }
+  }
+  tree.set_first_baselines(node_id, Point(x=None, y=container_baseline))
+  let resolved_margin = grid_resolve_rect_zero(
     node.style.margin,
-    available_space,
+    parent_size.width,
   )
   set_effective_margin_states(
     tree,
     node_id,
     margin_collapse_state_from(resolved_margin.top),
     margin_collapse_state_from(resolved_margin.bottom),
+  )
+}
+
+///|
+/// 提前返回：只定下容器自己的尺寸（高度是 0 时表示没算），不摆子节点
+fn[C] grid_finish_early(
+  view : ChicleView[C],
+  node_id : NodeId,
+  style : Style,
+  parent_size : Size[Double?],
+  size : Size[Double],
+) -> Unit {
+  let tree = view.tree
+  tree.set_unrounded_layout(node_id, {
+    ..Layout::zero(),
+    location: Point::zero(),
+    size,
+  })
+  tree.set_first_baselines(node_id, Point(x=None, y=None))
+  let resolved_margin = grid_resolve_rect_zero(style.margin, parent_size.width)
+  set_effective_margin_states(
+    tree,
+    node_id,
+    margin_collapse_state_from(resolved_margin.top),
+    margin_collapse_state_from(resolved_margin.bottom),
+  )
+}
+
+///|
+/// `grid-row-start` 这类旧的写法：写了的话起点就是那条线，终点还是 `placement` 的
+fn grid_item_placement_line(
+  placement : Line[GridPlacement],
+  legacy_start : Int32?,
+) -> Line[GridPlacement] {
+  match legacy_start {
+    Some(v) => Line(start=PlaceLine(v), end=placement.end)
+    None => placement
+  }
+}
+
+///|
+fn grid_track_base_size_sum(tracks : Array[GridTrack]) -> Double {
+  let mut sum = 0.0
+  for track in tracks {
+    sum += track.base_size
+  }
+  sum
+}
+
+///|
+/// 容器的边框盒尺寸：写了的轴用写的（按最小、最大尺寸夹过），没写的轴是轨道之和
+/// 加上内边距、边框、滚动条；都不小于内边距加边框
+fn grid_container_size(
+  resolved_style_size : Size[Double?],
+  column_sum : Double,
+  row_sum : Double,
+  content_box_inset_sum : Size[Double],
+  padding_border_size : Size[Double],
+  min_size : Size[Double?],
+  max_size : Size[Double?],
+) -> Size[Double] {
+  Size(
+    width=@util.max_double(
+      grid_num_clamp(
+        resolved_style_size.width.unwrap_or(
+          column_sum + content_box_inset_sum.width,
+        ),
+        min_size.width,
+        max_size.width,
+      ),
+      padding_border_size.width,
+    ),
+    height=@util.max_double(
+      grid_num_clamp(
+        resolved_style_size.height.unwrap_or(
+          row_sum + content_box_inset_sum.height,
+        ),
+        min_size.height,
+        max_size.height,
+      ),
+      padding_border_size.height,
+    ),
+  )
+}
+
+///|
+fn grid_content_box(
+  container_border_box : Size[Double],
+  content_box_inset_sum : Size[Double],
+) -> Size[Double] {
+  Size(
+    width=@util.max_double(
+      container_border_box.width - content_box_inset_sum.width,
+      0.0,
+    ),
+    height=@util.max_double(
+      container_border_box.height - content_box_inset_sum.height,
+      0.0,
+    ),
+  )
+}
+
+///|
+/// 两个轴都要的尺寸请求（Taffy `measure_child_size_both`）：`parent_size` 是子节点算
+/// 百分比的包含块尺寸（网格项是它的网格区域），`available_space` 是能量它的空间，
+/// 两者不是一回事。尺寸取这次请求的返回值：命中缓存时节点上存的布局可能是别的
+/// 请求留下的
+fn[C] grid_measure_child_size_both(
+  view : ChicleView[C],
+  node : NodeId,
+  known_dimensions : Size[Double?],
+  parent_size : Size[Double?],
+  available_space : Size[AvailableSpace],
+) -> Size[Double] raise ChicleError {
+  view.compute_child_layout(
+    node,
+    layout_input_for_compute_size(
+      known_dimensions,
+      parent_size,
+      available_space,
+      InherentSize,
+      RequestedBoth,
+      Line(start=false, end=false),
+    ),
+    false,
+  ).size
+}
+
+///|
+/// 完整布局一个子节点（Taffy `perform_child_layout`），`parent_size` 同上。位置先放在
+/// 原点，由调用方对齐以后再挪
+fn[C] grid_perform_child_layout(
+  view : ChicleView[C],
+  node : NodeId,
+  known_dimensions : Size[Double?],
+  parent_size : Size[Double?],
+  available_space : Size[AvailableSpace],
+) -> Unit raise ChicleError {
+  view.place_child(
+    node,
+    {
+      ..layout_input_for_perform_layout(known_dimensions, available_space),
+      parent_size,
+    },
+    Point::zero(),
+    false,
   )
 }

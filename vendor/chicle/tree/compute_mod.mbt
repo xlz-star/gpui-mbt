@@ -551,31 +551,6 @@ priv struct Pending {
 }
 
 ///|
-/// 完整布局 `node_id`：按 `known_dimensions` x `available_space` 排好它和它的子树，
-/// 再把它放到 `location`（相对父节点的边框盒左上角）。子节点的位置由父节点这样
-/// 给出，所以一棵子树排好以后放在哪里都一样。
-fn[C] ChicleView::perform_child_layout(
-  self : ChicleView[C],
-  node_id : NodeId,
-  known_dimensions : Size[Double?],
-  available_space : Size[AvailableSpace],
-  location : Point[Double],
-  is_layout_root : Bool,
-) -> Unit raise ChicleError {
-  let tree = self.tree
-  let inputs = match tree.nodes.get(node_id) {
-    Some(node) =>
-      if node.style.display is DisplayNone {
-        LayoutInput::hidden()
-      } else {
-        layout_input_for_perform_layout(known_dimensions, available_space)
-      }
-    None => layout_input_for_perform_layout(known_dimensions, available_space)
-  }
-  self.place_child(node_id, inputs, location, is_layout_root)
-}
-
-///|
 /// 按 `inputs` 算出 `node_id` 的布局，再把它放到 `location`（相对父节点的边框盒
 /// 左上角）。布局算法给出的位置只有 `position: relative` 的偏移（见
 /// `apply_relative_inset_after_layout`），在父节点里的位置在这里加上。只求尺寸的
@@ -690,11 +665,17 @@ fn[C] ChicleView::compute_child_layout(
         if tree.children[node_id].length() == 0 {
           compute_leaf_layout(self, node_id, inputs)
         } else {
+          // 网格自己算百分比要包含块的尺寸（父节点的内容盒），和可用空间是两回事；
+          // 只求宽度时算完列就能返回；求内容尺寸时不看自己的尺寸样式
           compute_grid_layout(
             self,
             node_id,
             inputs.known_dimensions,
+            inputs.parent_size,
             inputs.available_space,
+            inputs.run_mode,
+            inputs.axis,
+            inputs.sizing_mode,
           )
         }
       DisplayBlock =>

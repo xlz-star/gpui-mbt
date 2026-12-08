@@ -144,38 +144,3 @@ fn[C] baseline_offset_y(
       }
   }
 }
-
-///|
-fn[C] grid_item_baseline_offset_y(
-  tree : ChicleTree[C],
-  node_id : NodeId,
-) -> Double raise ChicleError {
-  let node = match tree.nodes.get(node_id) {
-    Some(n) => n
-    None => raise InvalidNodeId(node_id)
-  }
-  let node_layout = node.unrounded_layout
-  if tree.children[node_id].length() == 0 {
-    node_layout.size.height
-  } else {
-    for child_id in tree.children[node_id] {
-      let child = match tree.nodes.get(child_id) {
-        Some(c) => c
-        None => raise InvalidNodeId(child_id)
-      }
-      match child.style.display {
-        DisplayNone => ()
-        _ =>
-          match child.style.position {
-            PosAbsolute => ()
-            PosRelative => {
-              let child_layout = child.unrounded_layout
-              return child_layout.location.y +
-                grid_item_baseline_offset_y(tree, child_id)
-            }
-          }
-      }
-    }
-    node_layout.size.height
-  }
-}

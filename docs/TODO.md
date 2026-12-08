@@ -431,6 +431,8 @@ GPUI 用 Taffy 0.15.0（`gpui-pre` 0.3.15 锁定的版本和 feature 列表）�
 - [x] flex、叶子、根布局：按 Taffy 的 `flexbox.rs`、`leaf.rs`、`oof.rs`、`compute/mod.rs` 整体移植。百分比按父节点的尺寸（`parent_size`）解析，和可用空间（折行宽度）分开；测量叶子先扣内边距和边框；`hidden` 也算滚动容器（自动最小尺寸是 0，只看主轴那一维）；flex 里的绝对定位子元素按包含块排，尺寸下限是内边距加边框；根的外边距算进根的位置、宽度自动的块级根占满可用宽度；不换行 flex 的交叉轴间距不算进内容尺寸，`ui/style.mbt` 原样传 `gap`
   - 验收：位置和尺寸与 Taffy 不一致的随机用例（每组 2000 个）：只含块级 270 → 79、只含 flex 1263 → 102、混合 1180 → 821（剩下的主要在网格）；快照 168 → 122 个不一致的用例，新增的 2 个只含网格容器（s1-264、s1-295，旧网格代码遇上新叶子）；37 个离屏画面里 9 个变化，逐个用 Taffy 核对过都是向 Taffy 靠拢：showcase 列里被压缩的定高卡片 54.98 → 54（Taffy 54）、kit 列表搜索头高 28.47 → 28.57（Taffy 28.57）、从右往左的标签栏带负外边距 x -4 → 0（Taffy 0）；agent_chat 三组剧本 31 张截图逐字节相同
   - 代价：整树重新布局变慢，frame_bench“每帧改窗口宽度” 0.58–0.64 → 0.73–0.75 ms，table_bench 折叠面板、弹出框 1.10 → 1.18 ms，其余不变。采样显示文字测量次数没变，多出来的是 chicle 里按 Taffy 的算法多量几次子元素尺寸、多分配临时结构（`compute_child_layout` 自身、块级、`fx_determine_flex_base_size`、缓存查找）
+- [x] 网格：按 Taffy 的 `compute/grid/` 整体移植（显式和隐式网格、自动放置、轨道尺寸、宽度不确定时 `fr` 按内容伸展、对齐、绝对定位的子项），百分比按网格区域解析。合并时修了两处：按基线对齐的子项照 Taffy 做一次完整布局、取返回值里的高度和基线（原先只求尺寸、再从节点上读，命中缓存时读到别的请求留下的布局，带缓存的树和新建的树在种子 164、1008 上不同）；求内容尺寸时不看网格自己的 `size`（Taffy `grid/mod.rs:124`）
+  - 验收：位置和尺寸与 Taffy 不一致的随机用例（每组 2000 个）：只含网格 1277 → 2、只含块级 79 → 24、只含 flex 102 → 47、混合 821 → 38；快照 122 → 5 个不一致的用例，没有新增；`ui` 没有网格，37 个离屏画面逐像素不变，table_bench、frame_bench 不变
 
 ### Agent 聊天（`examples/agent_chat`）
 
@@ -596,7 +598,7 @@ P1：已完成。（@ 引用文件、/ 命令菜单、用量显示、Commit / Pu
 - 真实窗口里没测到的：拼音输入法组字（要切换系统输入法、把窗口拿到前台）；审批卡只用离屏驱动在真实 Claude Code 上验过，没有在真实窗口里点；Codex 的审批请求没碰到（模型网关不通），OpenCode 这次也没发权限请求
 - 组件库还没有移植的（gpui-kit 有）：Sheet、Sidebar、Notification、Dock、Resizable、Tree、Form、完整的 Input（代码编辑、搜索、多种输入类型）、日期和时间选择、Command、Pagination、Breadcrumb、Avatar、Stepper、Carousel、Chart、Color Picker、Description List、Hover Card、Rating、Setting、Title Bar、Toolbar、Status Bar 等
 - 框架里 GPUI 有、这里还没有的：多键序列的按键绑定（如 `cmd-k cmd-s`）、绑定来源优先级和 `Unbind`；无障碍树
-- 布局：网格按 Taffy 0.15.0 的移植（`wt-grid`）还没合进来。叠在 flex 之上试过：快照不一致降到 14/300、只含网格的随机用例只剩 1–2 个，但带缓存的树和新建的树在两个种子（164、1008）上结果不同，要先修
+- 布局：和 Taffy 0.15.0 还剩的不一致：快照 5/300 个用例，随机用例每 2000 个里混合约 40、只含 flex 约 30–50、只含块级约 20、只含网格 1–2 个，还没归类
 - 布局：减少 flex、块级移植的开销，让整树重新布局回到 0.6 ms 左右（结果不变，差分测试和截图逐像素相同）
 
 暂不做（agent 聊天用不到）：多窗口、菜单、托盘；无障碍（AccessKit 平台适配）；Windows / Linux / Web 后端；完整的代码编辑器

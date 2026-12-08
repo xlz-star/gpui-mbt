@@ -13,42 +13,29 @@
 // limitations under the License.
 
 ///|
-fn[C] compute_grid_size_estimate(
-  tree : ChicleTree[C],
-  children : Array[NodeId],
+/// 一个轴上的轨道数估计（Taffy `compute/grid/implicit_grid.rs`）。只是为了让占用矩阵
+/// 一开始就有足够的轨道，少一些扩容；放网格项的时候还会按需再加
+fn grid_compute_size_estimate(
   explicit_col_count : Int32,
   explicit_row_count : Int32,
-) -> (TrackCounts, TrackCounts) raise ChicleError {
+  placements : Array[GridItemPlacement],
+) -> (TrackCounts, TrackCounts) {
   let mut col_min = 0
   let mut col_max = 0
   let mut col_max_span = 0
   let mut row_min = 0
   let mut row_max = 0
   let mut row_max_span = 0
-  for child_id in children {
-    let child = match tree.nodes.get(child_id) {
-      Some(c) => c
-      None => raise InvalidNodeId(child_id)
-    }
-    let col_position = child_min_line_max_line_span(
-      merged_placement_line(
-        child.style.grid_column,
-        child.style.grid_column_start,
-      ),
-      explicit_col_count,
-    )
-    let row_position = child_min_line_max_line_span(
-      merged_placement_line(child.style.grid_row, child.style.grid_row_start),
-      explicit_row_count,
-    )
-    col_min = min_int(col_min, col_position.0)
-    col_max = max_int(col_max, col_position.1)
-    col_max_span = max_int(col_max_span, col_position.2)
-    row_min = min_int(row_min, row_position.0)
-    row_max = max_int(row_max, row_position.1)
-    row_max_span = max_int(row_max_span, row_position.2)
+  for placement in placements {
+    let col = grid_child_min_line_max_line_span(placement.horizontal)
+    let row = grid_child_min_line_max_line_span(placement.vertical)
+    col_min = grid_min_int(col_min, col.0)
+    col_max = grid_max_int(col_max, col.1)
+    col_max_span = grid_max_int(col_max_span, col.2)
+    row_min = grid_min_int(row_min, row.0)
+    row_max = grid_max_int(row_max, row.1)
+    row_max_span = grid_max_int(row_max_span, row.2)
   }
-
   let negative_cols = if col_min < 0 { -col_min } else { 0 }
   let mut positive_cols = if col_max > explicit_col_count {
     col_max - explicit_col_count
@@ -70,54 +57,53 @@ fn[C] compute_grid_size_estimate(
     positive_rows = row_max_span - explicit_row_count - negative_rows
   }
   (
-    TrackCounts::from_raw(
-      negative_implicit=negative_cols,
-      explicit=explicit_col_count,
-      positive_implicit=positive_cols,
-    ),
-    TrackCounts::from_raw(
-      negative_implicit=negative_rows,
-      explicit=explicit_row_count,
-      positive_implicit=positive_rows,
-    ),
+    {
+      negative_implicit: negative_cols,
+      explicit: explicit_col_count,
+      positive_implicit: positive_cols,
+    },
+    {
+      negative_implicit: negative_rows,
+      explicit: explicit_row_count,
+      positive_implicit: positive_rows,
+    },
   )
 }
 
 ///|
-fn child_min_line_max_line_span(
-  line : Line[GridPlacement],
-  explicit_track_count : Int32,
-) -> (Int32, Int32, Int32) {
-  let resolved = axis_resolve_start_line_and_span(line, explicit_track_count)
-  let min_line = match resolved.0 {
-    Some(sl) => sl
-    None => 0
+/// 一条轴上的位置：最靠前的线、最靠后的线、跨度（只有两头都不确定的才要算跨度，
+/// 其余的位置靠前后两条线就够估计了）
+fn grid_child_min_line_max_line_span(oz_line : OzLine) -> (Int32, Int32, Int32) {
+  // 8.3.1 位置的冲突处理：两条线时起点在终点后面就对调，相等时去掉终点
+  let min = match (oz_line.start, oz_line.end) {
+    (OzLine(track1), OzLine(track2)) =>
+      if track1 == track2 {
+        track1
+      } else {
+        grid_min_int(track1, track2)
+      }
+    (OzLine(track), OzAuto) => track
+    (OzLine(track), OzSpan(_)) => track
+    (OzAuto, OzLine(track)) => track - 1
+    (OzSpan(span), OzLine(track)) => track - span
+    _ => 0
   }
-  let max_line = match resolved.0 {
-    Some(sl) => sl + resolved.1
-    None => 0
+  let max = match (oz_line.start, oz_line.end) {
+    (OzLine(track1), OzLine(track2)) =>
+      if track1 == track2 {
+        track1 + 1
+      } else {
+        grid_max_int(track1, track2)
+      }
+    (OzLine(track), OzAuto) => track + 1
+    (OzLine(track), OzSpan(span)) => track + span
+    (OzAuto, OzLine(track)) => track
+    (OzSpan(_), OzLine(track)) => track
+    _ => 0
   }
-  let span = match (line.start, line.end) {
-    (PlaceAuto | PlaceSpan(_), PlaceAuto | PlaceSpan(_)) => resolved.1
+  let span = match (oz_line.start, oz_line.end) {
+    (OzAuto | OzSpan(_), OzAuto | OzSpan(_)) => oz_line.indefinite_span()
     _ => 1
   }
-  (min_line, max_line, span)
-}
-
-///|
-fn min_int(a : Int32, b : Int32) -> Int32 {
-  if a < b {
-    a
-  } else {
-    b
-  }
-}
-
-///|
-fn max_int(a : Int32, b : Int32) -> Int32 {
-  if a > b {
-    a
-  } else {
-    b
-  }
+  (grid_max_int(min, MIN_OZ_LINE), grid_min_int(max, MAX_OZ_LINE), span)
 }

@@ -1886,9 +1886,10 @@ moon info && moon fmt                               # 更新 .mbti 接口文件�
 
 ### 改了什么
 
-**chicle**：flex、块级、叶子和根的布局换成了 Taffy 0.15.0（GPUI 用的版本）的移植，其余改动在 `tree/` 下的 `compute_mod.mbt`、`tree_cache.mbt`、`tree_layout.mbt`。回归测试在 `tests/regression/`；和 Taffy 逐节点比较的一致性测试在 `tests/taffy_conformance/`，用例和期望值由 `tools/taffy_conformance/conformance.sh suite` 生成。
+**chicle**：flex、块级、网格、叶子和根的布局换成了 Taffy 0.15.0（GPUI 用的版本）的移植，其余改动在 `tree/` 下的 `compute_mod.mbt`、`tree_cache.mbt`、`tree_layout.mbt`。回归测试在 `tests/regression/`；和 Taffy 逐节点比较的一致性测试在 `tests/taffy_conformance/`，用例和期望值由 `tools/taffy_conformance/conformance.sh suite` 生成。
 
 - flex 布局（`tree/compute_flexbox*.mbt`）、叶子（`compute_leaf.mbt`）和根的布局（`compute_mod.mbt` 的 `compute_root_layout`）是 Taffy 0.15.0 的移植（`compute/flexbox.rs`、`compute/leaf.rs`、`compute/oof.rs`、`compute/mod.rs`），和 GPUI 用的 Taffy 逐条对应：百分比按父节点的尺寸（`parent_size`）解析，和可用空间（折行宽度）分开；求内容尺寸时不看节点自己的尺寸样式；绝对定位的子项由包含块按 Taffy 的规则排；根的外边距进根的位置，块级的根宽度自动时占满可用宽度。缓存除了已知尺寸和可用空间，还按父节点的尺寸、已知尺寸是否确定、求法和请求的轴区分。
+- 网格布局（`tree/compute_grid_*.mbt`）是 Taffy 0.15.0 `compute/grid/` 的移植：显式和隐式网格、自动放置、轨道尺寸（间距当作轨道）、宽度不确定时 `fr` 轨道按内容伸展、对齐、绝对定位的子项。百分比按网格区域解析；求内容尺寸时不看容器自己的 `size`；按基线对齐的子项按一次完整布局的返回值取基线。命名网格线和 `calc()` 不支持，GPUI 写不出。
 - 有子节点的节点加了尺寸缓存。原先 flex 每测一次子元素的尺寸，都要把整棵子树完整布局一遍。
 - 尺寸缓存原先按约束类别分 9 个槽、每槽只存一条，flex 对同一节点试探的几种宽度互相覆盖；改成每个节点最多 32 条的有界列表。演示画面一次布局的尺寸请求从 18623 次降到 4582 次。
 - 每个有子节点的节点排完都记下自己的基线，缓存里也跟着存取。原先只记父节点按基线对齐的那一层，更深处的基线是从子树里当时的位置算的；尺寸请求命中缓存时子树没有重排，算出来的是上一次的。回归测试是 `tests/regression/cache_reuse_random_test.mbt`：随机生成 1499 棵树、每棵改 7 轮，一直带着缓存的树和按同样操作新建的树每个节点的布局都相同。

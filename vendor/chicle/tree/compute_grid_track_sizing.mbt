@@ -13,561 +13,476 @@
 // limitations under the License.
 
 ///|
-fn resolve_track_dimension(d : Dimension, available : Double) -> Double {
-  match d {
-    DimAuto => 0.0
-    DimLength(v) => v
-    DimPercent(p) => available * p
-    DimFr(_) => 0.0
-    DimMinMax(_, max) => resolve_track_dimension(max, available)
-    DimMinContent => 0.0
-    DimMaxContent => 0.0
-    DimFitContent(limit) => resolve_track_dimension(limit, available)
-    DimRepeat(_, _) => 0.0
-  }
+/// 量网格项的内容尺寸时要的一组参数（Taffy `IntrinsicSizeMeasurer`）：
+/// 量的那条轴、容器的内容盒尺寸、另一条轴上轨道尺寸的估计方法
+priv struct GridIntrinsicSizer[C] {
+  view : ChicleView[C]
+  axis : AbstractAxis
+  inner_node_size : Size[Double?]
+  get_track_size_estimate : (GridTrack, Double?) -> Double?
 }
 
 ///|
-fn is_near_int(v : Double) -> Bool {
-  @util.abs_double(v - v.floor()) < 0.000001
-}
-
-///|
-priv struct GridTrackSizingState {
-  sizes : Array[Double]
-  min_sizes : Array[Double]
-  fr_weights : Array[Double]
-  stretch_auto : Array[Bool]
-  max_limits : Array[Double]
-  inf : Double
-}
-
-///|
-priv struct GridTrackSizingAlgorithmInput {
-  tracks : Array[Dimension]
-  available : Double
-  gap : Double
-  min_contribution : Array[Double]
-  max_content_contribution : Array[Double]
-  expand_to_fill : Bool
-}
-
-///|
-priv struct GridTrackSizingAlgorithmOutput {
-  sizes : Array[Double]
-}
-
-///|
-fn GridTrackSizingAlgorithmInput::GridTrackSizingAlgorithmInput(
-  tracks~ : Array[Dimension],
-  available~ : Double,
-  gap~ : Double,
-  min_contribution~ : Array[Double],
-  max_content_contribution~ : Array[Double],
-  expand_to_fill~ : Bool,
-) -> GridTrackSizingAlgorithmInput {
-  {
-    tracks,
-    available,
-    gap,
-    min_contribution,
-    max_content_contribution,
-    expand_to_fill,
-  }
-}
-
-///|
-fn clamp_track_size(v : Double, lo : Double, hi : Double) -> Double {
-  let clamped_lo = if v < lo { lo } else { v }
-  if clamped_lo > hi {
-    hi
-  } else {
-    clamped_lo
-  }
-}
-
-///|
-fn grid_track_min_function_value(
-  d : Dimension,
-  available : Double,
-  min_c : Double,
-  max_c : Double,
-) -> Double {
-  match d {
-    DimAuto => 0.0
-    DimMinContent => min_c
-    DimMaxContent => max_c
-    DimFitContent(limit) => {
-      let lim = resolve_track_dimension(limit, available)
-      let max_limited = if max_c < lim { max_c } else { lim }
-      if max_limited < min_c {
-        min_c
-      } else {
-        max_limited
-      }
-    }
-    DimFr(_) => 0.0
-    DimRepeat(_, _) => 0.0
-    _ => {
-      let v = resolve_track_dimension(d, available)
-      if v > 0.0 {
-        v
-      } else {
-        0.0
-      }
-    }
-  }
-}
-
-///|
-fn grid_track_max_function_value_and_limit(
-  d : Dimension,
-  available : Double,
-  min_c : Double,
-  max_c : Double,
-  inf : Double,
-) -> (Double, Double, Double) {
-  match d {
-    DimAuto => (max_c, inf, 0.0)
-    DimMinContent => (min_c, inf, 0.0)
-    DimMaxContent => (max_c, inf, 0.0)
-    DimFitContent(limit) => {
-      let lim = resolve_track_dimension(limit, available)
-      let preferred = if max_c < lim { max_c } else { lim }
-      let preferred = if preferred < min_c { min_c } else { preferred }
-      (preferred, preferred, 0.0)
-    }
-    DimFr(w) => (0.0, inf, if w > 0.0 { w } else { 0.0 })
-    DimRepeat(_, _) => (0.0, inf, 0.0)
-    _ => {
-      let v = resolve_track_dimension(d, available)
-      let v = if v > 0.0 { v } else { 0.0 }
-      (v, v, 0.0)
-    }
-  }
-}
-
-///|
-fn initialize_track_sizes(
-  input : GridTrackSizingAlgorithmInput,
-) -> GridTrackSizingState {
-  let tracks = input.tracks
-  let available = input.available
-  let min_contrib = input.min_contribution
-  let max_contrib = input.max_content_contribution
-  let count = tracks.length()
-  let sizes : Array[Double] = Array::make(count, 0.0)
-  let min_sizes : Array[Double] = Array::make(count, 0.0)
-  let fr_weights : Array[Double] = Array::make(count, 0.0)
-  let stretch_auto : Array[Bool] = Array::make(count, false)
-  let max_limits : Array[Double] = Array::make(count, 0.0)
-  let inf = 1.0e30
-  for i in 0..<count {
-    let min_c = if i < min_contrib.length() { min_contrib[i] } else { 0.0 }
-    let max_c = if i < max_contrib.length() { max_contrib[i] } else { 0.0 }
-    match tracks[i] {
-      DimAuto => {
-        min_sizes[i] = min_c
-        sizes[i] = max_c
-        max_limits[i] = inf
-        stretch_auto[i] = true
-      }
-      DimMinContent => {
-        min_sizes[i] = min_c
-        sizes[i] = min_c
-        max_limits[i] = inf
-      }
-      DimMaxContent => {
-        min_sizes[i] = max_c
-        sizes[i] = max_c
-        max_limits[i] = inf
-      }
-      DimFitContent(limit) => {
-        let lim = resolve_track_dimension(limit, available)
-        let preferred = if max_c < lim { max_c } else { lim }
-        let preferred = if preferred < min_c { min_c } else { preferred }
-        min_sizes[i] = min_c
-        sizes[i] = preferred
-        max_limits[i] = preferred
-      }
-      DimLength(v) => {
-        sizes[i] = v
-        min_sizes[i] = v
-        max_limits[i] = v
-      }
-      DimPercent(p) => {
-        let v = available * p
-        sizes[i] = v
-        min_sizes[i] = v
-        max_limits[i] = v
-      }
-      DimFr(w) => {
-        fr_weights[i] = if w > 0.0 { w } else { 0.0 }
-        let base = if w > 0.0 { min_c } else { max_c }
-        sizes[i] = base
-        min_sizes[i] = base
-        max_limits[i] = inf
-      }
-      DimMinMax(min_d, max_d) => {
-        let min_v = grid_track_min_function_value(
-          min_d, available, min_c, max_c,
-        )
-        let max_r = grid_track_max_function_value_and_limit(
-          max_d, available, min_c, max_c, inf,
-        )
-        let max_v = max_r.0
-        let max_lim = max_r.1
-        let fr_w = max_r.2
-        min_sizes[i] = min_v
-        if fr_w > 0.0 {
-          fr_weights[i] = fr_w
-          sizes[i] = min_v
-          max_limits[i] = inf
-        } else {
-          let preferred = if max_v < min_v { min_v } else { max_v }
-          sizes[i] = preferred
-          max_limits[i] = if max_lim < min_v { min_v } else { max_lim }
-          stretch_auto[i] = match max_d {
-            DimAuto => true
-            _ => false
-          }
-        }
-      }
-      DimRepeat(_, _) => {
-        // Expanded earlier; treat as auto when encountered.
-        min_sizes[i] = min_c
-        sizes[i] = max_c
-        max_limits[i] = inf
-        stretch_auto[i] = true
-      }
-    }
-  }
-  { sizes, min_sizes, fr_weights, stretch_auto, max_limits, inf, }
-}
-
-///|
-fn resolve_intrinsic_track_sizes(
-  state : GridTrackSizingState,
-  input : GridTrackSizingAlgorithmInput,
-) -> Unit {
-  let min_contrib = input.min_contribution
-  let max_contrib = input.max_content_contribution
-  let sizes = state.sizes
-  let min_sizes = state.min_sizes
-  let fr_weights = state.fr_weights
-  let max_limits = state.max_limits
-  let inf = state.inf
-  let count = sizes.length()
-  let mut flex_fraction = 0.0
-  for i in 0..<count {
-    let weight = fr_weights[i]
-    if weight > 0.0 {
-      let max_c = if i < max_contrib.length() { max_contrib[i] } else { 0.0 }
-      let ratio = max_c / weight
-      if ratio > flex_fraction {
-        flex_fraction = ratio
-      }
-    }
-  }
-  if flex_fraction > 0.0 {
-    for i in 0..<count {
-      let weight = fr_weights[i]
-      if weight > 0.0 {
-        let flex_size = flex_fraction * weight
-        sizes[i] = if flex_size < min_sizes[i] {
-          min_sizes[i]
-        } else {
-          flex_size
-        }
-        min_sizes[i] = if i < min_contrib.length() {
-          min_contrib[i]
-        } else {
-          0.0
-        }
-        max_limits[i] = inf
-      }
-    }
-  }
-}
-
-///|
-fn grid_track_used_size(state : GridTrackSizingState, gap : Double) -> Double {
-  let sizes = state.sizes
-  let mut used = 0.0
-  for size in sizes {
-    used = used + size
-  }
-  let count = sizes.length()
-  if count > 1 {
-    used + gap * (count - 1).to_double()
-  } else {
-    used
-  }
-}
-
-///|
-fn shrink_tracks_to_minimum(
-  state : GridTrackSizingState,
-  available : Double,
-  gap : Double,
-) -> Unit {
-  let sizes = state.sizes
-  let min_sizes = state.min_sizes
-  let used = grid_track_used_size(state, gap)
-  if used <= available {
-    return
-  }
-  let eps = 0.000001
-  let mut over = used - available
-  let mut shrinkable : Array[Int32] = []
-  for i in 0..<sizes.length() {
-    if sizes[i] > min_sizes[i] + eps {
-      shrinkable.push(i)
-    }
-  }
-  while over > eps && shrinkable.length() > 0 {
-    let per_track = over / shrinkable.length().to_double()
-    let mut shrunk = 0.0
-    let next : Array[Int32] = []
-    for idx in shrinkable {
-      let can_shrink = sizes[idx] - min_sizes[idx]
-      let shrink = if can_shrink < per_track { can_shrink } else { per_track }
-      if shrink > 0.0 {
-        sizes[idx] = sizes[idx] - shrink
-        shrunk = shrunk + shrink
-      }
-      if sizes[idx] > min_sizes[idx] + eps {
-        next.push(idx)
-      }
-    }
-    if shrunk <= 0.0 {
-      break
-    }
-    over = over - shrunk
-    shrinkable = next
-  }
-}
-
-///|
-fn expand_flexible_tracks(
-  state : GridTrackSizingState,
-  available : Double,
-  gap : Double,
-) -> Bool {
-  let sizes = state.sizes
-  let min_sizes = state.min_sizes
-  let fr_weights = state.fr_weights
-  let mut sum_fr = 0.0
-  for weight in fr_weights {
-    sum_fr = sum_fr + weight
-  }
-  if sum_fr <= 0.0 {
-    return false
-  }
-  let mut fixed_used = 0.0
-  for i in 0..<sizes.length() {
-    if fr_weights[i] <= 0.0 {
-      fixed_used = fixed_used + sizes[i]
-    }
-  }
-  let gap_count = if sizes.length() > 1 { sizes.length() - 1 } else { 0 }
-  let gap_total = gap * gap_count.to_double()
-  let mut remaining_for_fr = @util.max_double(
-    available - fixed_used - gap_total,
-    0.0,
+/// 网格项的网格区域尺寸（缓存起来，一轮尺寸算法里不变）
+fn[C] GridIntrinsicSizer::grid_area_size(
+  self : GridIntrinsicSizer[C],
+  item : GridItem,
+  axis_tracks : Array[GridTrack],
+  other_axis_tracks : Array[GridTrack],
+) -> Size[Double?] {
+  item.grid_area_size_cached(
+    self.axis,
+    axis_tracks,
+    other_axis_tracks,
+    self.inner_node_size,
+    self.get_track_size_estimate,
   )
-  let mut unresolved : Array[Int32] = []
-  for i in 0..<sizes.length() {
-    if fr_weights[i] > 0.0 {
-      unresolved.push(i)
-      sizes[i] = min_sizes[i]
-    }
-  }
-  while unresolved.length() > 0 {
-    let mut unresolved_sum = 0.0
-    for idx in unresolved {
-      unresolved_sum = unresolved_sum + fr_weights[idx]
-    }
-    let denom = if unresolved_sum < 1.0 { 1.0 } else { unresolved_sum }
-    let flex_fraction = remaining_for_fr / denom
-    let mut froze_any = false
-    let next_unresolved : Array[Int32] = []
-    for idx in unresolved {
-      let proposed = flex_fraction * fr_weights[idx]
-      if proposed + 0.000001 < min_sizes[idx] {
-        sizes[idx] = min_sizes[idx]
-        remaining_for_fr = @util.max_double(
-          remaining_for_fr - min_sizes[idx],
-          0.0,
-        )
-        froze_any = true
-      } else {
-        next_unresolved.push(idx)
-      }
-    }
-    if !froze_any {
-      let total_fr_space = if unresolved_sum < 1.0 {
-        remaining_for_fr * unresolved_sum
-      } else {
-        remaining_for_fr
-      }
-      if is_near_int(total_fr_space) {
-        let total_int = total_fr_space.floor().to_int()
-        let raw_bases : Array[Int32] = []
-        let raw_fracs : Array[Double] = []
-        let mut sum_bases = 0
-        for idx in unresolved {
-          let raw = flex_fraction * fr_weights[idx]
-          let base = raw.floor().to_int()
-          raw_bases.push(base)
-          raw_fracs.push(raw - base.to_double())
-          sum_bases = sum_bases + base
-        }
-        let mut remainder = total_int - sum_bases
-        while remainder > 0 {
-          let mut best_j = 0
-          let mut best_frac = -1.0
-          for j in 0..<raw_fracs.length() {
-            if raw_fracs[j] > best_frac {
-              best_frac = raw_fracs[j]
-              best_j = j
-            }
-          }
-          raw_bases[best_j] = raw_bases[best_j] + 1
-          raw_fracs[best_j] = -1.0
-          remainder = remainder - 1
-        }
-        for j in 0..<unresolved.length() {
-          sizes[unresolved[j]] = raw_bases[j].to_double()
-        }
-      } else {
-        for idx in unresolved {
-          sizes[idx] = flex_fraction * fr_weights[idx]
-        }
-      }
-      break
-    }
-    unresolved = next_unresolved
-  }
-  true
 }
 
 ///|
-fn distribute_space_up_to_growth_limits(
-  state : GridTrackSizingState,
-  free : Double,
-) -> Unit {
-  let sizes = state.sizes
-  let max_limits = state.max_limits
-  let mut remaining = free
-  let mut growable : Array[Int32] = []
-  for i in 0..<sizes.length() {
-    if max_limits[i] < state.inf && sizes[i] + 0.000001 < max_limits[i] {
-      growable.push(i)
-    }
-  }
-  while remaining > 0.000001 && growable.length() > 0 {
-    let extra = remaining / growable.length().to_double()
-    let mut used_extra = 0.0
-    let next : Array[Int32] = []
-    for idx in growable {
-      let cap = max_limits[idx] - sizes[idx]
-      let increase = if cap < extra { cap } else { extra }
-      if increase > 0.0 {
-        sizes[idx] = sizes[idx] + increase
-        used_extra = used_extra + increase
-      }
-      if sizes[idx] + 0.000001 < max_limits[idx] {
-        next.push(idx)
-      }
-    }
-    if used_extra <= 0.0 {
-      break
-    }
-    remaining = remaining - used_extra
-    growable = next
-  }
+fn[C] GridIntrinsicSizer::min_content_contribution(
+  self : GridIntrinsicSizer[C],
+  item : GridItem,
+  axis_tracks : Array[GridTrack],
+  other_axis_tracks : Array[GridTrack],
+) -> Double raise ChicleError {
+  let grid_area_size = self.grid_area_size(item, axis_tracks, other_axis_tracks)
+  let margin_axis_sums = item.margins_axis_sums_with_baseline_shims(
+    grid_area_size.width,
+  )
+  let contribution = item.min_content_contribution_cached(
+    self.view,
+    self.axis,
+    grid_area_size,
+  )
+  contribution + grid_size_get_value(margin_axis_sums, self.axis)
 }
 
 ///|
-fn maximize_tracks(
-  state : GridTrackSizingState,
-  available : Double,
-  gap : Double,
-) -> Unit {
-  let used = grid_track_used_size(state, gap)
-  let free = available - used
-  if free <= 0.0 {
+fn[C] GridIntrinsicSizer::max_content_contribution(
+  self : GridIntrinsicSizer[C],
+  item : GridItem,
+  axis_tracks : Array[GridTrack],
+  other_axis_tracks : Array[GridTrack],
+) -> Double raise ChicleError {
+  let grid_area_size = self.grid_area_size(item, axis_tracks, other_axis_tracks)
+  let margin_axis_sums = item.margins_axis_sums_with_baseline_shims(
+    grid_area_size.width,
+  )
+  let contribution = item.max_content_contribution_cached(
+    self.view,
+    self.axis,
+    grid_area_size,
+  )
+  contribution + grid_size_get_value(margin_axis_sums, self.axis)
+}
+
+///|
+fn[C] GridIntrinsicSizer::minimum_contribution(
+  self : GridIntrinsicSizer[C],
+  item : GridItem,
+  axis_tracks : Array[GridTrack],
+  other_axis_tracks : Array[GridTrack],
+) -> Double raise ChicleError {
+  let grid_area_size = self.grid_area_size(item, axis_tracks, other_axis_tracks)
+  let margin_axis_sums = item.margins_axis_sums_with_baseline_shims(
+    grid_area_size.width,
+  )
+  let contribution = item.minimum_contribution_cached(
+    self.view,
+    self.axis,
+    axis_tracks,
+    grid_area_size,
+    self.inner_node_size,
+  )
+  contribution + grid_size_get_value(margin_axis_sums, self.axis)
+}
+
+///|
+/// 轨道尺寸算法（https://www.w3.org/TR/css-grid-1/#layout-algorithm，Taffy
+/// `compute/grid/track_sizing.rs`）。间距当作固定尺寸的轨道一起算。
+/// `get_track_size_estimate` 给出另一条轴上每条轨道的估计尺寸
+fn[C] grid_track_sizing_algorithm(
+  view : ChicleView[C],
+  axis : AbstractAxis,
+  axis_min_size : Double?,
+  axis_max_size : Double?,
+  axis_alignment : AlignContent,
+  other_axis_alignment : AlignContent,
+  available_grid_space : Size[AvailableSpace],
+  inner_node_size : Size[Double?],
+  axis_tracks : Array[GridTrack],
+  other_axis_tracks : Array[GridTrack],
+  items : Array[GridItem],
+  get_track_size_estimate : (GridTrack, Double?) -> Double?,
+  has_baseline_aligned_item : Bool,
+) -> Unit raise ChicleError {
+  // 11.4 初始化每条轨道的基础尺寸和增长上限；百分比按容器内容盒尺寸算，没有就按
+  // 最小尺寸算
+  let axis_inner_node_size = grid_size_get(inner_node_size, axis)
+  let percentage_basis = match axis_inner_node_size {
+    Some(size) => Some(size)
+    None => axis_min_size
+  }
+  grid_initialize_track_sizes(axis_tracks, percentage_basis)
+  // `fit-content()` 的上限按容器内容盒尺寸解析，这一轮里不再变
+  for track in axis_tracks {
+    track.resolve_fit_content_limit(axis_inner_node_size)
+  }
+
+  // 11.5.1 基线对齐的网格项垫一段，让它们的内容尺寸贡献算上基线对齐
+  if has_baseline_aligned_item {
+    grid_resolve_item_baselines(view, axis, items, inner_node_size)
+  }
+
+  // 每条轨道的最小尺寸函数都是定值、基础尺寸又等于增长上限时尺寸已经定了，后面
+  // 不用算。最小尺寸函数是固有尺寸的轨道还可能长过定值的增长上限
+  // （比如 `minmax(auto, 0px)`），不能跳过
+  let mut all_final = true
+  for track in axis_tracks {
+    if !(track.base_size == track.growth_limit &&
+      grid_min_has_definite_value(
+        track.min_track_sizing_function,
+        percentage_basis,
+      )) {
+      all_final = false
+    }
+  }
+  if all_final {
     return
   }
-  distribute_space_up_to_growth_limits(state, free)
-}
 
-///|
-fn stretch_auto_tracks(
-  state : GridTrackSizingState,
-  available : Double,
-  gap : Double,
-) -> Unit {
-  let used = grid_track_used_size(state, gap)
-  let free = available - used
-  if free <= 0.0 {
-    return
-  }
-  let sizes = state.sizes
-  let stretch_auto = state.stretch_auto
-  let stretchable : Array[Int32] = []
-  for i in 0..<sizes.length() {
-    if stretch_auto[i] {
-      stretchable.push(i)
+  // 量网格项时另一条轴的估计尺寸里，对齐方式分给每个间距的尺寸
+  let gutter_alignment_adjustment = grid_compute_alignment_gutter_adjustment(
+    other_axis_alignment,
+    grid_size_get(inner_node_size, axis.grid_other()),
+    get_track_size_estimate,
+    other_axis_tracks,
+  )
+  let other_len = other_axis_tracks.length()
+  if other_len > 3 {
+    // 偶数下标是间距，第一个（0 号）是网格最前面的线，不算
+    let mut i = 2
+    while i < other_len {
+      other_axis_tracks[i].content_alignment_adjustment = gutter_alignment_adjustment
+      i += 2
     }
   }
-  if stretchable.length() == 0 {
-    return
+
+  // 11.5 按内容定轨道尺寸
+  grid_resolve_intrinsic_track_sizes(
+    view,
+    axis,
+    axis_tracks,
+    other_axis_tracks,
+    items,
+    grid_available_get(available_grid_space, axis),
+    inner_node_size,
+    get_track_size_estimate,
+  )
+  // 11.6 把空闲空间分给增长上限有限的轨道，最多到上限
+  grid_maximise_tracks(
+    axis_tracks,
+    grid_available_get(available_grid_space, axis),
+  )
+
+  // 后面两步（展开弹性轨道、拉伸 auto 轨道）只应该用容器自己的尺寸多出来的空间
+  // （样式里的尺寸，或者父节点拉伸给的），不是随便什么可用空间。所以容器内容盒
+  // 尺寸不确定时，确定的可用空间按最大内容宽度算。块轴上的最小内容约束也按最大
+  // 内容宽度算：网格容器的最小内容高度就是它的最大内容高度
+  let axis_available_space_for_expansion = match axis_inner_node_size {
+    Some(size) => @geometry.AvailDefinite(size)
+    None =>
+      match grid_available_get(available_grid_space, axis) {
+        AvailMinContent if axis is Inline => @geometry.AvailMinContent
+        _ => @geometry.AvailMaxContent
+      }
   }
-  let extra = free / stretchable.length().to_double()
-  for idx in stretchable {
-    sizes[idx] = sizes[idx] + extra
+  // 11.7 展开弹性轨道：在不超出可用空间的前提下给每 fr 最大的尺寸
+  grid_expand_flexible_tracks(
+    view, axis, axis_tracks, other_axis_tracks, items, axis_min_size, axis_max_size,
+    axis_available_space_for_expansion, inner_node_size, get_track_size_estimate,
+  )
+  // 11.8 拉伸 auto 轨道：最大尺寸函数是 auto 的轨道平分剩下的、确定的空闲空间
+  if axis_alignment is AlignStretch {
+    grid_stretch_auto_tracks(
+      axis_tracks, axis_min_size, axis_available_space_for_expansion,
+    )
   }
 }
 
 ///|
-fn clamp_grid_tracks_to_minimum(state : GridTrackSizingState) -> Unit {
-  let sizes = state.sizes
-  let min_sizes = state.min_sizes
-  for i in 0..<sizes.length() {
-    sizes[i] = clamp_track_size(sizes[i], min_sizes[i], state.inf)
+fn grid_available_get(
+  size : Size[AvailableSpace],
+  axis : AbstractAxis,
+) -> AvailableSpace {
+  match axis {
+    Inline => size.width
+    Block => size.height
   }
 }
 
 ///|
-fn track_sizing_algorithm(
-  input : GridTrackSizingAlgorithmInput,
-) -> GridTrackSizingAlgorithmOutput {
-  let state = initialize_track_sizes(input)
-  let sizes = state.sizes
-
-  // Intrinsic sizing for flexible tracks: derive a flex fraction from content contributions.
-  // This matches chicle 0.5 behavior for `fr` tracks under indefinite available space.
-  if !input.expand_to_fill {
-    resolve_intrinsic_track_sizes(state, input)
+/// 11.4 初始化轨道：最小尺寸函数是定值时基础尺寸就是它，否则是 0；最大尺寸函数是
+/// 定值时增长上限就是它，否则（固有尺寸、弹性）是无穷大。增长上限不小于基础尺寸
+fn grid_initialize_track_sizes(
+  axis_tracks : Array[GridTrack],
+  axis_inner_node_size : Double?,
+) -> Unit {
+  for track in axis_tracks {
+    track.base_size = track.min_track_sizing_function
+      .definite_value(axis_inner_node_size)
+      .unwrap_or(0.0)
+    track.growth_limit = track.max_track_sizing_function
+      .definite_value(axis_inner_node_size)
+      .unwrap_or(grid_infinity())
+    if track.growth_limit < track.base_size {
+      track.growth_limit = track.base_size
+    }
   }
+}
 
-  // Shrink tracks down to their min-content contributions if the sum of preferred sizes overflows.
-  shrink_tracks_to_minimum(state, input.available, input.gap)
-
-  // Distribute any remaining free space (only when the grid container has a definite size).
-  if input.expand_to_fill {
-    maximize_tracks(state, input.available, input.gap)
-    if expand_flexible_tracks(state, input.available, input.gap) {
-      ()
+///|
+/// 11.5.1 按基线对齐的网格项：量出它们的基线，同一行里最大的基线减去自己的，垫在
+/// 上外边距上（`baseline_shim`），这样算行高时它们就是对齐的
+fn[C] grid_resolve_item_baselines(
+  view : ChicleView[C],
+  axis : AbstractAxis,
+  items : Array[GridItem],
+  inner_node_size : Size[Double?],
+) -> Unit raise ChicleError {
+  let other_axis = axis.grid_other()
+  // 按另一条轴上的起点排好，同一行（列）的挨在一起
+  let count = items.length()
+  let order : Array[Int32] = []
+  for i in 0..<count {
+    order.push(i)
+  }
+  order.sort_by(fn(a, b) {
+    let by_line = items[a].placement(other_axis).start.compare(
+      items[b].placement(other_axis).start,
+    )
+    if by_line != 0 {
+      by_line
     } else {
-      ()
+      a.compare(b)
     }
-    stretch_auto_tracks(state, input.available, input.gap)
+  })
+  let min_content : Size[AvailableSpace] = Size(
+    width=@geometry.AvailMinContent,
+    height=@geometry.AvailMinContent,
+  )
+  let mut start = 0
+  while start < count {
+    let current_row = items[order[start]].placement(other_axis).start
+    let mut end = start
+    while end < count &&
+          items[order[end]].placement(other_axis).start == current_row {
+      end += 1
+    }
+    // 这一行里参加基线对齐的不到两个时，基线对齐等于什么都没做
+    let baseline_item_count = grid_count_baseline_items(
+      items, order, start, end,
+    )
+    if baseline_item_count > 1 {
+      for k in start..<end {
+        let item = items[order[k]]
+        if !item.participates_in_baseline_alignment() {
+          continue
+        }
+        // 和 Taffy 一样完整布局一遍（`perform_child_layout`），高度和基线取这次的返回值：
+        // 命中缓存时节点上存的布局和基线可能是别的请求留下的
+        let output = view.compute_child_layout(
+          item.node,
+          {
+            ..layout_input_for_perform_layout(
+              Size(width=None, height=None),
+              min_content,
+            ),
+            parent_size: inner_node_size,
+          },
+          false,
+        )
+        let height = output.size.height
+        let measured = output.first_baselines.y.unwrap_or(height)
+        // 滚动容器的基线夹在它的边框盒里 https://github.com/w3c/csswg-drafts/issues/7660
+        let baseline = if grid_overflow_is_scroll_container(
+            item.style.overflow.y,
+          ) {
+          grid_num_clamp(measured, Some(0.0), Some(height))
+        } else {
+          measured
+        }
+        item.baseline = Some(
+          baseline +
+          grid_resolve_dim(item.style.margin.top, inner_node_size.width).unwrap_or(
+            0.0,
+          ),
+        )
+      }
+      let mut row_max_baseline = 0.0
+      for k in start..<end {
+        let item = items[order[k]]
+        if item.participates_in_baseline_alignment() {
+          row_max_baseline = @util.max_double(
+            row_max_baseline,
+            item.baseline.unwrap_or(0.0),
+          )
+        }
+      }
+      for k in start..<end {
+        let item = items[order[k]]
+        if item.participates_in_baseline_alignment() {
+          item.baseline_shim = row_max_baseline - item.baseline.unwrap_or(0.0)
+          // 垫片算进已知尺寸里，得重算
+          item.known_dimensions_cache = None
+        }
+      }
+    }
+    start = end
   }
+}
 
-  // Ensure no track is below its min size.
-  clamp_grid_tracks_to_minimum(state)
-  { sizes, }
+///|
+fn grid_count_baseline_items(
+  items : Array[GridItem],
+  order : Array[Int32],
+  start : Int32,
+  end : Int32,
+) -> Int32 {
+  let mut count = 0
+  for k in start..<end {
+    if items[order[k]].participates_in_baseline_alignment() {
+      count += 1
+    }
+  }
+  count
+}
+
+///|
+/// 量另一条轴的内容尺寸时，如果容器在这一条轴上的尺寸和网格项的尺寸都是确定的，
+/// `align-content` / `justify-content` 会把空闲空间分到间距里，分给每个间距的
+/// 尺寸加在网格项估计的网格区域尺寸上（Taffy `compute_alignment_gutter_adjustment`）
+fn grid_compute_alignment_gutter_adjustment(
+  alignment : AlignContent,
+  axis_inner_node_size : Double?,
+  get_track_size_estimate : (GridTrack, Double?) -> Double?,
+  tracks : Array[GridTrack],
+) -> Double {
+  if tracks.length() <= 1 {
+    return 0.0
+  }
+  // 网格项从不跨最外层的两个间距，起点和终点可以按一样算
+  let outer_gutter_weight : Int32 = match alignment {
+    AlignStart | AlignFlexStart | AlignEnd | AlignFlexEnd | AlignCenter => 1
+    AlignStretch | AlignSpaceBetween => 0
+    AlignSpaceAround | AlignSpaceEvenly => 1
+  }
+  let inner_gutter_weight : Int32 = match alignment {
+    AlignFlexStart
+    | AlignStart
+    | AlignFlexEnd
+    | AlignEnd
+    | AlignCenter
+    | AlignStretch => 0
+    AlignSpaceBetween => 1
+    AlignSpaceAround => 2
+    AlignSpaceEvenly => 1
+  }
+  if inner_gutter_weight == 0 {
+    return 0.0
+  }
+  match axis_inner_node_size {
+    Some(axis_inner_node_size) => {
+      let mut track_size_sum : Double? = Some(0.0)
+      for track in tracks {
+        match get_track_size_estimate(track, Some(axis_inner_node_size)) {
+          Some(size) =>
+            track_size_sum = track_size_sum.map(fn(sum) { sum + size })
+          None => track_size_sum = None
+        }
+      }
+      let free_space = match track_size_sum {
+        Some(sum) => @util.max_double(axis_inner_node_size - sum, 0.0)
+        None => 0.0
+      }
+      let weighted_track_count = (tracks.length() - 3) / 2 * inner_gutter_weight +
+        2 * outer_gutter_weight
+      if weighted_track_count == 0 {
+        0.0
+      } else {
+        free_space /
+        weighted_track_count.to_double() *
+        inner_gutter_weight.to_double()
+      }
+    }
+    None => 0.0
+  }
+}
+
+///|
+/// 把网格项的位置换算成轨道向量里的下标（Taffy `resolve_item_track_indexes`）
+fn grid_resolve_item_track_indexes(
+  items : Array[GridItem],
+  column_counts : TrackCounts,
+  row_counts : TrackCounts,
+) -> Unit {
+  for item in items {
+    item.column_indexes = Line(
+      start=column_counts.track_vec_index(item.column.start),
+      end=column_counts.track_vec_index(item.column.end),
+    )
+    item.row_indexes = Line(
+      start=row_counts.track_vec_index(item.row.start),
+      end=row_counts.track_vec_index(item.row.end),
+    )
+  }
+}
+
+///|
+/// 网格项在每条轴上有没有跨到弹性轨道、固有尺寸的轨道（Taffy
+/// `determine_if_item_crosses_flexible_or_intrinsic_tracks`）
+fn grid_determine_item_track_crossings(
+  items : Array[GridItem],
+  columns : Array[GridTrack],
+  rows : Array[GridTrack],
+) -> Unit {
+  for item in items {
+    item.crosses_flexible_column = item.spans_track_matching(Inline, columns, fn(
+      track,
+    ) {
+      track.is_flexible()
+    })
+    item.crosses_intrinsic_column = item.spans_track_matching(Inline, columns, fn(
+      track,
+    ) {
+      track.has_intrinsic_sizing_function()
+    })
+    item.crosses_flexible_row = item.spans_track_matching(Block, rows, fn(
+      track,
+    ) {
+      track.is_flexible()
+    })
+    item.crosses_intrinsic_row = item.spans_track_matching(Block, rows, fn(
+      track,
+    ) {
+      track.has_intrinsic_sizing_function()
+    })
+  }
+}
+
+///|
+/// 网格项跨过的轨道里弹性轨道的弹性系数之和
+fn grid_crossed_flex_factor_sum(
+  tracks : Array[GridTrack],
+  range : (Int32, Int32),
+) -> Double {
+  let mut sum = 0.0
+  for i in range.0..<range.1 {
+    let track = tracks[i]
+    if track.is_flexible() {
+      sum += track.flex_factor()
+    }
+  }
+  sum
 }

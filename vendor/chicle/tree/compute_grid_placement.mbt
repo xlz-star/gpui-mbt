@@ -13,172 +13,281 @@
 // limitations under the License.
 
 ///|
-fn merged_placement_line(
-  placement : Line[GridPlacement],
-  legacy_start : Int32?,
-) -> Line[GridPlacement] {
-  match legacy_start {
-    Some(v) => Line(start=PlaceLine(v), end=placement.end)
-    None => placement
+/// 放置网格项，顺带确定隐式网格有多少条轨道（Taffy `compute/grid/placement.rs`，
+/// https://www.w3.org/TR/css-grid-1/#placement）。`items` 和 `placements` 都按文档顺序
+fn grid_place_grid_items(
+  cell_occupancy_matrix : CellOccupancyMatrix,
+  items : Array[GridItem],
+  placements : Array[GridItemPlacement],
+  grid_auto_flow : GridAutoFlow,
+) -> Unit {
+  let primary_axis = grid_auto_flow.primary_axis()
+  let secondary_axis = primary_axis.grid_other()
+
+  // 1. 两条轴的位置都确定的
+  for i, item in items {
+    let placement = placements[i]
+    if !(placement.horizontal.is_definite() && placement.vertical.is_definite()) {
+      continue
+    }
+    let primary_span = placement.get(primary_axis).resolve_definite_grid_lines()
+    let secondary_span = placement
+      .get(secondary_axis)
+      .resolve_definite_grid_lines()
+    grid_record_grid_placement(
+      cell_occupancy_matrix,
+      item,
+      primary_axis,
+      primary_span,
+      secondary_span,
+      CellDefinitelyPlaced,
+    )
+  }
+
+  // 2. 只有副轴的位置确定的
+  for i, item in items {
+    let placement = placements[i]
+    if !(placement.get(secondary_axis).is_definite() &&
+      !placement.get(primary_axis).is_definite()) {
+      continue
+    }
+    let spans = grid_place_definite_secondary_axis_item(
+      cell_occupancy_matrix, placement, grid_auto_flow,
+    )
+    grid_record_grid_placement(
+      cell_occupancy_matrix,
+      item,
+      primary_axis,
+      spans.0,
+      spans.1,
+      CellAutoPlaced,
+    )
+  }
+
+  // 3. 列数这时已经定了：显式网格的列，加上前面两步和网格尺寸估计补上的隐式列
+  //
+  // 4. 其余的网格项（只有主轴的位置确定，或者两条轴都不确定）
+  let primary_axis_grid_start_line = cell_occupancy_matrix
+    .track_counts(primary_axis)
+    .implicit_start_line()
+  let secondary_axis_grid_start_line = cell_occupancy_matrix
+    .track_counts(secondary_axis)
+    .implicit_start_line()
+  let grid_start_position = (
+    primary_axis_grid_start_line, secondary_axis_grid_start_line,
+  )
+  let mut grid_position = grid_start_position
+  for i, item in items {
+    let placement = placements[i]
+    if placement.get(secondary_axis).is_definite() {
+      continue
+    }
+    let spans = grid_place_indefinitely_positioned_item(
+      cell_occupancy_matrix, placement, grid_auto_flow, grid_position,
+    )
+    grid_record_grid_placement(
+      cell_occupancy_matrix,
+      item,
+      primary_axis,
+      spans.0,
+      spans.1,
+      CellAutoPlaced,
+    )
+    // dense 每放一个都从头找，会把前面的空洞填上；不然从这一个的后面接着放
+    grid_position = if grid_auto_flow.is_dense() {
+      grid_start_position
+    } else {
+      (spans.0.end, spans.1.start)
+    }
   }
 }
 
 ///|
-fn placement_span_value(span : Int32) -> Int32 {
-  if span > 0 {
-    span
+fn GridItemPlacement::get(
+  self : GridItemPlacement,
+  axis : AbsoluteAxis,
+) -> OzLine {
+  match axis {
+    Horizontal => self.horizontal
+    Vertical => self.vertical
+  }
+}
+
+///|
+/// 副轴的位置确定：从游标（dense 时从网格开头）起沿主轴找第一个放得下的位置
+fn grid_place_definite_secondary_axis_item(
+  cell_occupancy_matrix : CellOccupancyMatrix,
+  placement : GridItemPlacement,
+  auto_flow : GridAutoFlow,
+) -> (Line[Int32], Line[Int32]) {
+  let primary_axis = auto_flow.primary_axis()
+  let secondary_axis = primary_axis.grid_other()
+  let primary_axis_grid_start_line = cell_occupancy_matrix
+    .track_counts(primary_axis)
+    .implicit_start_line()
+  let secondary_axis_placement = placement
+    .get(secondary_axis)
+    .resolve_definite_grid_lines()
+  let starting_position = if auto_flow.is_dense() {
+    primary_axis_grid_start_line
   } else {
-    1
+    match
+      cell_occupancy_matrix.auto_placement_cursor(
+        primary_axis,
+        secondary_axis_placement.start,
+      ) {
+      Some(cursor) => cursor
+      None => primary_axis_grid_start_line
+    }
   }
+  let primary_axis_span = placement.get(primary_axis).indefinite_span()
+  let mut position = starting_position
+  for _ in 0..<GRID_PLACEMENT_MAX_STEPS {
+    let primary_axis_placement = grid_resolve_indefinite_span(
+      position, primary_axis_span,
+    )
+    match
+      cell_occupancy_matrix.line_area_collision_jump(
+        primary_axis, primary_axis_placement, secondary_axis_placement,
+      ) {
+      None => return (primary_axis_placement, secondary_axis_placement)
+      Some(next_position) => position = next_position
+    }
+  }
+  let fallback = grid_resolve_indefinite_span(position, primary_axis_span)
+  (fallback, secondary_axis_placement)
 }
 
 ///|
-fn axis_resolve_start_line_and_span(
-  placement : Line[GridPlacement],
-  explicit_track_count : Int32,
-) -> (Int32?, Int32) {
-  let start_line = match placement.start {
-    PlaceLine(v) => origin_zero_line(v, explicit_track_count)
-    _ => None
-  }
-  let end_line = match placement.end {
-    PlaceLine(v) => origin_zero_line(v, explicit_track_count)
-    _ => None
-  }
-  let explicit_span = match placement.start {
-    PlaceSpan(s) => Some(placement_span_value(s))
-    _ =>
-      match placement.end {
-        PlaceSpan(s) => Some(placement_span_value(s))
-        _ => None
+/// 两条轴都不确定，或者只有主轴的位置确定（Taffy `place_indefinitely_positioned_item`）
+fn grid_place_indefinitely_positioned_item(
+  cell_occupancy_matrix : CellOccupancyMatrix,
+  placement : GridItemPlacement,
+  auto_flow : GridAutoFlow,
+  grid_position : (Int32, Int32),
+) -> (Line[Int32], Line[Int32]) {
+  let primary_axis = auto_flow.primary_axis()
+  let secondary_axis = primary_axis.grid_other()
+  let primary_placement_style = placement.get(primary_axis)
+  let secondary_placement_style = placement.get(secondary_axis)
+  let secondary_span_count = secondary_placement_style.indefinite_span()
+  let has_definite_primary_axis_position = primary_placement_style.is_definite()
+  let primary_axis_grid_start_line = cell_occupancy_matrix
+    .track_counts(primary_axis)
+    .implicit_start_line()
+  let primary_axis_grid_end_line = cell_occupancy_matrix
+    .track_counts(primary_axis)
+    .implicit_end_line()
+  let secondary_axis_grid_start_line = cell_occupancy_matrix
+    .track_counts(secondary_axis)
+    .implicit_start_line()
+  let (primary_start, secondary_start) = grid_position
+  let mut secondary_idx = secondary_start
+
+  if has_definite_primary_axis_position {
+    let primary_span = primary_placement_style.resolve_definite_grid_lines()
+    // 主轴的位置固定，副轴一格一格往后找
+    secondary_idx = if auto_flow.is_dense() {
+      secondary_axis_grid_start_line
+    } else if primary_span.start < primary_start {
+      grid_advance_position(secondary_idx)
+    } else {
+      secondary_idx
+    }
+    let mut secondary_span = grid_resolve_indefinite_span(
+      secondary_idx, secondary_span_count,
+    )
+    for _ in 0..<GRID_PLACEMENT_MAX_STEPS {
+      secondary_span = grid_resolve_indefinite_span(
+        secondary_idx, secondary_span_count,
+      )
+      match
+        cell_occupancy_matrix.line_area_collision_jump(
+          secondary_axis, secondary_span, primary_span,
+        ) {
+        None => return (primary_span, secondary_span)
+        Some(next_position) => secondary_idx = next_position
       }
+    }
+    return (primary_span, secondary_span)
   }
-  match explicit_span {
-    Some(span) =>
-      match (start_line, end_line) {
-        (Some(sl), _) => (Some(sl), span)
-        (None, Some(el)) => (Some(el - span), span)
-        _ => (None, span)
+  let primary_span_count = primary_placement_style.indefinite_span()
+  // 跨过主轴上所有轨道的网格项只能放在主轴的开头，并且副轴跨过的轨道都得是空的
+  let spans_all_primary_tracks = primary_span_count >=
+    cell_occupancy_matrix.track_counts(primary_axis).len()
+  // 沿主轴找到已有轨道的尽头，再回到开头、副轴往下（或往右）挪一格
+  let mut primary_idx = primary_start
+  let mut primary_span = grid_resolve_indefinite_span(
+    primary_idx, primary_span_count,
+  )
+  let mut secondary_span = grid_resolve_indefinite_span(
+    secondary_idx, secondary_span_count,
+  )
+  for _ in 0..<GRID_PLACEMENT_MAX_STEPS {
+    primary_span = grid_resolve_indefinite_span(primary_idx, primary_span_count)
+    secondary_span = grid_resolve_indefinite_span(
+      secondary_idx, secondary_span_count,
+    )
+    let primary_out_of_bounds = primary_span.end > primary_axis_grid_end_line
+    if primary_out_of_bounds {
+      // 从起点起就放不下的话再找也放不下，交出去夹在网格范围里
+      if primary_idx == primary_axis_grid_start_line {
+        return (primary_span, secondary_span)
       }
-    None =>
-      match (start_line, end_line) {
-        (Some(sl), Some(el)) => {
-          let span = if el > sl { el - sl } else { 1 }
-          (Some(sl), span)
+      secondary_idx = grid_advance_position(secondary_idx)
+      primary_idx = primary_axis_grid_start_line
+      continue
+    }
+    if spans_all_primary_tracks {
+      match
+        cell_occupancy_matrix.occupied_track_jump(
+          secondary_axis, secondary_span,
+        ) {
+        Some(next_position) => {
+          secondary_idx = next_position
+          primary_idx = primary_axis_grid_start_line
+          continue
         }
-        (Some(sl), None) => (Some(sl), 1)
-        (None, Some(el)) => (Some(el - 1), 1)
-        _ => (None, 1)
+        None => return (primary_span, secondary_span)
       }
+    }
+    match
+      cell_occupancy_matrix.line_area_collision_jump(
+        primary_axis, primary_span, secondary_span,
+      ) {
+      None => return (primary_span, secondary_span)
+      Some(next_position) => primary_idx = next_position
+    }
   }
+  (primary_span, secondary_span)
 }
 
 ///|
-fn axis_auto_track_list(auto_tracks : Array[Dimension]) -> Array[Dimension] {
-  if auto_tracks.length() == 0 {
-    [DimAuto]
-  } else {
-    auto_tracks
-  }
-}
+/// 找位置的循环步数的上限。位置都夹在正负一万条线以内，正常走不到这么多步，
+/// 只是保证不会死循环
+const GRID_PLACEMENT_MAX_STEPS : Int32 = 2_000_000
 
 ///|
-fn negative_auto_track_at(
-  auto_tracks : Array[Dimension],
-  offset_from_explicit : Int32,
-) -> Dimension {
-  let len = auto_tracks.length()
-  if len == 0 {
-    DimAuto
-  } else {
-    // `offset_from_explicit` is 1-based: 1 means the track adjacent to the explicit grid.
-    let m = offset_from_explicit % len
-    let idx = (len - m) % len
-    auto_tracks[idx]
-  }
-}
-
-///|
-fn axis_start_index_and_span(
-  placement : Line[GridPlacement],
-  legacy_start : Int32?,
-  explicit_track_count : Int32,
-  negative_implicit : Int32,
-) -> (Int32?, Int32) {
-  let merged = merged_placement_line(placement, legacy_start)
-  let resolved = axis_resolve_start_line_and_span(merged, explicit_track_count)
-  let start = match resolved.0 {
-    Some(sl) => Some(sl + negative_implicit)
-    None => None
-  }
-  (start, resolved.1)
-}
-
-///|
-fn child_start_indexes_and_spans(
-  child_style : Style,
-  explicit_cols : Int32,
-  explicit_rows : Int32,
-  negative_cols : Int32,
-  negative_rows : Int32,
-) -> (Int32?, Int32, Int32?, Int32) {
-  let col = axis_start_index_and_span(
-    child_style.grid_column,
-    child_style.grid_column_start,
-    explicit_cols,
-    negative_cols,
+/// 记下网格项的位置并占用那块区域（Taffy `record_grid_placement`）
+fn grid_record_grid_placement(
+  cell_occupancy_matrix : CellOccupancyMatrix,
+  item : GridItem,
+  primary_axis : AbsoluteAxis,
+  primary_span : Line[Int32],
+  secondary_span : Line[Int32],
+  placement_type : CellOccupancyState,
+) -> Unit {
+  // 夹在允许的网格范围里，免得加隐式轨道时算术溢出
+  // https://www.w3.org/TR/css-grid-1/#overlarge-grids
+  let primary_span = grid_clamp_span_to_limited_grid(primary_span)
+  let secondary_span = grid_clamp_span_to_limited_grid(secondary_span)
+  cell_occupancy_matrix.mark_area_as(
+    primary_axis, primary_span, secondary_span, placement_type,
   )
-  let row = axis_start_index_and_span(
-    child_style.grid_row,
-    child_style.grid_row_start,
-    explicit_rows,
-    negative_rows,
-  )
-  (row.0, row.1, col.0, col.1)
-}
-
-///|
-fn resolve_grid_abs_line_position(
-  lines : Array[Double],
-  line : Int32,
-) -> Double {
-  let last = lines.length() - 1
-  if last <= 0 {
-    lines[0]
-  } else {
-    let raw = if line > 0 { line - 1 } else { last + line + 1 }
-    let idx = if raw < 0 { 0 } else if raw > last { last } else { raw }
-    lines[idx]
+  let (column, row) = match primary_axis {
+    Horizontal => (primary_span, secondary_span)
+    Vertical => (secondary_span, primary_span)
   }
-}
-
-///|
-fn resolve_grid_abs_axis_containing_block(
-  placement : Line[GridPlacement],
-  lines : Array[Double],
-  padding_box_size : Double,
-) -> (Double, Double) {
-  let start_line = match placement.start {
-    PlaceLine(v) => Some(resolve_grid_abs_line_position(lines, v))
-    _ => None
-  }
-  let end_line = match placement.end {
-    PlaceLine(v) => Some(resolve_grid_abs_line_position(lines, v))
-    _ => None
-  }
-  let start_pos = match (start_line, end_line) {
-    (Some(s), _) => s
-    (None, Some(_)) => 0.0
-    (None, None) => 0.0
-  }
-  let end_pos = match (start_line, end_line) {
-    (_, Some(e)) => e
-    (Some(_), None) => padding_box_size
-    (None, None) => padding_box_size
-  }
-  if end_pos >= start_pos {
-    (start_pos, end_pos)
-  } else {
-    (end_pos, start_pos)
-  }
+  item.column = column
+  item.row = row
 }
