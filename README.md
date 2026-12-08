@@ -130,7 +130,7 @@ version = "0.1.0"
 preferred_target = "native"
 
 import {
-  "xlz-star/gpui-mbt@0.1.0",
+  "xlz-star/gpui-mbt@0.2.0",
 }
 ```
 
@@ -1774,6 +1774,272 @@ fn file_actions() -> @ui.Div {
 - 弹出框和右键菜单碰到窗口边缘时默认翻到另一侧；gpui-kit 只把它平移进窗口，要和它一样时用 `Popover::flip(false)`、`ContextMenu::fit(Snap)`。
 - 没有无障碍树，组件上的角色、标签和选中状态只是存着，没有交给系统的读屏。
 - 还没有移植的组件：Sheet、Sidebar、Notification、Dock、Resizable、Tree、Form、Input（gpui-kit 的完整输入框，这里用 `@ui.TextInput`）、日期和时间选择、Command、Pagination、Breadcrumb、Avatar、Stepper、Carousel、Chart、Color Picker、Description List、Hover Card、Rating、Setting、Title Bar、Toolbar、Status Bar 等。
+
+#### 进阶：接自己的数据、自己组合
+
+上面的组件开箱即用。要接自己的数据、换掉外观或者拼出新的组件时，用下面这些接口。完整的签名见 `kit/pkg.generated.mbti`，每个组件在 `examples/kit_gallery` 里都有用法。
+
+**接自己的数据**。列表、下拉选择、表格这类有内部状态的组件，由一个状态实体加每帧构建的元素组成，数据交给委托：
+
+| 组件 | 状态实体 | 数据从哪来 | 状态实体的 `events()` |
+|---|---|---|---|
+| `List` | `ListState[D]` | 实现 `ListDelegate`。必须写 `items_count`、`render_item`（返回 `ListRow::new(ListItem::new(id).child(...))`）、`set_selected_index`；分区头尾、搜索（`perform_search`）、确认、取消、加载中、加载更多都有默认实现，按需覆盖 | `ListEvent`：`Select`、`Confirm`、`Cancel` |
+| `Select`、`Combobox` | `SelectState[V]`、`ComboboxState[V]` | `SearchableListDelegate[V]`。现成的有 `SearchableVec::new(项).delegate()` 和分组的 `SearchableGroups::new(组).delegate()`；数据放在别处时用 `SearchableListDelegate::new(items_count~, item~, position~)` 接上。每一项是 `SearchableItem::new(值, 标题)`，`with_render` 自定义这一行，`with_matches` 自定义搜索匹配，`disabled` 禁用。换一批数据用 `set_items` | `SelectEvent::Confirm(V?)`；`ComboboxEvent`：`Change`、`Confirm` |
+| `DataTable` | `TableState[D]` | 实现 `TableDelegate`。必须写 `columns_count`、`rows_count`、`column`（`Column::new(键, 标题)`，再设宽度、对齐、`sortable`、`fixed_left` 等）、`render_td`；排序、调宽、换位、右键菜单、分组表头、加载更多按需覆盖。数据变了调用 `TableState::refresh` | `TableEvent`：选中行、列、单元格，双击，列宽变化，换位，右键 |
+
+下面的例子用下拉框选产地，表格跟着筛选，点“单价”表头的图标排序：
+
+```moonbit
+///|
+/// 一行数据。
+struct Fruit {
+  name : String
+  origin : String
+  price : Int
+}
+
+///|
+let fruits : Array[Fruit] = [
+  { name: "苹果", origin: "山东", price: 7, },
+  { name: "哈密瓜", origin: "新疆", price: 4, },
+  { name: "葡萄", origin: "新疆", price: 12, },
+  { name: "芒果", origin: "海南", price: 10, },
+  { name: "椰子", origin: "海南", price: 8, },
+]
+
+///|
+/// 表格的委托：有几列几行、每格画什么、怎么排序，都由它决定。
+struct FruitTable {
+  columns : Array[@kit.Column]
+  mut rows : Array[Fruit]
+  mut origin : String
+  mut sort : @kit.ColumnSort
+}
+
+///|
+fn FruitTable::new() -> FruitTable {
+  {
+    columns: [
+      @kit.Column::new("name", "名称").width(120.0),
+      @kit.Column::new("origin", "产地").width(100.0),
+      @kit.Column::new("price", "单价").width(100.0).text_right().sortable(),
+    ],
+    rows: fruits,
+    origin: "全部",
+    sort: Default,
+  }
+}
+
+///|
+/// 按产地筛选、按单价排序，重新算出要显示的行。
+fn FruitTable::apply(self : FruitTable) -> Unit {
+  self.rows = fruits.filter(f => {
+    self.origin == "全部" || f.origin == self.origin
+  })
+  match self.sort {
+    Ascending => self.rows.sort_by((a, b) => a.price.compare(b.price))
+    Descending => self.rows.sort_by((a, b) => b.price.compare(a.price))
+    Default => ()
+  }
+}
+
+///|
+impl @kit.TableDelegate for FruitTable with fn columns_count(self, _) {
+  self.columns.length()
+}
+
+///|
+impl @kit.TableDelegate for FruitTable with fn rows_count(self, _) {
+  self.rows.length()
+}
+
+///|
+impl @kit.TableDelegate for FruitTable with fn column(self, col, _) {
+  self.columns[col]
+}
+
+///|
+impl @kit.TableDelegate for FruitTable with fn render_td(self, row, col, _, _) {
+  let fruit = self.rows[row]
+  let text = match self.columns[col].key {
+    "name" => fruit.name
+    "origin" => fruit.origin
+    _ => "¥ \{fruit.price}"
+  }
+  @ui.div().child(text).into_any()
+}
+
+///|
+/// 点了表头的排序图标：记下排序方向（表头的图标跟着变），把行重新排好。
+impl @kit.TableDelegate for FruitTable with fn perform_sort(
+  self,
+  col,
+  sort,
+  _,
+  _,
+) {
+  self.columns[col].sort = Some(sort)
+  self.sort = sort
+  self.apply()
+}
+
+///|
+/// 上面一个下拉框选产地，下面的表格跟着筛选。
+struct Inventory {
+  origin : @ui.Entity[@kit.SelectState[String]]
+  table : @ui.Entity[@kit.TableState[FruitTable]]
+}
+
+///|
+fn Inventory::new(
+  window : @ui.Window,
+  cx : @ui.Context[Inventory],
+) -> Inventory {
+  let items = @kit.SearchableItem::of_strings([
+    "全部", "山东", "新疆", "海南",
+  ])
+  let origin = cx.new_entity(c => {
+    @kit.SelectState::new(
+      @kit.SearchableVec::new(items).delegate(),
+      Some(@kit.IndexPath::new(0)), // 一开始选中第 0 项
+      window,
+      c,
+    )
+  })
+  let table = cx.new_entity(c => @kit.TableState::new(FruitTable::new(), c))
+  // 选好产地后改委托里的数据，再让表格刷新
+  cx.subscribe(origin.read(cx.app()).events(), (this, event, cx) => {
+    let Confirm(value) = event
+    this.table.update(cx.app(), (state, table_cx) => {
+      let delegate = state.delegate()
+      delegate.origin = value.unwrap_or("全部")
+      delegate.apply()
+      state.refresh(table_cx)
+    })
+    cx.notify()
+  })
+  |> ignore
+  { origin, table, }
+}
+
+///|
+impl @ui.Render for Inventory with fn render(self, _window, _cx) {
+  let theme = @kit.Theme::global()
+  @kit.v_flex()
+  .size_full()
+  .p(16.0)
+  .gap(12.0)
+  .bg(theme.colors.background)
+  .text_color(theme.colors.foreground)
+  .text_size(@kit.rem(0.875))
+  .child(@kit.Select::new(self.origin).w(160.0))
+  .child(
+    // 表格在自己里面滚动，要给它确定的高度：这里占满剩下的空间
+    @ui.div()
+    .flex_1()
+    .min_h(0.0)
+    .child(@kit.DataTable::new(self.table).stripe(true)),
+  )
+  .into_any()
+}
+
+///|
+fn main {
+  let app = @ui.App::new()
+  app.text_system().load_system_fonts() |> ignore
+  @kit.setup(app)
+  let options = @platform.WindowOptions::new(
+    title="库存",
+    width=480.0,
+    height=360.0,
+  )
+  @platform.run(app, options, (window, app) => {
+    window.set_root(app.new_entity(cx => Inventory::new(window, cx)))
+  })
+}
+```
+
+- 委托方法拿到的 `cx` 是列表或表格自己的上下文；在外面用 `state.delegate()` 取回委托。委托是结构体，改它的 `mut` 字段就是改表格里的数据，改完调用 `refresh`。
+- `DataTable` 在自己里面滚动，必须有确定的高度；行数不够填满时，下面画空白的条纹行。
+
+**静态表格**。`Table` 按内容排，不滚动，也没有委托，用零件拼出来；`TableCell::col_span(n)` 跨列。更底层、没有样式的语义表格根是 `BaseTable`。
+
+```moonbit
+///|
+/// 按内容排的静态表格：表头、表体、表尾。
+fn invoices() -> @ui.AnyElement {
+  @kit.Table::new()
+  .small()
+  .child(
+    @kit.TableHeader::new().child(
+      @kit.TableRow::new()
+      .child(@kit.TableHead::new().child("发票"))
+      .child(@kit.TableHead::new().text_right().child("金额")),
+    ),
+  )
+  .child(
+    @kit.TableBody::new()
+    .child(
+      @kit.TableRow::new()
+      .child(@kit.TableCell::new().child("INV-001"))
+      .child(@kit.TableCell::new().text_right().child("¥ 250.00")),
+    )
+    .child(
+      @kit.TableRow::new()
+      .child(@kit.TableCell::new().child("INV-002"))
+      .child(@kit.TableCell::new().text_right().child("¥ 150.00")),
+    ),
+  )
+  .child(
+    @kit.TableFooter::new().child(
+      @kit.TableRow::new()
+      .child(@kit.TableCell::new().child("合计"))
+      .child(@kit.TableCell::new().text_right().child("¥ 400.00")),
+    ),
+  )
+  .into_any()
+}
+```
+
+**对话框**。
+
+- `Dialog::new(app).trigger(元素)` 直接放进元素树：它渲染成这个元素，点它才打开（仍然需要根层）。这时 `title`、`child` 设的内容不显示，内容用 `content` 给。
+- `open_dialog`、`open_alert_dialog` 返回 `DialogId`。`close_dialog(window)` 关最上面一层，`close_dialog_by_id(window, id)` 关指定的一层（下面埋着的也行），`close_all_dialogs(window)` 全部关掉，`has_active_dialog(window)` 查有没有打开着的。传给它们的 `build` 每帧调用一次，要便宜：输入框实体这类持久的东西在打开前建好。
+- `on_ok`、`on_cancel` 返回 `false` 时对话框保持打开，可以等异步操作完成后再关。
+- 外观完全自己画时用无样式的 `BaseDialog::new(app)`（警示对话框是 `BaseAlertDialog`）。它只管焦点陷阱、Esc 和回车、点背景关闭和回调顺序，直接放进元素树：`.popup(DialogPopup::new().child(...))` 给弹出内容（默认在窗口中央），`.backdrop(...)` 给背景。开关状态放在 `DialogHandle::new(初始是否打开)` 里，存在视图上跨帧复用：
+  - `DialogTrigger::new(元素).handle(handle)` 点击打开；
+  - `handle.open(window, app)`、`handle.close(window, app)` 在代码里开关；
+  - `on_open_change` 收到开关和原因（`DialogChangeReason`：触发元素、背景、取消、确认、代码调用）。
+
+  `DialogTitle`、`DialogDescription`、`DialogHeader`、`DialogFooter`、`DialogClose` 以及 `AlertDialog` 开头的同名零件是配套的。
+
+**虚拟列表**。`v_virtual_list(容器, handle, 高度数组, (start, end) => 元素数组)` 把容器变成纵向滚动的虚拟列表，每帧只构建看得见的项 [start, end)。`List` 和下拉列表都建在它上面。
+
+- 高度数组交出去以后不要原地修改，高度变了就换一个新数组。容器里只放项，`gap_y` 是项之间的间距。
+- `VirtualListHandle::new()` 存在视图上：`offset()`、`max_offset()` 读位置；`scroll_to(偏移)`、`scroll_to_item(下标, Top 或 Center)`、`scroll_to_bottom()` 滚动，下一帧生效。
+- `sizing=Infer` 时按内容定高，容器的 `max_h` 照常生效。
+
+**弹层与提示**。
+
+- `Popup::new(id, 触发元素).content(内容)`：没有外观的锚定弹层，内容画在最上层，不给 `content` 时只有触发元素。开关、外观、动画由调用方管，`anchor`、`offset`、`fit` 定位置。
+- 自己做的弹层要登记：打开时 `register_popup(window)`，每帧画出来时 `token.touch()`，关闭时 `token.close()`。组件库的弹层靠这份登记判断按下的位置是不是落在里层的弹层上；不登记的话，点它会把外层的弹出框、菜单关掉。
+- 外观：`popover_style(div)` 是弹出框、菜单、下拉列表共用的外观，`popover_shadow`、`raised_shadow`、`toast_shadow` 是几档阴影，`focus_ring(div, radius=...)` 是统一的焦点外观（边框染色，外面再画一圈）。
+- `dropdown_popup(id, 面板)` 把面板放到触发框下面并播入场动画，下拉框、组合框都用它；`id` 每次打开都要从头播。`menu_popup` 另外记住第一次定位时选的一侧。
+- `context_menu(元素, id, 构造菜单)` 给任意元素加右键菜单，每次打开都重新构造。
+- 提示：
+  - `with_tooltip(元素, id, 文字, window)` 只有文字。
+  - `with_tooltip_content(元素, id, Tooltip, window, placement=..., show_delay=...)` 可以显示动作绑定的快捷键（`Tooltip::new(文字).action(动作)`）、Markdown（`Tooltip::rich`）或任意元素（`Tooltip::element`）。
+  - `with_managed_tooltip` 每次显示时才构造内容。
+  - 全局延迟用 `TooltipDefaults::new().with_show_delay(毫秒).install(app)` 改，`hide_tooltip(window)` 立刻收起所有提示。
+- `ScrollableMask::vertical_wheel(scroll_handle)` 叠在横向滚动的元素上，让普通鼠标的竖向滚轮也能拨动它，应用菜单栏就是这样做的。
+
+**颜色**（写法和主题文件相同）。
+
+- `parse_color` 认 `#rgb` 到 `#rrggbbaa`、Tailwind 色名（可以带 `/不透明度`，如 `neutral-200/60`）、`white`、`black`、`transparent`；`parse_background` 另外认 `linear-gradient(...)`；`parse_theme_color` 取底色的代表色（渐变取起点色标）。
+- `hsla(h, s, l, a)`、`to_hsl(color)` 的分量都是 0 到 1；`lighten`、`darken` 把亮度乘以 `1 ± factor`；`blend(below, above)` 把 `above` 叠到 `below` 上；`mix_oklab(a, b, factor)` 同 CSS 的 `color-mix(in oklab, ...)`。
+- `highlight_matches(文字, 搜索词)` 把匹配的段落（不分大小写）用主题的高亮色画出来，自定义可搜索列表的行时用得上。
+
+**按键**。`setup` 一次登记所有组件的按键绑定；列表、下拉选择、组合框、表格的绑定也可以单独取出（`list_bindings()`、`select_bindings()`、`combobox_bindings()`、`table_bindings()`，返回 `Array[@ui.KeyBinding]`），用来查看或自己登记。
 
 ## 性能
 
