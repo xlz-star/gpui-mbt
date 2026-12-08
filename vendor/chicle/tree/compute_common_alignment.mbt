@@ -30,7 +30,13 @@ fn[C] baseline_offset_y(
   }
   let node_layout = node.unrounded_layout
   match node.style.display {
-    DisplayBlock | DisplayGrid => node_layout.size.height
+    // 块级容器有真实的基线（第一个有基线的流内子元素的）就用它，没有就取边框盒的高度
+    DisplayBlock =>
+      match node.first_baselines.x {
+        Some(baseline) => baseline
+        None => node_layout.size.height
+      }
+    DisplayGrid => node_layout.size.height
     _ =>
       if tree.children[node_id].length() == 0 {
         node_layout.size.height

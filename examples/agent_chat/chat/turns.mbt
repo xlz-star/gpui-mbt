@@ -34,12 +34,13 @@ fn duration_text(ms : Double) -> String {
 }
 
 ///|
-/// 对话区里一项的内容列：居中、最宽 `content_width`。
+/// 对话区里一项的内容列：居中、最宽 `content_width`。列表把每一项单独布局在一个
+/// 块级的根里，`self_center` 对块级子元素不起作用，居中靠自动的左右外边距。
 fn item_column() -> @ui.Div {
   @ui.div()
   .w_full()
   .max_w(content_width)
-  .self_center()
+  .mx_auto()
   .flex_col()
   .gap(16.0)
   .px(24.0)

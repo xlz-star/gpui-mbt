@@ -326,16 +326,17 @@ fn Style::layout_style(self : Style) -> LayoutStyle {
 }
 
 ///|
-/// 转成 chicle 的布局样式。
+/// 转成 chicle 的布局样式，和 GPUI 的 `LayoutStyle::to_taffy` 一一对应。
 ///
-/// 块级布局按“纵向 flex + 交叉轴拉伸”交给 chicle：chicle 的块级算法在测量
-/// 内容宽度时把可用宽度当成确定的 0，放在 flex 行里的块级元素会被压成最窄。
-/// 子元素不收缩由 `Window::request_layout` 负责；不支持外边距折叠。
+/// 块级布局直接交给 chicle 的块级算法：子元素从上往下排、占满一行，外边距折叠，
+/// `gap`、`align_items`、`justify_content` 不起作用（见 `LayoutStyle::cross_gap_ignored`
+/// 以外没有别的特殊处理）。
 fn LayoutStyle::to_chicle(self : LayoutStyle) -> @layout_style.Style {
   {
     ..@layout_style.Style::default(),
     display: match self.display {
-      Block | Flex => DisplayFlex
+      Block => DisplayBlock
+      Flex => DisplayFlex
       None => DisplayNone
     },
     position: match self.position {
@@ -372,8 +373,9 @@ fn LayoutStyle::to_chicle(self : LayoutStyle) -> @layout_style.Style {
         SpaceEvenly => AlignSpaceEvenly
       }
     }),
-    // 不换行的 flex 容器只有主轴间距起作用；交叉轴间距交给 chicle 会被
-    // 错算进内容尺寸（纵向容器带内边距时宽度会多出列间距），所以置 0
+    // 不换行的 flex 容器只有主轴间距起作用。Taffy 不计交叉轴上的间距，chicle 的
+    // flex 会把它算进内容尺寸（横排两行 20 高的子项、`gap: 6`，容器高 26 而不是
+    // 20），所以置 0。块级布局不看间距
     gap: {
       width: DimLength(
         if self.cross_gap_ignored(Column) {
@@ -390,7 +392,7 @@ fn LayoutStyle::to_chicle(self : LayoutStyle) -> @layout_style.Style {
         },
       ),
     },
-    flex_direction: match self.main_axis() {
+    flex_direction: match self.flex_direction {
       Row => FlexRow
       RowReverse => FlexRowReverse
       Column => FlexColumn
@@ -408,20 +410,11 @@ fn LayoutStyle::to_chicle(self : LayoutStyle) -> @layout_style.Style {
 }
 
 ///|
-/// 实际的主轴方向：块级布局按纵向排列。
-fn LayoutStyle::main_axis(self : LayoutStyle) -> FlexDirection {
-  match self.display {
-    Block => Column
-    _ => self.flex_direction
-  }
-}
-
-///|
-/// 主轴为 `direction` 的不换行容器，交叉轴上的间距没有作用。
+/// 不换行的 flex 容器，交叉轴（`direction` 是它的主轴）上的间距没有作用。
 fn LayoutStyle::cross_gap_ignored(
   self : LayoutStyle,
   direction : FlexDirection,
 ) -> Bool {
   !self.flex_wrap &&
-  self.main_axis().is_horizontal() == direction.is_horizontal()
+  self.flex_direction.is_horizontal() == direction.is_horizontal()
 }

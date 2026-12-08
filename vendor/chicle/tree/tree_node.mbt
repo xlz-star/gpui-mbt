@@ -45,6 +45,7 @@ fn[C] NodeData::new(style : Style, context : C?) -> NodeData {
     effective_margin_top_min_neg: 0.0,
     effective_margin_bottom_max_pos: 0.0,
     effective_margin_bottom_min_neg: 0.0,
+    margins_can_collapse_through: false,
     alive: true,
     dirty: true,
   }

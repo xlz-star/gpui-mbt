@@ -181,6 +181,10 @@ priv struct NodeLayoutCacheEntry {
   mut effective_margin_top_min_neg : Double
   mut effective_margin_bottom_max_pos : Double
   mut effective_margin_bottom_min_neg : Double
+  mut margins_can_collapse_through : Bool
+  /// 存这一条时子元素的外边距能不能和本节点一起折叠。块级布局的结果取决于它，
+  /// 所以也是缓存键的一部分
+  mut vertical_margins_are_collapsible : Line[Bool]
   mut is_layout_root : Bool
   /// 尺寸请求排完时节点自己的基线（从它的子树算出来的），只给尺寸缓存用
   mut baseline : Double?
@@ -280,12 +284,15 @@ struct NodeData {
   /// 恢复；节点自己再被排过就清掉，重新从子树算，见 `baseline_offset_y`
   mut cached_baseline : Double?
   cache : Cache
+  /// 块级布局报给父节点的结果：顶部、底部能和父节点、兄弟折叠的外边距，各记
+  /// 最大正值和最小负值；以及本节点能不能被折叠穿过去
   mut effective_margin_top : Double
   mut effective_margin_bottom : Double
   mut effective_margin_top_max_pos : Double
   mut effective_margin_top_min_neg : Double
   mut effective_margin_bottom_max_pos : Double
   mut effective_margin_bottom_min_neg : Double
+  mut margins_can_collapse_through : Bool
   mut alive : Bool
   mut dirty : Bool
 }

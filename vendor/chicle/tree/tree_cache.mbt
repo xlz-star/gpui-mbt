@@ -71,6 +71,7 @@ fn find_node_layout_cache(
   cache : Cache,
   known_dimensions : Size[Double?],
   available_space : Size[AvailableSpace],
+  collapsible : Line[Bool],
   run_mode : RunMode,
   is_layout_root : Bool,
 ) -> NodeLayoutCacheEntry? {
@@ -85,13 +86,19 @@ fn find_node_layout_cache(
           entry.available_space,
           known_dimensions,
           available_space,
-        ) {
+        ) &&
+        collapsible_equal(entry.vertical_margins_are_collapsible, collapsible) {
         Some(entry)
       } else {
         None
       }
     None => None
   }
+}
+
+///|
+fn collapsible_equal(a : Line[Bool], b : Line[Bool]) -> Bool {
+  a.start == b.start && a.end == b.end
 }
 
 ///|
@@ -203,6 +210,7 @@ fn find_container_measure_cache(
   cache : Cache,
   known_dimensions : Size[Double?],
   available_space : Size[AvailableSpace],
+  collapsible : Line[Bool],
 ) -> NodeLayoutCacheEntry? {
   for cached in cache.container_measure_entries {
     if cache_entry_matches(
@@ -210,7 +218,8 @@ fn find_container_measure_cache(
         cached.available_space,
         known_dimensions,
         available_space,
-      ) {
+      ) &&
+      collapsible_equal(cached.vertical_margins_are_collapsible, collapsible) {
       return Some(cached)
     }
   }

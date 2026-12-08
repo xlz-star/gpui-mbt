@@ -4,3 +4,7 @@ import {
   "xlz-star/gpui-mbt/vendor/chicle/style_helpers",
   "xlz-star/gpui-mbt/vendor/chicle/tree",
 }
+
+import {
+  "moonbitlang/core/string",
+} for "test"

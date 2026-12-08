@@ -282,6 +282,13 @@ pub fn Div::ml_auto(self : Div) -> Div {
   self.update(s => s.margin = { ..s.margin, left: Auto, })
 }
 
+///|
+/// 左右外边距自动：平分剩下的宽度。块级容器里的子元素靠它居中，`self_center` 只
+/// 对 flex 项起作用。
+pub fn Div::mx_auto(self : Div) -> Div {
+  self.update(s => s.margin = { ..s.margin, left: Auto, right: Auto, })
+}
+
 // ---- 定位 ----
 
 ///|

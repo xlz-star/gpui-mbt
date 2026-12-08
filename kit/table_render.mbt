@@ -1369,11 +1369,9 @@ impl[D : TableDelegate] @ui.Render for TableState[D] with fn render(
     }
     if rows_count == 0 {
       inner.child(
-        @ui.div()
-        .w_full()
-        .flex_1()
-        .min_h(0.0)
-        .child(self.delegate.render_empty(window, cx)),
+        // 和 gpui-kit 相同：块级的 `div().size_full()`。块级布局里 `flex_1` 不起作用，
+        // 高度靠百分比撑满表体
+        @ui.div().size_full().child(self.delegate.render_empty(window, cx)),
       )
       |> ignore
     } else if render_rows_count > 0 {

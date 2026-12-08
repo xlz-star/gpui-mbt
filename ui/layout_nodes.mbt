@@ -239,15 +239,6 @@ fn Window::request_keyed_layout(
   children : Array[LayoutId],
   key : UInt64,
 ) -> LayoutId {
-  if style.display is Block {
-    // 块级容器按纵向 flex 布局（见 `LayoutStyle::to_chicle`），子元素不能被压缩
-    for child in children {
-      let node = self.layout_state.next_nodes[child.0]
-      if node.style.flex_shrink != 0.0 {
-        node.style = { ..node.style, flex_shrink: 0.0, }
-      }
-    }
-  }
   self.push_layout_node(style.layout_style(), children, Container, key)
 }
 

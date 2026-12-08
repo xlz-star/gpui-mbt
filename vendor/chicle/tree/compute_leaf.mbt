@@ -284,4 +284,25 @@ fn[C] compute_leaf_layout(
     margin_collapse_state_from(resolved_margin.top),
     margin_collapse_state_from(resolved_margin.bottom),
   )
+  // 块级的空叶子（高度为 0，上下没有内边距和边框，不滚动）可以被外边距折叠穿过去
+  // （Taffy 的 `compute_leaf_layout`）
+  let resolved_min_height = @util.resolve_optional_dimension(
+    node.style.min_size.height,
+    available_space.height,
+  )
+  tree.nodes[node_id].margins_can_collapse_through = node.style.display
+    is DisplayBlock &&
+    node.style.position is PosRelative &&
+    !bp_is_scroll_container(node.style.overflow) &&
+    vert_non_scroll_inset == 0.0 &&
+    !(match specified_height {
+      Some(h) => h > 0.0
+      None => false
+    }) &&
+    !(match resolved_min_height {
+      Some(h) => h > 0.0
+      None => false
+    }) &&
+    border_box_size.height == 0.0 &&
+    measured.height == 0.0
 }

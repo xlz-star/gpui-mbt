@@ -13,398 +13,473 @@
 // limitations under the License.
 
 ///|
+/// 绝对定位的一根轴上的求解（Taffy 0.15.0 `compute/oof.rs` 的 `OofAxis`，从左到右、
+/// 从上到下，不含安全对齐）。坐标都相对包含块去掉边框和滚动条槽以后的那一块。
+priv struct BlockOofAxis {
+  /// 包含块在这一轴的尺寸
+  cb_size : Double
+  /// `inset`，`None` 是 auto
+  inset_start : Double?
+  inset_end : Double?
+  /// 外边距，`None` 是 auto
+  margin_start : Double?
+  margin_end : Double?
+  /// 静态位置这条线的起点和终点
+  sp_start : Double
+  sp_end : Double
+  /// 盒子贴静态位置的哪一边：0 起点，1 居中，2 终点
+  sp_edge : Int32
+  /// 自身对齐：0 normal，1 stretch，2 起点，3 居中，4 终点
+  alignment : Int32
+  is_inline : Bool
+  is_scroll_axis : Bool
+}
+
+///|
+/// 修改后的包含块：两边的 `inset` 都给了就是两边之间；只给一边时另一边到包含块的边；
+/// 都没给时按静态位置和它的对齐定。
+fn BlockOofAxis::imcb(self : BlockOofAxis) -> (Double, Double) {
+  let mut start = 0.0
+  let mut end = self.cb_size
+  // 两边的 inset 互相矛盾时让哪一边
+  let weaker_is_start = match (self.inset_start, self.inset_end) {
+    (Some(s), Some(e)) => {
+      start = s
+      end = self.cb_size - e
+      false
+    }
+    (Some(s), None) => {
+      start = s
+      false
+    }
+    (None, Some(e)) => {
+      end = self.cb_size - e
+      true
+    }
+    (None, None) => {
+      match self.sp_edge {
+        0 => start = self.sp_start
+        2 => end = self.sp_end
+        _ => {
+          let center = (self.sp_start + self.sp_end) / 2.0
+          if @util.abs_double(center) <= @util.abs_double(self.cb_size - center) {
+            start = 0.0
+            end = 2.0 * center
+          } else {
+            start = self.cb_size - 2.0 * (self.cb_size - center)
+            end = self.cb_size
+          }
+        }
+      }
+      false
+    }
+  }
+  if end < start {
+    if weaker_is_start {
+      start = end
+    } else {
+      end = start
+    }
+  } else {
+    ()
+  }
+  (start, end)
+}
+
+///|
+/// 撑满修改后的包含块时边框盒的尺寸：去掉不是 auto 的外边距，不小于 0。
+fn BlockOofAxis::stretch_fit_size(self : BlockOofAxis) -> Double {
+  let imcb = self.imcb()
+  @util.max_double(
+    imcb.1 -
+    imcb.0 -
+    self.margin_start.unwrap_or(0.0) -
+    self.margin_end.unwrap_or(0.0),
+    0.0,
+  )
+}
+
+///|
+/// 两边的 `inset` 都给了时，自动尺寸撑满包含块（`normal` 和 `stretch`），否则按内容。
+fn BlockOofAxis::is_stretch_sized(self : BlockOofAxis) -> Bool {
+  self.inset_start is Some(_) &&
+  self.inset_end is Some(_) &&
+  (self.alignment == 0 || self.alignment == 1)
+}
+
+///|
+/// 解析这一轴的外边距。两边的 `inset` 都给了时 auto 外边距分掉剩余空间：两个
+/// 平分（横向剩余为负时右侧吃掉负值），一个全给 auto 的那边。否则 auto 当作 0。
+fn BlockOofAxis::resolve_margins(
+  self : BlockOofAxis,
+  size : Double,
+) -> (Double, Double) {
+  let both_insets = self.inset_start is Some(_) && self.inset_end is Some(_)
+  match (self.margin_start, self.margin_end) {
+    (Some(s), Some(e)) => (s, e)
+    _ =>
+      if !both_insets {
+        (self.margin_start.unwrap_or(0.0), self.margin_end.unwrap_or(0.0))
+      } else {
+        let imcb = self.imcb()
+        let free_space = imcb.1 - imcb.0 - size
+        match (self.margin_start, self.margin_end) {
+          (Some(s), None) => (s, free_space - s)
+          (None, Some(e)) => (free_space - e, e)
+          _ =>
+            if free_space < 0.0 && self.is_inline {
+              (0.0, free_space)
+            } else {
+              (free_space / 2.0, free_space / 2.0)
+            }
+        }
+      }
+  }
+}
+
+///|
+/// 边框盒在这一轴的位置。只给了一边的 `inset` 时贴那一边；都没给时按静态位置和
+/// 它的对齐放；都给了时按自身对齐放在包含块里（`normal` 贴起点）。
+fn BlockOofAxis::position(
+  self : BlockOofAxis,
+  size : Double,
+  margin_start : Double,
+  margin_end : Double,
+) -> Double {
+  let imcb = self.imcb()
+  match (self.inset_start, self.inset_end) {
+    (None, None) => {
+      let offset = block_align_in_line(
+        self.sp_start,
+        self.sp_end,
+        size + margin_start + margin_end,
+        self.sp_edge,
+      )
+      offset + margin_start
+    }
+    (Some(_), None) => imcb.0 + margin_start
+    (None, Some(_)) => imcb.1 - size - margin_end
+    (Some(_), Some(_)) => {
+      // 有一边是 auto 外边距时，剩余空间已经分给了它，贴起点
+      if self.margin_start is None || self.margin_end is None {
+        return imcb.0 + margin_start
+      } else {
+        ()
+      }
+      let margin_box_size = size + margin_start + margin_end
+      let imcb_size = imcb.1 - imcb.0
+      let edge = if self.alignment == 3 {
+        1
+      } else if self.alignment == 4 {
+        2
+      } else {
+        0
+      }
+      let border_box_start = if margin_box_size <= imcb_size ||
+        self.alignment == 0 {
+        block_align_in_line(imcb.0, imcb.1, margin_box_size, edge)
+      } else {
+        // 装不下时也不超出包含块（滚动方向上另一头可以超出）
+        let limit_start = @util.min_double(imcb.0, 0.0)
+        // 滚动方向上另一头没有限制
+        let limit_end = if self.is_scroll_axis {
+          1.0e300
+        } else {
+          @util.max_double(imcb.1, self.cb_size)
+        }
+        if margin_box_size <= limit_end - limit_start {
+          let start = block_align_in_line(imcb.0, imcb.1, margin_box_size, edge)
+          @util.max_double(
+            @util.min_double(start, limit_end - margin_box_size),
+            limit_start,
+          )
+        } else {
+          block_align_in_line(limit_start, limit_end, margin_box_size, 0)
+        }
+      }
+      border_box_start + margin_start
+    }
+  }
+}
+
+///|
+fn block_oof_alignment(align : AlignItems) -> Int32 {
+  match align {
+    ItemsStretch => 1
+    ItemsCenter => 3
+    ItemsEnd | ItemsFlexEnd => 4
+    _ => 2
+  }
+}
+
+///|
+/// 子元素的自对应齐把盒子贴到静态位置的哪一边：居中，贴终点，其余贴起点。
+fn block_oof_static_edge(align : AlignItems) -> Int32 {
+  match align {
+    ItemsCenter => 1
+    ItemsEnd | ItemsFlexEnd => 2
+    _ => 0
+  }
+}
+
+///|
+/// 排绝对定位的子元素（Taffy 0.15.0 `compute/oof.rs` 的 `layout_oof_box`，不含表格、
+/// 替换元素和尺寸关键字）。包含块是本节点的内边距盒。
+///
+/// 两边的 `inset` 都给了时自动尺寸撑满剩下的空间，否则按内容量；按内容量时可用
+/// 空间是“修改后的包含块去掉不是 auto 的外边距”。位置由 `inset`、自动外边距、
+/// 静态位置（横向是内容盒，纵向是 `abs_static_y` 那一条线）和子元素自己的
+/// `justify_self`、`align_self` 一起定。`None` 的自对应齐当作 normal。
 fn[C] compute_block_absolute_children(
   view : ChicleView[C],
-  abs_child_ids : Array[NodeId],
-  abs_child_static_y : Array[Double],
-  padding_origin : Point[Double],
-  padding : Rect[Double],
+  node_id : NodeId,
+  abs_nodes : Array[NodeId],
+  abs_static_y : Array[Double],
+  container_outer_width : Double,
+  container_outer_height : Double,
   border : Rect[Double],
-  final_border_box_width : Double,
-  final_border_box_height : Double,
-  scrollbar_x : Double,
-  scrollbar_y : Double,
+  scrollbar_gutter : Rect[Double],
+  resolved_content_box_inset : Rect[Double],
 ) -> Unit raise ChicleError {
   let tree = view.tree
-  // Absolute children: positioned relative to the final padding box.
-  let final_padding_box_width = @util.max_double(
-    final_border_box_width - border.left - border.right - scrollbar_y,
-    0.0,
+  let area_offset = Point(
+    x=border.left + scrollbar_gutter.left,
+    y=border.top + scrollbar_gutter.top,
   )
-  let final_padding_box_height = @util.max_double(
-    final_border_box_height - border.top - border.bottom - scrollbar_x,
-    0.0,
+  let area_size = Size(
+    width=container_outer_width -
+      border.left -
+      border.right -
+      scrollbar_gutter.left -
+      scrollbar_gutter.right,
+    height=container_outer_height -
+      border.top -
+      border.bottom -
+      scrollbar_gutter.top -
+      scrollbar_gutter.bottom,
   )
-  let abs_available = Size(
-    width=@geometry.AvailDefinite(final_padding_box_width),
-    height=AvailDefinite(final_padding_box_height),
-  )
-  for i in 0..<abs_child_ids.length() {
-    let child_id = abs_child_ids[i]
-    let static_y = abs_child_static_y[i]
-    let child = match tree.nodes.get(child_id) {
-      Some(c) => c
-      None => raise InvalidNodeId(child_id)
-    }
-    let margin = child.style.margin
-    // CSS compatibility: margin percentages are resolved against the width.
-    let margin_left_auto = match margin.left {
-      DimAuto => true
-      _ => false
-    }
-    let margin_right_auto = match margin.right {
-      DimAuto => true
-      _ => false
-    }
-    let margin_top_auto = match margin.top {
-      DimAuto => true
-      _ => false
-    }
-    let margin_bottom_auto = match margin.bottom {
-      DimAuto => true
-      _ => false
-    }
-    let margin_left_fixed = @util.resolve_dimension_width_basis(
-      margin.left,
-      final_padding_box_width,
+  let node_style = tree.nodes[node_id].style
+  let is_scroll_x = node_style.overflow.x is OverflowHidden ||
+    node_style.overflow.x is OverflowScroll
+  let is_scroll_y = node_style.overflow.y is OverflowHidden ||
+    node_style.overflow.y is OverflowScroll
+  for i, child_id in abs_nodes {
+    let child = tree.nodes[child_id]
+    let style = child.style
+    let aspect_ratio = style.aspect_ratio
+    let margin = Rect(
+      left=bp_resolve(style.margin.left, Some(area_size.width)),
+      right=bp_resolve(style.margin.right, Some(area_size.width)),
+      top=bp_resolve(style.margin.top, Some(area_size.width)),
+      bottom=bp_resolve(style.margin.bottom, Some(area_size.width)),
     )
-    let margin_right_fixed = @util.resolve_dimension_width_basis(
-      margin.right,
-      final_padding_box_width,
+    let padding = bp_resolve_rect(style.padding, Some(area_size.width))
+    let child_border = bp_resolve_rect(style.border, Some(area_size.width))
+    let padding_border_sum = Size(
+      width=padding.left +
+        padding.right +
+        child_border.left +
+        child_border.right,
+      height=padding.top +
+        padding.bottom +
+        child_border.top +
+        child_border.bottom,
     )
-    let margin_top_fixed = @util.resolve_dimension_width_basis(
-      margin.top,
-      final_padding_box_width,
+    let left = bp_resolve(style.inset.left, Some(area_size.width))
+    let right = bp_resolve(style.inset.right, Some(area_size.width))
+    let top = bp_resolve(style.inset.top, Some(area_size.height))
+    let bottom = bp_resolve(style.inset.bottom, Some(area_size.height))
+    let style_size = bp_size_apply_ar(
+      Size(
+        width=bp_resolve(style.size.width, Some(area_size.width)),
+        height=bp_resolve(style.size.height, Some(area_size.height)),
+      ),
+      aspect_ratio,
     )
-    let margin_bottom_fixed = @util.resolve_dimension_width_basis(
-      margin.bottom,
-      final_padding_box_width,
+    // 没给最小尺寸时，最小就是自己的内边距加边框
+    let min_size = bp_size_max(
+      bp_size_apply_ar(
+        Size(
+          width=match bp_resolve(style.min_size.width, Some(area_size.width)) {
+            Some(w) => Some(w)
+            None => Some(padding_border_sum.width)
+          },
+          height=match
+            bp_resolve(style.min_size.height, Some(area_size.height)) {
+            Some(h) => Some(h)
+            None => Some(padding_border_sum.height)
+          },
+        ),
+        aspect_ratio,
+      ),
+      padding_border_sum,
     )
-    let inset = child.style.inset
-    let left = @util.resolve_optional_dimension(inset.left, abs_available.width)
-    let right = @util.resolve_optional_dimension(
-      inset.right,
-      abs_available.width,
+    let max_size = bp_size_apply_ar(
+      Size(
+        width=bp_resolve(style.max_size.width, Some(area_size.width)),
+        height=bp_resolve(style.max_size.height, Some(area_size.height)),
+      ),
+      aspect_ratio,
     )
-    let top = @util.resolve_optional_dimension(inset.top, abs_available.height)
-    let bottom = @util.resolve_optional_dimension(
-      inset.bottom,
-      abs_available.height,
-    )
-
-    // Compute the used size for absolutely positioned items.
-    let mut used_width = @util.resolve_optional_dimension(
-      child.style.size.width,
-      abs_available.width,
-    )
-    let mut used_height = @util.resolve_optional_dimension(
-      child.style.size.height,
-      abs_available.height,
-    )
-    let width_was_auto = match used_width {
-      Some(_) => false
-      None => true
+    let mut known_dimensions = bp_size_clamp(style_size, min_size, max_size)
+    let justify = match style.justify_self {
+      Some(a) => a
+      None => node_style.justify_items.unwrap_or(ItemsStretch)
     }
-    let height_was_auto = match used_height {
-      Some(_) => false
-      None => true
-    }
-    let mut width_from_inset = false
-    let mut height_from_inset = false
-    // If size is auto and both insets are definite, the size is determined by the inset constraints.
-    match used_width {
-      Some(_) => ()
-      None =>
-        match (left, right) {
-          (Some(l), Some(r)) =>
-            used_width = Some(
-              @util.max_double(
-                final_padding_box_width -
-                l -
-                r -
-                margin_left_fixed -
-                margin_right_fixed,
-                0.0,
-              ),
-            )
-          _ => ()
-        }
-    }
-    match used_height {
-      Some(_) => ()
-      None =>
-        match (top, bottom) {
-          (Some(t), Some(b)) =>
-            used_height = Some(
-              @util.max_double(
-                final_padding_box_height -
-                t -
-                b -
-                margin_top_fixed -
-                margin_bottom_fixed,
-                0.0,
-              ),
-            )
-          _ => ()
-        }
-    }
-    match (used_width, used_height) {
-      (Some(_), _) =>
-        if width_was_auto {
-          match (left, right) {
-            (Some(_), Some(_)) => width_from_inset = true
-            _ => ()
+    let align = style.align_self.unwrap_or(ItemsStretch)
+    let horizontal = {
+      cb_size: area_size.width,
+      inset_start: left,
+      inset_end: right,
+      margin_start: margin.left,
+      margin_end: margin.right,
+      sp_start: resolved_content_box_inset.left - area_offset.x,
+      sp_end: container_outer_width -
+      resolved_content_box_inset.right -
+      area_offset.x,
+      sp_edge: block_oof_static_edge(justify),
+      alignment: match style.justify_self {
+        Some(a) => block_oof_alignment(a)
+        None =>
+          match node_style.justify_items {
+            Some(a) => block_oof_alignment(a)
+            None => 0
           }
-        } else {
-          ()
-        }
-      _ => ()
+      },
+      is_inline: true,
+      is_scroll_axis: is_scroll_x,
     }
-    match (used_width, used_height) {
-      (_, Some(_)) =>
-        if height_was_auto {
-          match (top, bottom) {
-            (Some(_), Some(_)) => height_from_inset = true
-            _ => ()
-          }
-        } else {
-          ()
-        }
-      _ => ()
+    let vertical = {
+      cb_size: area_size.height,
+      inset_start: top,
+      inset_end: bottom,
+      margin_start: margin.top,
+      margin_end: margin.bottom,
+      sp_start: abs_static_y[i] - area_offset.y,
+      sp_end: abs_static_y[i] - area_offset.y,
+      sp_edge: block_oof_static_edge(align),
+      alignment: match style.align_self {
+        Some(a) => block_oof_alignment(a)
+        None => 0
+      },
+      is_inline: false,
+      is_scroll_axis: is_scroll_y,
     }
-    // Apply aspect ratio when only one axis is known.
-    match child.style.aspect_ratio {
-      Some(ratio) =>
-        if ratio > 0.0 {
-          match (used_width, used_height) {
-            (Some(w), None) => used_height = Some((w / ratio).round())
-            (None, Some(h)) => used_width = Some((h * ratio).round())
-            (Some(w), Some(_h)) =>
-              if width_was_auto &&
-                height_was_auto &&
-                width_from_inset &&
-                height_from_inset {
-                used_height = Some((w / ratio).round())
-              } else {
-                ()
-              }
-            _ => ()
-          }
-        }
-      None => ()
+    let stretch_fit_size = Size(
+      width=horizontal.stretch_fit_size(),
+      height=vertical.stretch_fit_size(),
+    )
+    let available_space = Size(
+      width=@geometry.AvailDefinite(
+        clamp_f(stretch_fit_size.width, min_size.width, max_size.width),
+      ),
+      height=@geometry.AvailDefinite(
+        clamp_f(stretch_fit_size.height, min_size.height, max_size.height),
+      ),
+    )
+    let stretch_width = known_dimensions.width is None &&
+      horizontal.is_stretch_sized()
+    let stretch_height = known_dimensions.height is None &&
+      vertical.is_stretch_sized()
+    // 两维都因为 stretch 撑满时不再按宽高比互相约束
+    let stretch_aspect_ratio = if stretch_width &&
+      stretch_height &&
+      horizontal.alignment == 1 &&
+      vertical.alignment == 1 {
+      None
+    } else {
+      aspect_ratio
     }
-
-    // Apply aspect ratio to min/max constraints (chicle 0.5 behavior).
-    let mut min_width = @util.resolve_optional_dimension(
-      child.style.min_size.width,
-      abs_available.width,
-    )
-    let mut min_height = @util.resolve_optional_dimension(
-      child.style.min_size.height,
-      abs_available.height,
-    )
-    let mut max_width = @util.resolve_optional_dimension(
-      child.style.max_size.width,
-      abs_available.width,
-    )
-    let mut max_height = @util.resolve_optional_dimension(
-      child.style.max_size.height,
-      abs_available.height,
-    )
-    match child.style.aspect_ratio {
-      Some(ratio) =>
-        if ratio > 0.0 {
-          match (min_width, min_height) {
-            (None, Some(h)) => min_width = Some((h * ratio).round())
-            (Some(w), None) => min_height = Some((w / ratio).round())
-            _ => ()
-          }
-          match (max_width, max_height) {
-            (None, Some(h)) => max_width = Some((h * ratio).round())
-            (Some(w), None) => max_height = Some((w / ratio).round())
-            _ => ()
-          }
-        } else {
-          ()
-        }
-      None => ()
+    if stretch_width {
+      known_dimensions = bp_size_clamp(
+        bp_size_apply_ar(
+          { ..known_dimensions, width: Some(stretch_fit_size.width), },
+          stretch_aspect_ratio,
+        ),
+        min_size,
+        max_size,
+      )
+    } else {
+      ()
     }
-
-    // First pass: determine intrinsic size under the containing block constraints, if needed.
-    let intrinsic = match (used_width, used_height) {
+    if stretch_height {
+      known_dimensions = bp_size_clamp(
+        bp_size_apply_ar(
+          { ..known_dimensions, height: Some(stretch_fit_size.height), },
+          stretch_aspect_ratio,
+        ),
+        min_size,
+        max_size,
+      )
+    } else {
+      ()
+    }
+    let final_size = match (known_dimensions.width, known_dimensions.height) {
       (Some(w), Some(h)) => Size(width=w, height=h)
       _ => {
-        view.perform_child_layout(
-          child_id,
-          Size(width=None, height=None),
-          abs_available,
-          Point::zero(),
-          false,
+        ignore(
+          view.compute_child_layout(
+            child_id,
+            {
+              run_mode: ComputeSize,
+              sizing_mode: ContentSize,
+              axis: RequestedBoth,
+              known_dimensions,
+              parent_size: Size(
+                width=Some(area_size.width),
+                height=Some(area_size.height),
+              ),
+              available_space,
+              vertical_margins_are_collapsible: Line(start=false, end=false),
+            },
+            false,
+          ),
         )
-        tree.nodes[child_id].unrounded_layout.size
+        let measured = tree.nodes[child_id].unrounded_layout.size
+        Size(
+          width=known_dimensions.width.unwrap_or(measured.width),
+          height=known_dimensions.height.unwrap_or(measured.height),
+        )
       }
     }
-    let final_width = match used_width {
-      Some(w) => w
-      None => intrinsic.width
-    }
-    let final_height = match used_height {
-      Some(h) => h
-      None => intrinsic.height
-    }
-    let mut clamped_final_width = final_width
-    let mut clamped_final_height = final_height
-    match min_width {
-      Some(m) => clamped_final_width = @util.max_double(clamped_final_width, m)
-      None => ()
-    }
-    match max_width {
-      Some(m) =>
-        if clamped_final_width > m {
-          clamped_final_width = m
-        } else {
-          ()
-        }
-      None => ()
-    }
-    match min_height {
-      Some(m) =>
-        clamped_final_height = @util.max_double(clamped_final_height, m)
-      None => ()
-    }
-    match max_height {
-      Some(m) =>
-        if clamped_final_height > m {
-          clamped_final_height = m
-        } else {
-          ()
-        }
-      None => ()
-    }
-
-    // Second pass: compute final size (may be clamped by min/max).
-    view.perform_child_layout(
+    let final_size = Size(
+      width=clamp_f(final_size.width, min_size.width, max_size.width),
+      height=clamp_f(final_size.height, min_size.height, max_size.height),
+    )
+    view.place_child(
       child_id,
-      Size(width=Some(clamped_final_width), height=Some(clamped_final_height)),
-      abs_available,
+      {
+        run_mode: PerformLayout,
+        sizing_mode: ContentSize,
+        axis: RequestedBoth,
+        known_dimensions: Size(
+          width=Some(final_size.width),
+          height=Some(final_size.height),
+        ),
+        parent_size: Size(
+          width=Some(area_size.width),
+          height=Some(area_size.height),
+        ),
+        available_space,
+        vertical_margins_are_collapsible: Line(start=false, end=false),
+      },
       Point::zero(),
       false,
     )
-    let final_size = tree.nodes[child_id].unrounded_layout.size
-    let mut final_margin_left = if margin_left_auto {
-      0.0
-    } else {
-      margin_left_fixed
-    }
-    let mut final_margin_right = if margin_right_auto {
-      0.0
-    } else {
-      margin_right_fixed
-    }
-    let mut final_margin_top = if margin_top_auto {
-      0.0
-    } else {
-      margin_top_fixed
-    }
-    let mut final_margin_bottom = if margin_bottom_auto {
-      0.0
-    } else {
-      margin_bottom_fixed
-    }
-
-    // Absolute auto margins: distribute remaining space when both inset sides are definite.
-    match (left, right) {
-      (Some(l), Some(r)) => {
-        let fixed = (if margin_left_auto { 0.0 } else { final_margin_left }) +
-          (if margin_right_auto { 0.0 } else { final_margin_right })
-        let remaining = final_padding_box_width -
-          l -
-          r -
-          final_size.width -
-          fixed
-        let auto_count = (if margin_left_auto { 1 } else { 0 }) +
-          (if margin_right_auto { 1 } else { 0 })
-        match auto_count {
-          2 =>
-            if remaining >= 0.0 {
-              final_margin_left = remaining / 2.0
-              final_margin_right = remaining / 2.0
-            } else {
-              final_margin_left = 0.0
-              final_margin_right = 0.0
-            }
-          1 =>
-            if margin_left_auto {
-              final_margin_left = remaining
-            } else {
-              final_margin_right = remaining
-            }
-          _ => ()
-        }
-      }
-      _ => ()
-    }
-    match (top, bottom) {
-      (Some(t), Some(b)) => {
-        let fixed = (if margin_top_auto { 0.0 } else { final_margin_top }) +
-          (if margin_bottom_auto { 0.0 } else { final_margin_bottom })
-        let remaining = final_padding_box_height -
-          t -
-          b -
-          final_size.height -
-          fixed
-        let auto_count = (if margin_top_auto { 1 } else { 0 }) +
-          (if margin_bottom_auto { 1 } else { 0 })
-        match auto_count {
-          2 =>
-            if remaining >= 0.0 {
-              final_margin_top = remaining / 2.0
-              final_margin_bottom = remaining / 2.0
-            } else {
-              final_margin_top = 0.0
-              final_margin_bottom = 0.0
-            }
-          1 =>
-            if margin_top_auto {
-              final_margin_top = remaining
-            } else {
-              final_margin_bottom = remaining
-            }
-          _ => ()
-        }
-      }
-      _ => ()
-    }
-    let x_in_padding = match left {
-      Some(v) => v + final_margin_left
-      None =>
-        match right {
-          Some(v) =>
-            final_padding_box_width - v - final_margin_right - final_size.width
-          None => padding.left + final_margin_left
-        }
-    }
-    let y_in_padding = match top {
-      Some(v) => v + final_margin_top
-      None =>
-        match bottom {
-          Some(v) =>
-            final_padding_box_height -
-            v -
-            final_margin_bottom -
-            final_size.height
-          None => padding.top + static_y + final_margin_top
-        }
-    }
-    view.perform_child_layout(
-      child_id,
-      Size(width=Some(final_size.width), height=Some(final_size.height)),
-      abs_available,
-      Point(
-        x=padding_origin.x + x_in_padding,
-        y=padding_origin.y + y_in_padding,
-      ),
-      false,
+    let (margin_start_x, margin_end_x) = horizontal.resolve_margins(
+      final_size.width,
     )
+    let (margin_start_y, margin_end_y) = vertical.resolve_margins(
+      final_size.height,
+    )
+    let x = horizontal.position(final_size.width, margin_start_x, margin_end_x) +
+      area_offset.x
+    let y = vertical.position(final_size.height, margin_start_y, margin_end_y) +
+      area_offset.y
+    if x != 0.0 || y != 0.0 {
+      offset_layout(tree, child_id, x, y)
+    } else {
+      ()
+    }
   }
 }

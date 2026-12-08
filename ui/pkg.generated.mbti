@@ -458,6 +458,7 @@ pub fn Div::mr(Self, Float) -> Self
 pub fn Div::ms(Self, Float, App) -> Self
 pub fn Div::mt(Self, Float) -> Self
 pub fn Div::mx(Self, Float) -> Self
+pub fn Div::mx_auto(Self) -> Self
 pub fn Div::my(Self, Float) -> Self
 pub fn Div::occlude(Self) -> Self
 pub fn Div::on_action(Self, Action, (Window, App) -> Unit) -> Self

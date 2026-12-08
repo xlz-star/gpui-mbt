@@ -521,13 +521,14 @@ fn[C] ChicleView::compute_child_layout(
     RequestedHorizontal | RequestedVertical | RequestedBoth => ()
   }
   ignore(inputs.parent_size)
-  ignore(inputs.vertical_margins_are_collapsible)
+  let collapsible = inputs.vertical_margins_are_collapsible
   match
     restore_node_layout_from_cache(
       tree,
       node_id,
       inputs.known_dimensions,
       inputs.available_space,
+      collapsible,
       run_mode,
       is_layout_root,
     ) {
@@ -546,6 +547,7 @@ fn[C] ChicleView::compute_child_layout(
         node.cache,
         inputs.known_dimensions,
         inputs.available_space,
+        collapsible,
       ) {
       Some(cached) => {
         restore_container_measure(tree, node_id, cached)
@@ -570,6 +572,8 @@ fn[C] ChicleView::compute_child_layout(
   }
   tree.set_first_baselines(node_id, Point(x=None, y=None))
   tree.nodes[node_id].cached_baseline = None
+  // 只有块级布局会报“能不能被折叠穿过去”，其余布局都是不能
+  tree.nodes[node_id].margins_can_collapse_through = false
   if run_mode is PerformHiddenLayout {
     compute_hidden_layout(tree, node_id)
   } else {
@@ -600,13 +604,7 @@ fn[C] ChicleView::compute_child_layout(
             inputs.available_space,
           )
         } else {
-          compute_block_layout(
-            self,
-            node_id,
-            inputs.known_dimensions,
-            inputs.available_space,
-            is_layout_root,
-          )
+          compute_block_layout(self, node_id, inputs, is_layout_root)
         }
       _ =>
         if tree.children[node_id].length() == 0 {
@@ -656,6 +654,7 @@ fn[C] ChicleView::compute_child_layout(
     output,
     run_mode,
     is_layout_root,
+    collapsible~,
   )
   if can_use_measure_cache {
     store_container_measure_cache(
@@ -667,6 +666,7 @@ fn[C] ChicleView::compute_child_layout(
         inputs.available_space,
         output,
         false,
+        collapsible~,
         baseline=tree.nodes[node_id].cached_baseline,
       ),
     )
@@ -836,6 +836,7 @@ fn[C] restore_node_layout_from_cache(
   node_id : NodeId,
   known_dimensions : Size[Double?],
   available_space : Size[AvailableSpace],
+  collapsible : Line[Bool],
   run_mode : RunMode,
   is_layout_root : Bool,
 ) -> LayoutOutput? {
@@ -845,6 +846,7 @@ fn[C] restore_node_layout_from_cache(
       node.cache,
       known_dimensions,
       available_space,
+      collapsible,
       run_mode,
       is_layout_root,
     ) {
@@ -857,6 +859,7 @@ fn[C] restore_node_layout_from_cache(
       tree.nodes[node_id].effective_margin_top_min_neg = entry.effective_margin_top_min_neg
       tree.nodes[node_id].effective_margin_bottom_max_pos = entry.effective_margin_bottom_max_pos
       tree.nodes[node_id].effective_margin_bottom_min_neg = entry.effective_margin_bottom_min_neg
+      tree.nodes[node_id].margins_can_collapse_through = entry.margins_can_collapse_through
       Some(entry.content)
     }
     None => None
@@ -915,6 +918,7 @@ fn[C] node_layout_cache_entry(
   available_space : Size[AvailableSpace],
   output : LayoutOutput,
   is_layout_root : Bool,
+  collapsible~ : Line[Bool],
   baseline~ : Double? = None,
 ) -> NodeLayoutCacheEntry {
   let node = tree.nodes[node_id]
@@ -929,6 +933,8 @@ fn[C] node_layout_cache_entry(
     effective_margin_top_min_neg: node.effective_margin_top_min_neg,
     effective_margin_bottom_max_pos: node.effective_margin_bottom_max_pos,
     effective_margin_bottom_min_neg: node.effective_margin_bottom_min_neg,
+    margins_can_collapse_through: node.margins_can_collapse_through,
+    vertical_margins_are_collapsible: collapsible,
     is_layout_root,
     baseline,
   }
@@ -952,6 +958,7 @@ fn[C] restore_container_measure(
   node.effective_margin_top_min_neg = entry.effective_margin_top_min_neg
   node.effective_margin_bottom_max_pos = entry.effective_margin_bottom_max_pos
   node.effective_margin_bottom_min_neg = entry.effective_margin_bottom_min_neg
+  node.margins_can_collapse_through = entry.margins_can_collapse_through
 }
 
 ///|
@@ -965,6 +972,7 @@ fn[C] save_node_layout_cache(
   output : LayoutOutput,
   run_mode : RunMode,
   is_layout_root : Bool,
+  collapsible~ : Line[Bool],
 ) -> Unit {
   if !(run_mode is PerformLayout) {
     return
@@ -982,6 +990,8 @@ fn[C] save_node_layout_cache(
       entry.effective_margin_top_min_neg = node.effective_margin_top_min_neg
       entry.effective_margin_bottom_max_pos = node.effective_margin_bottom_max_pos
       entry.effective_margin_bottom_min_neg = node.effective_margin_bottom_min_neg
+      entry.margins_can_collapse_through = node.margins_can_collapse_through
+      entry.vertical_margins_are_collapsible = collapsible
       entry.is_layout_root = is_layout_root
       entry.baseline = node.cached_baseline
     }
@@ -994,6 +1004,7 @@ fn[C] save_node_layout_cache(
           available_space,
           output,
           is_layout_root,
+          collapsible~,
           baseline=node.cached_baseline,
         ),
       )

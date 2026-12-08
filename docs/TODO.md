@@ -112,7 +112,7 @@ Windows / Linux / Web 留好接口，后续再接。
 - [x] 演示画面改成元素树（侧栏、按钮组件、统计卡片、可滚动列表、文字卡片）
 - [x] 验收：13 个布局测试覆盖横纵 flex、三层嵌套、绝对定位、缩放换算、阴影、裁剪、滚动范围与剔除、文字换行撑高、颜色继承、视图；离屏截图正确
 - 绕开的 chicle 问题（都记在代码注释里）：
-  - 块级布局测内容宽度时把可用宽度当成确定的 0，flex 行里的块级元素会被压成最窄 → 块级按“纵向 flex + 子元素不收缩”交给 chicle，因此没有外边距折叠
+  - 块级布局测内容宽度时把可用宽度当成确定的 0，flex 行里的块级元素会被压成最窄 → 原先块级按“纵向 flex + 子元素不收缩”交给 chicle、没有外边距折叠；已改成真正的块级布局，见“和 Taffy 0.15.0 对齐”
   - 纵向 flex 带内边距时，列间距被算进内容宽度 → 不换行容器只传主轴间距
   - 纵向 flex 里子项的左右 `auto` 外边距不生效（只在主轴上用 `ml_auto`）
   - `Layout.content_size` 为 0 → 滚动内容高度由子元素布局自己算
@@ -420,6 +420,15 @@ Windows / Linux / Web 留好接口，后续再接。
 - [x] 两处缓存修复：量自动最小尺寸时临时清掉主轴尺寸量出的结果不再进尺寸缓存；每个有子节点的节点都记自己的基线并随缓存存取
 - [x] 验收：随机差分测试收进 chicle（`tests/regression/cache_reuse_random_test.mbt`，1499 个种子、每个改 7 轮），带缓存的树和新建的树改前有 3 个种子不同（139、803、1013），改后全部相同；`percent_in_indefinite_parent_test.mbt` 4 个；button 改回 `size_full()` 后 37 个离屏画面、agent_chat 截图逐像素不变
 
+### 和 Taffy 0.15.0 对齐
+
+GPUI 用 Taffy 0.15.0（`gpui-pre` 0.3.15 锁定的版本和 feature 列表），关掉 Taffy 的取整、布局后自己按设备像素取整。对齐的范围是 GPUI 的 `LayoutStyle::to_taffy` 能表达的样式；内容尺寸（`content_size`）不在内：GPUI 的 `div` 按子元素的边界自己算（`div.rs:2092`），`ui` 也不读。
+
+- [x] 差分测试：`tools/taffy_conformance`（按种子生成 GPUI 能表达的随机布局树，Taffy 算期望值，逐节点比较不取整的位置和尺寸，带缩小、归类工具）；chicle 测试包 `tests/taffy_conformance` 收 300 个用例，不一致的用例记成快照，目标是空列表
+- [x] 块级：按 Taffy 的 `block.rs`、`oof.rs` 重写（外边距折叠、水平 `auto` 外边距、百分比、第一基线、绝对定位子元素的静态位置）；`ui` 的 `div()` 改用真正的块级布局，不再按“纵向 flex + 子元素不收缩”模拟。和 GPUI 一样，块级 `div` 上的 `gap`、`items_*`、`justify_*`、`self_*`、`flex_1` 不起作用；`ui` 补了 `mx_auto`
+  - kit 空表格的占位按 gpui-kit 改成 `div().size_full()`；agent_chat 的对话列由 `self_center` 改成 `mx_auto`
+  - 验收：块级对比用例 328 棵和 Taffy 逐节点相同；37 个离屏画面逐像素不变；agent_chat 三组剧本 31 张截图 30 张逐字节相同，折行的用户气泡宽 598 → 600（Taffy 的结果：块级子元素带 `max_w` 时宽度取上限，原先的 598 只有块级当 flex 时才有）；差分测试快照 214 → 168 个不一致的用例，没有新增；table_bench、frame_bench 不变或略快
+
 ### Agent 聊天（`examples/agent_chat`）
 
 agent 作为子进程运行，通过 ACP（Agent Client Protocol：标准输入输出上的 JSON-RPC 2.0，一行一条消息）对话。omp（`omp --mode acp`）和 OpenCode（`opencode acp`）原生支持 ACP；Claude Code、Codex 经 npm 上的适配器（`npx -y @agentclientprotocol/claude-agent-acp`、`@agentclientprotocol/codex-acp`）连接。每个线程可以挑一个。
@@ -584,9 +593,7 @@ P1：已完成。（@ 引用文件、/ 命令菜单、用量显示、Commit / Pu
 - 真实窗口里没测到的：拼音输入法组字（要切换系统输入法、把窗口拿到前台）；审批卡只用离屏驱动在真实 Claude Code 上验过，没有在真实窗口里点；Codex 的审批请求没碰到（模型网关不通），OpenCode 这次也没发权限请求
 - 组件库还没有移植的（gpui-kit 有）：Sheet、Sidebar、Notification、Dock、Resizable、Tree、Form、完整的 Input（代码编辑、搜索、多种输入类型）、日期和时间选择、Command、Pagination、Breadcrumb、Avatar、Stepper、Carousel、Chart、Color Picker、Description List、Hover Card、Rating、Setting、Title Bar、Toolbar、Status Bar 等
 - 框架里 GPUI 有、这里还没有的：多键序列的按键绑定（如 `cmd-k cmd-s`）、绑定来源优先级和 `Unbind`；无障碍树
-- 布局：chicle 和 Taffy 0.15.0 在随机树上的整体差异。拿随机差分测试的树（百分比 1000%–10000%，比真实界面极端）在 Taffy 里新建一遍，抽样的 20 个种子里只有约一成的节点和 Taffy 相同，改百分比前后一样，根节点尺寸就已不同（种子 139 第 6 轮 Taffy 80×75、chicle 92×69），原因没查；要先改用 0–100% 的百分比重新抽样，排除极端取值的影响。种子 817 第 2 轮改百分比后离 Taffy 更远（尺寸按 min-content / max-content 定的容器里放超过 1000% 的百分比，节点 10 宽 285 → 11669，Taffy 149）
-- 布局：chicle 仍和 Taffy 不同的百分比规则：测量叶子自己在尺寸不确定方向上的百分比仍按传下来的空间算（为了文字照旧折行）；最大尺寸仍当作百分比的基数；叶子的百分比最小 / 最大尺寸在最终排版时按容器内容尺寸算；以上只改了 flex，block 和 grid 没动
-- 布局：块级容器里没有给 inset 的绝对定位子元素，Taffy 放在静态位置（前一个兄弟之后），`ui` 放在父元素原点：块级交给 chicle 时按纵向 flex 算，chicle 的 flex 按 `justify_content` 定这个位置（`compute_flexbox_absolute.mbt`）。`Positioner` 按父元素边界定位，弹出层不受影响
+- 布局：flex、测量叶子、根布局和网格还没和 Taffy 0.15.0 对齐（正在按 Taffy 整体移植）。差分测试快照里还有 168/300 个用例不一致：根节点的外边距和 auto 宽度的拉伸、不换行 flex 的交叉轴间距（`ui/style.mbt` 因此只传主轴间距）、flex 里绝对定位子元素的尺寸、测量叶子没扣内边距、百分比没按 `parent_size` 解析（叶子自己的百分比尺寸和 min / max、最大尺寸当百分比基数）、网格的 `1fr` 轨道等
 
 暂不做（agent 聊天用不到）：多窗口、菜单、托盘；无障碍（AccessKit 平台适配）；Windows / Linux / Web 后端；完整的代码编辑器
 

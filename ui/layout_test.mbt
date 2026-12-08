@@ -1089,7 +1089,11 @@ test "img：Rgba 来源不经过解码，第一帧就画出；像素数不符时
   )
   let bad : @ui.ImageSource = Rgba(key="bad", width=6, height=3, pixels=b"\x00")
   let window = draw(
-    @ui.div().items_start().child(@ui.img(generated)).child(@ui.img(bad)),
+    @ui.div()
+    .flex_row()
+    .items_start()
+    .child(@ui.img(generated))
+    .child(@ui.img(bad)),
     app~,
   )
   let images = window.scene().images()

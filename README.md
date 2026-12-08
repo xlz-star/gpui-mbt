@@ -407,7 +407,7 @@ fn member_card(
 | 对齐 | `items_start` / `items_center` / `items_end` / `items_stretch`，`justify_start` / `justify_center` / `justify_end` / `justify_between` / `justify_around`，`self_center` |
 | 伸缩 | `flex_1`、`flex_grow`、`flex_none` |
 | 尺寸 | `w`、`h`、`size`、`w_full`、`h_full`、`size_full`、`w_relative` / `h_relative`（父元素的比例），`min_w`、`min_h`、`max_w`、`max_h` |
-| 间距 | `p`、`px`、`py`、`pt`、`pr`、`pb`、`pl`，`m`、`mx`、`my`、`mt`、`mb`、`ml_auto`，`gap`、`gap_x`、`gap_y` |
+| 间距 | `p`、`px`、`py`、`pt`、`pr`、`pb`、`pl`，`m`、`mx`、`my`、`mt`、`mb`、`ml_auto`、`mx_auto`，`gap`、`gap_x`、`gap_y` |
 | 定位 | `absolute()` 加上 `top`、`right`、`bottom`、`left`、`left_relative` / `right_relative`、`top_full` / `bottom_full`，相对父元素定位 |
 | 外观 | `bg`，`border`、`border_t` / `border_r` / `border_b` / `border_l`，`border_color`，`rounded`、`corner_radii`（超过短边一半时按一半画，给很大的值得到胶囊或正圆），`shadow_sm` / `shadow_md` / `shadow_lg`、`shadow`，`opacity` |
 | 文字（子元素继承） | `text_size`、`text_color`、`font_weight`、`font_family`、`line_height`、`italic`、`underline`、`line_through`、`truncate` |
@@ -421,6 +421,7 @@ fn member_card(
 - **flex 子项的最小尺寸默认是内容的尺寸。** 想让中间一列能缩窄、让文字截短，或者让一个子项在内部滚动，要给它加 `min_w(0.0)` 或 `min_h(0.0)`。
 - **文字在 flex 行里不会自己变窄。** 文字只在宽度已知或确定时折行（与 GPUI 相同），它的最小内容宽度就是排成一行的完整宽度。所以直接放在 `flex_row()` 里的文字、或者装着文字的容器，放不下时不折行，而是伸到外面。想让它折行，给装它的容器加 `min_w(0.0)`（外层的 flex 子项也要能缩窄）；想截短成省略号用 `truncate()`，它带裁剪，所以能缩窄。纵向容器里的文字会被拉伸到容器宽度，照常按容器宽度折行。
 - **块级容器里的子元素会占满整行。** 按钮想按内容定宽时，把它放进 `flex_row()` 的容器里。
+- **`self_center()` 只对 flex 项起作用。** 块级容器里的子元素不受 `align_self` 影响（与 Taffy 相同），`div()` 默认就是块级，`list` 的每一项也单独布局在一个块级的根里。这样的子元素带了 `max_w` 想居中时用 `mx_auto()`。
 - **文字样式会向下继承。** 在外层写一次 `text_color`，里面的文字都会用这个颜色。
 
 ### 3. 组件
@@ -1900,6 +1901,8 @@ moon info && moon fmt                               # 更新 .mbti 接口文件�
 - 容器的缓存键必须和请求完全相同。原先已知尺寸等于缓存量出来的尺寸、或者某一维的尺寸给定时，就不比较可用空间；对容器这样沿用出来的布局和重新排一遍的不一样（子节点拿到的可用空间变了），现在都重新排。测量叶子的尺寸缓存仍按 taffy 的这两条放宽：测量函数给了已知尺寸就照此返回，另一维只取决于已知尺寸，所以量出来的尺寸再当已知尺寸量一次结果不变。隐藏节点（`display: none`）的位置是相对父节点的 (0, 0)。
 - 对齐基线时读的子节点基线跟着尺寸缓存走：尺寸请求命中缓存时子树没有重排，从子节点手里的位置算出来的基线不是这一次的。回归测试有 `tree/final_layout_cache_wbtest.mbt`、`tests/regression/final_layout_cache_descendants_test.mbt` 和 `ui/layout_keyed_test.mbt`（没变的子树挪动前后的位置和命中区域）。
 - flex 子项最终布局时，测量叶子（文字）的主轴尺寸总是已知的，按最终尺寸交给测量函数（taffy 也这样做）。原先尺寸没被伸缩改变时交的是“未知”、可用空间是容器的确定宽度，文字就按容器宽量：文字只在宽度已知或确定时折行、最小内容宽度等于完整宽度，于是放不下又缩不窄的文字按容器宽折成好几行，而容器的高度还是按基准尺寸量出的那一行。回归测试是 `tests/regression/flex_final_leaf_known_main_test.mbt`。
+- 块级布局重写成 Taffy 0.15.0 的算法（`compute/block.rs`、`compute/oof.rs`，不含浮动），改了 `tree/` 下的 `compute_block.mbt`、`compute_block_absolute.mbt`、`compute_block_helpers.mbt`，`compute_leaf.mbt`、`compute_mod.mbt`、`tree_cache.mbt`、`tree_layout.mbt` 各有几行跟着改。外边距按 CSS 的规则折叠：相邻兄弟之间的，没有内边距和边框、高度自适应的父元素和它第一个、最后一个子元素的；高度为 0 的空块可以被折叠穿过去；最小高度撑起整个高度时，底部外边距留在里面。横向自动外边距平分剩余空间，百分比按父节点的内容盒算，滚动容器给滚动条留位置，`align_content` 把整叠子元素整体挪动，`gap`、`align_items`、`justify_content` 不起作用。绝对定位的子元素按 Taffy 的规则算：没给 `inset` 时在静态位置（前一个元素之后，连同它的底部外边距），两边的 `inset` 都给了才撑满。原先块级的内容宽度按 0 算、外边距不折叠、绝对定位的子元素一律贴父元素原点，`ui` 只好把块级当成“纵向 flex + 子元素不收缩”交给 chicle；现在 `div()` 直接用块级布局。缓存键里加了“子元素的外边距能不能和本节点一起折叠”（Taffy 的 `vertical_margins_are_collapsible`），块级的结果取决于它。回归测试是 `tests/regression/block_taffy_test.mbt`：321 棵树（块级放在 flex 行、纵向容器里，嵌套，折叠，百分比，滚动条，绝对定位，文字，按内容定尺寸的根……）逐个节点和 Taffy 0.15.0（关掉取整）的输出对照，`ui/block_layout_test.mbt` 是界面上看得见的几条。
+- 最终布局的缓存在原地更新时，底部外边距里能和别的元素折叠的负值没跟着更新：容器的宽度变了以后它报给父元素的折叠外边距跟着变，之后父元素重新排版、容器沿用缓存的最终布局时拿到的是旧值，下一个兄弟元素的位置就错了。回归测试是 `tests/regression/final_layout_cache_collapsed_margin_test.mbt`。
 
 **window**：改了 `macos/` 下的 `view.mbt`、`native_appkit_window.m`、`observer.mbt`、`ffi.mbt`、`native_appkit_observers.m`。
 
