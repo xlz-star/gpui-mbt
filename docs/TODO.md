@@ -433,6 +433,8 @@ GPUI 用 Taffy 0.15.0（`gpui-pre` 0.3.15 锁定的版本和 feature 列表）�
   - 代价：整树重新布局变慢，frame_bench“每帧改窗口宽度” 0.58–0.64 → 0.73–0.75 ms，table_bench 折叠面板、弹出框 1.10 → 1.18 ms，其余不变。采样显示文字测量次数没变，多出来的是 chicle 里按 Taffy 的算法多量几次子元素尺寸、多分配临时结构（`compute_child_layout` 自身、块级、`fx_determine_flex_base_size`、缓存查找）
 - [x] 网格：按 Taffy 的 `compute/grid/` 整体移植（显式和隐式网格、自动放置、轨道尺寸、宽度不确定时 `fr` 按内容伸展、对齐、绝对定位的子项），百分比按网格区域解析。合并时修了两处：按基线对齐的子项照 Taffy 做一次完整布局、取返回值里的高度和基线（原先只求尺寸、再从节点上读，命中缓存时读到别的请求留下的布局，带缓存的树和新建的树在种子 164、1008 上不同）；求内容尺寸时不看网格自己的 `size`（Taffy `grid/mod.rs:124`）
   - 验收：位置和尺寸与 Taffy 不一致的随机用例（每组 2000 个）：只含网格 1277 → 2、只含块级 79 → 24、只含 flex 102 → 47、混合 821 → 38；快照 122 → 5 个不一致的用例，没有新增；`ui` 没有网格，37 个离屏画面逐像素不变，table_bench、frame_bench 不变
+- [x] 移植后剩下的不一致（逐类缩小到最小的树，对照 Taffy 源码改）：flex 父节点给的已知尺寸不再用内边距加边框托底，只托底样式定出的尺寸；flex 里按上下限夹可用空间时只夹确定的值（`AvailableSpace::maybe_clamp`），最大内容不再变成上限；块级流内子元素的可用高度总是最大内容、宽度是去掉横向外边距的内容宽度；块级容器的第一基线取子元素布局报上来的基线（flex 容器只要第一行有子项就有）、含 `position: relative` 的偏移；块级 `align_content` 的 `space-around`、`space-evenly` 放不下时从起点排；块级里绝对定位的子元素先按宽高比补最小尺寸、再用内边距加边框托底，宽度撑满后宽高比定出了高度就不再撑高度。删掉了已经恒为 0 的相对偏移补偿
+  - 验收：快照 5 → 0 个不一致的用例（目标达成）；位置或尺寸和 Taffy 不一致的随机用例：混合种子 3、4（各 3000 个）68、76 → 1、0，种子 1 下只含块级 24 → 0、只含 flex 47 → 2、只含网格 2 → 0（各 2000 个）；改完后混合 4 x 3000、块级、flex、网格各 2 x 2000 共 2.4 万个里剩 3 个；37 个离屏画面逐像素不变，agent_chat 三组剧本 31 张截图逐字节相同
 
 ### Agent 聊天（`examples/agent_chat`）
 
@@ -598,7 +600,7 @@ P1：已完成。（@ 引用文件、/ 命令菜单、用量显示、Commit / Pu
 - 真实窗口里没测到的：拼音输入法组字（要切换系统输入法、把窗口拿到前台）；审批卡只用离屏驱动在真实 Claude Code 上验过，没有在真实窗口里点；Codex 的审批请求没碰到（模型网关不通），OpenCode 这次也没发权限请求
 - 组件库还没有移植的（gpui-kit 有）：Sheet、Sidebar、Notification、Dock、Resizable、Tree、Form、完整的 Input（代码编辑、搜索、多种输入类型）、日期和时间选择、Command、Pagination、Breadcrumb、Avatar、Stepper、Carousel、Chart、Color Picker、Description List、Hover Card、Rating、Setting、Title Bar、Toolbar、Status Bar 等
 - 框架里 GPUI 有、这里还没有的：多键序列的按键绑定（如 `cmd-k cmd-s`）、绑定来源优先级和 `Unbind`；无障碍树
-- 布局：和 Taffy 0.15.0 还剩的不一致：快照 5/300 个用例，随机用例每 2000 个里混合约 40、只含 flex 约 30–50、只含块级约 20、只含网格 1–2 个，还没归类
+- 布局：和 Taffy 0.15.0 还剩的不一致：随机用例 2.4 万个里 3 个，缩小后 5 类：块级里 flex 行中带百分比宽度、内边距、`flex_grow` 的块级包文字（高度、基线），纵向折行 flex 里带 `flex_basis` 的子项位置，网格里带百分比最小尺寸的块级
 - 布局：减少 flex、块级移植的开销，让整树重新布局回到 0.6 ms 左右（结果不变，差分测试和截图逐像素相同）
 
 暂不做（agent 聊天用不到）：多窗口、菜单、托盘；无障碍（AccessKit 平台适配）；Windows / Linux / Web 后端；完整的代码编辑器

@@ -296,21 +296,22 @@ fn[C] compute_block_absolute_children(
       ),
       aspect_ratio,
     )
-    // 没给最小尺寸时，最小就是自己的内边距加边框
+    // 最小尺寸：先按宽高比补齐没给的那一维，再用内边距加边框补上仍然没有的、并且
+    // 托底（Taffy `oof.rs`：`.maybe_apply_aspect_ratio(..).or(padding_border_sum)
+    // .maybe_max(padding_border_sum)`）
     let min_size = bp_size_max(
-      bp_size_apply_ar(
-        Size(
-          width=match bp_resolve(style.min_size.width, Some(area_size.width)) {
-            Some(w) => Some(w)
-            None => Some(padding_border_sum.width)
-          },
-          height=match
-            bp_resolve(style.min_size.height, Some(area_size.height)) {
-            Some(h) => Some(h)
-            None => Some(padding_border_sum.height)
-          },
+      bp_size_or(
+        bp_size_apply_ar(
+          Size(
+            width=bp_resolve(style.min_size.width, Some(area_size.width)),
+            height=bp_resolve(style.min_size.height, Some(area_size.height)),
+          ),
+          aspect_ratio,
         ),
-        aspect_ratio,
+        Size(
+          width=Some(padding_border_sum.width),
+          height=Some(padding_border_sum.height),
+        ),
       ),
       padding_border_sum,
     )
@@ -402,7 +403,8 @@ fn[C] compute_block_absolute_children(
     } else {
       ()
     }
-    if stretch_height {
+    // 撑满宽度时宽高比已经定出了高度，就不再撑高度（Taffy `oof.rs`）
+    if known_dimensions.height is None && stretch_height {
       known_dimensions = bp_size_clamp(
         bp_size_apply_ar(
           { ..known_dimensions, height: Some(stretch_fit_size.height), },

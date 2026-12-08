@@ -337,15 +337,23 @@ fn block_align_in_line(
 
 ///|
 /// `align_content` 把整叠子元素当作一个整体挪动的距离（Taffy 的
-/// `compute_block_align_content_offset`）：只有一个对齐对象，`space-*` 和 `stretch`
-/// 退成起点对齐或居中。
+/// `compute_block_align_content_offset`）：只有一个对齐对象，`stretch`、
+/// `space-between` 退成起点对齐；`space-around`、`space-evenly` 退成居中，而且是
+/// safe 的：放不下（剩余空间不大于 0）时从起点排（Taffy `apply_alignment_fallback`）。
+/// 直接写的 `center`、`end` 放不下时照样溢出。
 fn block_align_content_offset(
   align : AlignContent,
   free_space : Double,
 ) -> Double {
   match align {
     AlignEnd | AlignFlexEnd => free_space
-    AlignCenter | AlignSpaceAround | AlignSpaceEvenly => free_space / 2.0
+    AlignCenter => free_space / 2.0
+    AlignSpaceAround | AlignSpaceEvenly =>
+      if free_space <= 0.0 {
+        0.0
+      } else {
+        free_space / 2.0
+      }
     _ => 0.0
   }
 }

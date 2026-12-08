@@ -284,19 +284,6 @@ fn fx_avail_size_into_opts(space : Size[AvailableSpace]) -> Size[Double?] {
 }
 
 ///|
-fn fx_avail_min(space : AvailableSpace, b : Double?) -> AvailableSpace {
-  match (space, b) {
-    (@geometry.AvailDefinite(v), Some(b)) =>
-      @geometry.AvailDefinite(if v < b { v } else { b })
-    (@geometry.AvailDefinite(_), None) => space
-    (@geometry.AvailMinContent, Some(b)) => @geometry.AvailDefinite(b)
-    (@geometry.AvailMinContent, None) => @geometry.AvailMinContent
-    (@geometry.AvailMaxContent, Some(b)) => @geometry.AvailDefinite(b)
-    (@geometry.AvailMaxContent, None) => @geometry.AvailMaxContent
-  }
-}
-
-///|
 fn fx_avail_max(space : AvailableSpace, b : Double?) -> AvailableSpace {
   match (space, b) {
     (@geometry.AvailDefinite(v), Some(b)) =>
@@ -308,12 +295,17 @@ fn fx_avail_max(space : AvailableSpace, b : Double?) -> AvailableSpace {
 }
 
 ///|
+/// 按上下限夹取可用空间（Taffy `AvailableSpace::maybe_clamp`）：只夹确定的值，最小、
+/// 最大内容原样返回
 fn fx_avail_clamp(
   space : AvailableSpace,
   lo : Double?,
   hi : Double?,
 ) -> AvailableSpace {
-  fx_avail_max(fx_avail_min(space, hi), lo)
+  match space {
+    @geometry.AvailDefinite(v) => @geometry.AvailDefinite(fx_clamp(v, lo, hi))
+    _ => space
+  }
 }
 
 ///|

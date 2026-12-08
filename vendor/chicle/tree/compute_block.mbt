@@ -533,33 +533,13 @@ fn[C] block_perform_final_layout(
           item.min_size,
           item.max_size,
         )
-        // 块级子元素拿到的可用宽度是容器的内容宽度，测量叶子是内容宽度减去自己的
-        // 横向外边距（和 taffy 给它们的可用空间相同）。块级子元素和测量叶子拿到的
-        // 可用高度是容器确定的内容高度：它们的百分比和 `position: relative` 的偏移
-        // 按它算（taffy 的 parent_size）。flex、grid 子元素的见下面。
-        let height_basis = match inset_height_basis {
-          Some(h) => @geometry.AvailDefinite(h)
-          None => @geometry.AvailMaxContent
-        }
-        let is_block_container = child.style.display is DisplayBlock &&
-          tree.children[child_id].length() > 0
-        let child_available = if is_block_container {
-          Size(
-            width=@geometry.AvailDefinite(container_inner_width),
-            height=height_basis,
-          )
-        } else if tree.children[child_id].length() == 0 {
-          Size(
-            width=@geometry.AvailDefinite(stretch_width),
-            height=height_basis,
-          )
-        } else {
-          // flex、grid 子元素拿到的可用高度也是容器确定的内容高度
-          Size(
-            width=@geometry.AvailDefinite(stretch_width),
-            height=height_basis,
-          )
-        }
+        // 子元素拿到的可用宽度是去掉自己横向外边距的容器内容宽度；可用高度在块级流里
+        // 总是不定的（最大内容），和 Taffy `block.rs` 相同。百分比和
+        // `position: relative` 的偏移按 `parent_size`（容器确定的内容高度）算
+        let child_available = Size(
+          width=@geometry.AvailDefinite(stretch_width),
+          height=@geometry.AvailMaxContent,
+        )
         let child_inputs : LayoutInput = {
           run_mode,
           sizing_mode: InherentSize,
@@ -634,25 +614,10 @@ fn[C] block_perform_final_layout(
           ()
         }
         let location_y = committed_y_offset + y_margin_offset
-        // `position: relative` 的偏移在子节点自己的布局里已经按它拿到的可用空间算过。
-        // taffy 按容器的内容盒算，flex、grid 子元素拿到的可用空间不是它，这里补上
-        // 差的那一点（测量叶子和块级子元素的可用空间就是它，差为 0）
-        let inset = child.style.inset
-        let inset_dx = relative_inset_offset(
-          inset.left,
-          inset.right,
-          Some(container_inner_width),
-          child_available.width,
-        )
-        let inset_dy = relative_inset_offset(
-          inset.top,
-          inset.bottom,
-          inset_height_basis,
-          child_available.height,
-        )
-        let dx = (if item_margin.left is None { auto_margin_left } else { 0.0 }) +
-          inset_dx
-        let dy = location_y - estimated_y + inset_dy
+        // `position: relative` 的偏移在子节点自己的布局里已经按 `parent_size`（容器的
+        // 内容盒）加上了，和 Taffy 的基准相同，这里只挪横向自动外边距和折叠后的位置
+        let dx = if item_margin.left is None { auto_margin_left } else { 0.0 }
+        let dy = location_y - estimated_y
         if dx != 0.0 || dy != 0.0 {
           offset_layout(tree, child_id, dx, dy)
         } else {
@@ -661,7 +626,23 @@ fn[C] block_perform_final_layout(
         if first_baseline is None {
           let baseline = block_child_first_baseline(tree, child_id)
           match baseline {
-            Some(b) => first_baseline = Some(location_y + inset_dy + b)
+            Some(b) => {
+              // Taffy 的子元素位置含 `position: relative` 的偏移，基线跟着挪
+              let relative_dy = if child.style.position is PosRelative {
+                match bp_resolve(child.style.inset.top, inset_height_basis) {
+                  Some(v) => v
+                  None =>
+                    match
+                      bp_resolve(child.style.inset.bottom, inset_height_basis) {
+                      Some(v) => -v
+                      None => 0.0
+                    }
+                }
+              } else {
+                0.0
+              }
+              first_baseline = Some(location_y + relative_dy + b)
+            }
             None => ()
           }
         } else {
@@ -722,56 +703,19 @@ fn[C] block_perform_final_layout(
 }
 
 ///|
-/// `position: relative` 的偏移在一根轴上还差多少：子节点自己的布局已经按它拿到的
-/// 可用空间 `applied_basis` 挪过，taffy 是按基数 `basis`（容器的内容盒）算的，
-/// 返回两者之差。先给的那边优先，否则是另一边的相反数。
-fn relative_inset_offset(
-  start : Dimension,
-  end : Dimension,
-  basis : Double?,
-  applied_basis : AvailableSpace,
-) -> Double {
-  let taffy = match bp_resolve(start, basis) {
-    Some(v) => v
-    None =>
-      match bp_resolve(end, basis) {
-        Some(v) => -v
-        None => 0.0
-      }
-  }
-  let applied = match @util.resolve_optional_dimension(start, applied_basis) {
-    Some(v) => v
-    None =>
-      match @util.resolve_optional_dimension(end, applied_basis) {
-        Some(v) => -v
-        None => 0.0
-      }
-  }
-  taffy - applied
-}
-
-///|
 /// 流内子元素报上来的第一行基线（Taffy `perform_final_layout_on_in_flow_children`
-/// 里的 `child_baseline`）：块级和 grid 容器记着它们自己的；flex 容器第一行里有按
-/// 基线对齐的子项时才有；测量叶子没有。滚动容器总有一行基线：没有就取边框盒的
-/// 高度，再夹到边框盒里。
+/// 里的 `child_baseline`，即子元素布局结果的 `baselines.first`）：容器（块级、flex、
+/// grid）报它们排完记下的那一个，flex 容器只要第一行有子项就有；叶子没有。滚动
+/// 容器总有一行基线：没有就取边框盒的高度，再夹到边框盒里。
 fn[C] block_child_first_baseline(
   tree : ChicleTree[C],
   child_id : NodeId,
-) -> Double? raise ChicleError {
+) -> Double? {
   let child = tree.nodes[child_id]
   if tree.children[child_id].length() == 0 {
     return None
   }
-  let baseline = match child.style.display {
-    DisplayBlock | DisplayGrid => child.first_baselines.y
-    _ =>
-      if flex_first_line_has_baseline_item(tree, child_id) {
-        Some(baseline_offset_y(tree, child_id))
-      } else {
-        None
-      }
-  }
+  let baseline = child.first_baselines.y
   match child.style.overflow.y {
     OverflowHidden | OverflowScroll => {
       let height = child.unrounded_layout.size.height
@@ -783,51 +727,5 @@ fn[C] block_child_first_baseline(
       )
     }
     _ => baseline
-  }
-}
-
-///|
-/// flex 容器的第一行里有没有按基线对齐的流内子项。换行容器里后面的行不提供基线。
-fn[C] flex_first_line_has_baseline_item(
-  tree : ChicleTree[C],
-  node_id : NodeId,
-) -> Bool {
-  let container = tree.nodes[node_id]
-  let default_align = container.style.align_items.unwrap_or(ItemsStretch)
-  let mut first_line_top : Double? = None
-  for child_id in tree.children[node_id] {
-    let child = tree.nodes[child_id]
-    match (child.style.display, child.style.position) {
-      (DisplayNone, _) | (_, PosAbsolute) => ()
-      _ => {
-        let top = child.unrounded_layout.location.y
-        first_line_top = match first_line_top {
-          Some(t) => Some(@util.min_double(t, top))
-          None => Some(top)
-        }
-      }
-    }
-  }
-  match first_line_top {
-    None => false
-    Some(line_top) => {
-      for child_id in tree.children[node_id] {
-        let child = tree.nodes[child_id]
-        match (child.style.display, child.style.position) {
-          (DisplayNone, _) | (_, PosAbsolute) => ()
-          _ => {
-            let align = child.style.align_self.unwrap_or(default_align)
-            if align is ItemsBaseline &&
-              @util.abs_double(child.unrounded_layout.location.y - line_top) <
-              0.0001 {
-              return true
-            } else {
-              ()
-            }
-          }
-        }
-      }
-      false
-    }
   }
 }

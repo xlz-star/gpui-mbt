@@ -187,13 +187,14 @@ fn[C] compute_flexbox_layout(
   }
   // 两边都给了、上限又不大于下限的方向，尺寸就定为下限
   let min_max_definite_size = fx_min_max_definite(min_size, max_size)
-  // 容器的尺寸至少是内边距加边框
-  let styled_based_known_dimensions = fx_opt_size_max(
-    fx_opt_size_or(
-      inputs.known_dimensions,
+  // 按样式定出的尺寸至少是内边距加边框；父节点给的已知尺寸照用，不再托底（Taffy
+  // `known_dimensions.or(min_max_definite_size.or(clamped_style_size).maybe_max(padding_border_sum))`）
+  let styled_based_known_dimensions = fx_opt_size_or(
+    inputs.known_dimensions,
+    fx_opt_size_max(
       fx_opt_size_or(min_max_definite_size, clamped_style_size),
+      fx_size_opts(padding_border_sum),
     ),
-    fx_size_opts(padding_border_sum),
   )
   let scrollbar_gutter = Point(
     x=if style.overflow.y is OverflowScroll {
