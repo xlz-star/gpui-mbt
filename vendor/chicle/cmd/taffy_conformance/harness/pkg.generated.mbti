@@ -1,0 +1,102 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "xlz-star/gpui-mbt/vendor/chicle/cmd/taffy_conformance/harness"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "xlz-star/gpui-mbt/vendor/chicle/geometry",
+  "xlz-star/gpui-mbt/vendor/chicle/style",
+  "xlz-star/gpui-mbt/vendor/chicle/tree",
+}
+
+// Values
+pub fn content_only_count(Array[NodeDiff]) -> Int32
+
+pub fn describe(Array[Array[Double]], Array[NodeOut], Array[NodeDiff], Int32) -> String
+
+pub fn diff(Array[Array[Double]], Array[NodeOut]) -> Array[NodeDiff]
+
+pub fn geometry_diff_count(Array[NodeDiff]) -> Int32
+
+pub fn layout_case(Case) -> Array[NodeOut] raise @tree.ChicleError
+
+pub fn parse_case(@json.Json) -> Case raise CaseError
+
+pub fn parse_record(@json.Json) -> Loaded raise CaseError
+
+// Errors
+#derive(@debug.Debug)
+pub(all) suberror CaseError {
+  InvalidCase(String)
+}
+
+// Types and methods
+pub(all) struct Case {
+  available : @geometry.Size[@geometry.AvailableSpace]
+  root : CaseNode
+}
+
+pub(all) struct CaseNode {
+  text : Text?
+  style : @style.Style
+  children : Array[CaseNode]
+}
+
+pub(all) struct Loaded {
+  id : String
+  family : String
+  case : Case
+  expected : Array[Array[Double]]
+}
+
+pub(all) struct NodeDiff {
+  node : Int32
+  geometry : Array[String]
+  content : Array[String]
+}
+
+pub(all) struct NodeOut {
+  x : Double
+  y : Double
+  w : Double
+  h : Double
+  cw : Double
+  ch : Double
+}
+
+pub(all) struct Text {
+  words : Array[Double]
+  space : Double
+  line_height : Double
+}
+
+// Type aliases
+pub using @style {type AlignContent}
+
+pub using @style {type AlignItems}
+
+pub using @geometry {type AvailableSpace}
+
+pub using @style {type Dimension}
+
+pub using @style {type Display}
+
+pub using @style {type FlexDirection}
+
+pub using @style {type FlexWrap}
+
+pub using @style {type GridPlacement}
+
+pub using @geometry {type Line}
+
+pub using @style {type Overflow}
+
+pub using @style {type Position}
+
+pub using @geometry {type Rect}
+
+pub using @geometry {type Size}
+
+pub using @style {type Style}
+
+// Traits
