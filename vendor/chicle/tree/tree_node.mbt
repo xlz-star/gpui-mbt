@@ -20,7 +20,7 @@ pub fn[C] ChicleTree::ChicleTree() -> ChicleTree[C] {
     parents: [],
     node_context_data: [],
     config: ChicleConfig(),
-    finalize_stack: [],
+    finalize_stack: FinalizeStack::new(),
   }
 }
 
@@ -48,6 +48,9 @@ fn[C] NodeData::new(style : Style, context : C?) -> NodeData {
     margins_can_collapse_through: false,
     alive: true,
     dirty: true,
+    padding_memo: RectMemo::new(),
+    border_memo: RectMemo::new(),
+    margin_memo: RectMemo::new(),
   }
 }
 

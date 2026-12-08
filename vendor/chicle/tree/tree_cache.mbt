@@ -36,13 +36,13 @@ fn find_leaf_measure_cache(
   known_dimensions : Size[Double?],
   available_space : Size[AvailableSpace],
   run_mode : RunMode,
-) -> LayoutOutput? {
+) -> Size[Double]? {
   if !(run_mode is ComputeSize) {
     return None
   }
   for entry in cache.measure_entries {
     if leaf_cache_entry_matches(entry, known_dimensions, available_space) {
-      return Some(LayoutOutput::from_outer_size(entry.content))
+      return Some(entry.content)
     }
   }
   None
@@ -69,9 +69,7 @@ fn store_leaf_measure_cache(
 ///|
 fn find_node_layout_cache(
   cache : Cache,
-  known_dimensions : Size[Double?],
-  available_space : Size[AvailableSpace],
-  key : LayoutKey,
+  inputs : LayoutInput,
   run_mode : RunMode,
   is_layout_root : Bool,
 ) -> NodeLayoutCacheEntry? {
@@ -81,14 +79,7 @@ fn find_node_layout_cache(
   match cache.final_layout_entry {
     Some(entry) =>
       if entry.is_layout_root == is_layout_root &&
-        layout_key_equal(entry.key, key) &&
-        cache_entry_matches(
-          entry.known_dimensions,
-          entry.available_space,
-          known_dimensions,
-          available_space,
-        ) &&
-        layout_key_equal(entry.key, key) {
+        layout_inputs_match(entry.inputs, inputs, false) {
         Some(entry)
       } else {
         None
@@ -170,7 +161,10 @@ fn leaf_known_dimension_matches(
   cached : Double,
 ) -> Bool {
   known_dimension_equal(known, entry_known) ||
-  known_dimension_equal(known, Some(cached))
+  (match known {
+    Some(x) => x == cached
+    None => false
+  })
 }
 
 ///|
@@ -202,25 +196,59 @@ fn Cache::clear(self : Cache) -> Unit {
 }
 
 ///|
+/// 尺寸请求的缓存按存入的先后查，返回第一条对得上的。`key_hash` 是这次输入的
+/// `layout_input_cache_hash`：散列不同的条目一定对不上，不用逐项比较。
 fn find_container_measure_cache(
   cache : Cache,
-  known_dimensions : Size[Double?],
-  available_space : Size[AvailableSpace],
-  key : LayoutKey,
+  inputs : LayoutInput,
+  key_hash : Int64,
 ) -> NodeLayoutCacheEntry? {
   for cached in cache.container_measure_entries {
-    if measure_key_matches(cached.key, key) &&
-      cache_entry_matches(
-        cached.known_dimensions,
-        cached.available_space,
-        known_dimensions,
-        available_space,
-      ) &&
-      measure_key_matches(cached.key, key) {
+    if cached.key_hash == key_hash &&
+      layout_inputs_match(cached.inputs, inputs, true) {
       return Some(cached)
     }
   }
   None
+}
+
+///|
+/// 尺寸请求缓存的预筛值：已知尺寸、可用空间和求法拼成的散列。`layout_inputs_match`
+/// 认为能共用的两次输入，散列一定相同：数值按 `==` 比较，所以 `0.0` 和 `-0.0` 算成
+/// 同一个；父节点的尺寸按近似相等比较、求的方向有“两个方向都求过的哪个都能用”的
+/// 规则，都不进散列。散列相同仍要逐项比较。
+fn layout_input_cache_hash(inputs : LayoutInput) -> Int64 {
+  let mut hash = cache_hash_known(inputs.known_dimensions.width)
+  hash = hash * 31L + cache_hash_known(inputs.known_dimensions.height)
+  hash = hash * 31L + cache_hash_space(inputs.available_space.width)
+  hash = hash * 31L + cache_hash_space(inputs.available_space.height)
+  hash * 31L + (if inputs.sizing_mode is ContentSize { 1L } else { 2L })
+}
+
+///|
+fn cache_hash_value(value : Double) -> Int64 {
+  if value == 0.0 {
+    0L
+  } else {
+    value.reinterpret_as_int64()
+  }
+}
+
+///|
+fn cache_hash_known(value : Double?) -> Int64 {
+  match value {
+    Some(v) => cache_hash_value(v)
+    None => 3L
+  }
+}
+
+///|
+fn cache_hash_space(space : AvailableSpace) -> Int64 {
+  match space {
+    AvailDefinite(v) => cache_hash_value(v)
+    AvailMinContent => 5L
+    AvailMaxContent => 7L
+  }
 }
 
 ///|

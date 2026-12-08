@@ -174,63 +174,55 @@ pub fn requested_axis_from_absolute(axis : AbsoluteAxis) -> RequestedAxis {
 }
 
 ///|
-/// 布局输入里除已知尺寸、可用空间、运行方式以外的部分。它们同样决定布局的结果，所以
-/// 和已知尺寸、可用空间一起是缓存的键（Taffy 0.15.0 `tree/cache.rs` 的 `CacheKey`、
-/// `CacheMode`）。
-priv struct LayoutKey {
-  parent_size : Size[Double?]
-  /// 已知尺寸算不算确定的（没有已知尺寸的方向算确定）
-  known_definite : Size[Bool]
-  sizing_mode : SizingMode
-  axis : RequestedAxis
-  vertical_margins_are_collapsible : Line[Bool]
-}
-
-///|
-fn LayoutInput::key(self : LayoutInput) -> LayoutKey {
-  {
-    parent_size: self.parent_size,
-    known_definite: {
-      width: self.known_dimensions_are_definite.width ||
-      self.known_dimensions.width is None,
-      height: self.known_dimensions_are_definite.height ||
-      self.known_dimensions.height is None,
-    },
-    sizing_mode: self.sizing_mode,
-    axis: self.axis,
-    vertical_margins_are_collapsible: self.vertical_margins_are_collapsible,
-  }
-}
-
-///|
-/// 完整布局的缓存只能沿用输入完全相同的那一条
-fn layout_key_equal(a : LayoutKey, b : LayoutKey) -> Bool {
-  @util.optional_double_equal(a.parent_size.width, b.parent_size.width) &&
-  @util.optional_double_equal(a.parent_size.height, b.parent_size.height) &&
-  a.known_definite.width == b.known_definite.width &&
-  a.known_definite.height == b.known_definite.height &&
-  sizing_mode_equal(a.sizing_mode, b.sizing_mode) &&
-  requested_axis_equal(a.axis, b.axis) &&
-  a.vertical_margins_are_collapsible.start ==
-  b.vertical_margins_are_collapsible.start &&
-  a.vertical_margins_are_collapsible.end ==
-  b.vertical_margins_are_collapsible.end
-}
-
-///|
-/// 尺寸请求的缓存：父节点的尺寸、已知尺寸是否确定、求法、外边距能不能折叠都要相同。
-/// 只求了一个方向的尺寸的那一条只能给同一个方向的请求用，两个方向都求过的哪条都能用
-fn measure_key_matches(entry : LayoutKey, key : LayoutKey) -> Bool {
-  @util.optional_double_equal(entry.parent_size.width, key.parent_size.width) &&
-  @util.optional_double_equal(entry.parent_size.height, key.parent_size.height) &&
-  entry.known_definite.width == key.known_definite.width &&
-  entry.known_definite.height == key.known_definite.height &&
-  sizing_mode_equal(entry.sizing_mode, key.sizing_mode) &&
-  (entry.axis is RequestedBoth || requested_axis_equal(entry.axis, key.axis)) &&
+/// 两次布局输入能不能共用一条缓存（Taffy 0.15.0 `tree/cache.rs` 的 `CacheKey`、
+/// `CacheMode`）。已知尺寸和可用空间要完全相同（见 `cache_entry_matches`）；输入里
+/// 其余的部分同样决定布局的结果，也要相同：父节点的尺寸、已知尺寸算不算确定（没有
+/// 已知尺寸的方向算确定）、求法、外边距能不能折叠。
+///
+/// `any_axis` 为假时是完整布局的缓存，求的方向也要相同；为真时是尺寸请求的缓存：
+/// 只求了一个方向的尺寸的那一条（`entry`）只能给同一个方向的请求用，两个方向都求过
+/// 的哪条都能用。缓存条目直接留着当时的输入，比较时不另外建键。
+fn layout_inputs_match(
+  entry : LayoutInput,
+  inputs : LayoutInput,
+  any_axis : Bool,
+) -> Bool {
+  cache_entry_matches(
+    entry.known_dimensions,
+    entry.available_space,
+    inputs.known_dimensions,
+    inputs.available_space,
+  ) &&
+  @util.optional_double_equal(entry.parent_size.width, inputs.parent_size.width) &&
+  @util.optional_double_equal(
+    entry.parent_size.height,
+    inputs.parent_size.height,
+  ) &&
+  (
+    entry.known_dimensions_are_definite.width ||
+    entry.known_dimensions.width is None
+  ) ==
+  (
+    inputs.known_dimensions_are_definite.width ||
+    inputs.known_dimensions.width is None
+  ) &&
+  (
+    entry.known_dimensions_are_definite.height ||
+    entry.known_dimensions.height is None
+  ) ==
+  (
+    inputs.known_dimensions_are_definite.height ||
+    inputs.known_dimensions.height is None
+  ) &&
+  sizing_mode_equal(entry.sizing_mode, inputs.sizing_mode) &&
+  (
+    (any_axis && entry.axis is RequestedBoth) ||
+    requested_axis_equal(entry.axis, inputs.axis)
+  ) &&
   entry.vertical_margins_are_collapsible.start ==
-  key.vertical_margins_are_collapsible.start &&
+  inputs.vertical_margins_are_collapsible.start &&
   entry.vertical_margins_are_collapsible.end ==
-  key.vertical_margins_are_collapsible.end
+  inputs.vertical_margins_are_collapsible.end
 }
 
 ///|
@@ -264,9 +256,10 @@ type LeafMeasureCacheEntry = CacheEntry[Size[Double]]
 
 ///|
 priv struct NodeLayoutCacheEntry {
-  mut known_dimensions : Size[Double?]
-  mut available_space : Size[AvailableSpace]
-  mut key : LayoutKey
+  /// 存这一条时的输入（运行方式不算），见 `layout_inputs_match`
+  mut inputs : LayoutInput
+  /// 尺寸请求缓存的预筛值（`layout_input_cache_hash`），完整布局的那一条不用
+  key_hash : Int64
   mut content : LayoutOutput
   /// 节点自己的布局，位置只含 `position: relative` 的偏移（父节点给的位置不存）
   mut layout : Layout
@@ -325,11 +318,23 @@ pub fn LayoutOutput::from_layout(layout : Layout) -> LayoutOutput {
 }
 
 ///|
+/// 还没有基线（Taffy 的 `Point::NONE`）。`Point` 不可变，各处共用这一个
+let no_first_baselines : Point[Double?] = Point(x=None, y=None)
+
+///|
 fn LayoutOutput::from_layout_and_first_baselines(
   layout : Layout,
   first_baselines : Point[Double?],
 ) -> LayoutOutput {
-  { ..LayoutOutput::from_layout(layout), first_baselines, }
+  // 同 `{ ..LayoutOutput::from_layout(layout), first_baselines }`，只建一个对象
+  {
+    size: layout.size,
+    content_size: layout.content_size,
+    first_baselines,
+    top_margin: (0.0, 0.0),
+    bottom_margin: (0.0, 0.0),
+    margins_can_collapse_through: false,
+  }
 }
 
 ///|
@@ -389,6 +394,11 @@ struct NodeData {
   mut margins_can_collapse_through : Bool
   mut alive : Bool
   mut dirty : Bool
+  /// 上一次解析出来的内边距、边框、外边距（按宽度解析的四边），样式对象和基数
+  /// 都没变时直接沿用，见 `RectMemo::resolve`
+  padding_memo : RectMemo
+  border_memo : RectMemo
+  margin_memo : RectMemo
 }
 
 ///|
@@ -399,7 +409,7 @@ pub struct ChicleTree[C] {
   priv node_context_data : Array[C?]
   priv config : ChicleConfig
   /// 定最终布局用的栈，留在树里，容量下次接着用
-  priv finalize_stack : Array[Pending]
+  priv finalize_stack : FinalizeStack
 }
 
 ///|

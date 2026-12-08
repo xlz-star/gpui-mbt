@@ -1886,7 +1886,7 @@ moon info && moon fmt                               # 更新 .mbti 接口文件�
 
 ### 改了什么
 
-**chicle**：flex、块级、网格、叶子和根的布局换成了 Taffy 0.15.0（GPUI 用的版本）的移植，其余改动在 `tree/` 下的 `compute_mod.mbt`、`tree_cache.mbt`、`tree_layout.mbt`。回归测试在 `tests/regression/`；和 Taffy 逐节点比较的一致性测试在 `tests/taffy_conformance/`，用例和期望值由 `tools/taffy_conformance/conformance.sh suite` 生成。
+**chicle**：flex、块级、网格、叶子和根的布局换成了 Taffy 0.15.0（GPUI 用的版本）的移植，其余改动在 `tree/` 下的 `compute_mod.mbt`、`compute_layout_store.mbt`、`compute_common_content_size.mbt`、`compute_common_margin.mbt`、`tree_cache.mbt`、`tree_layout.mbt`、`tree_node.mbt`。回归测试在 `tests/regression/`；和 Taffy 逐节点比较的一致性测试在 `tests/taffy_conformance/`，用例和期望值由 `tools/taffy_conformance/conformance.sh suite` 生成。
 
 - flex 布局（`tree/compute_flexbox*.mbt`）、叶子（`compute_leaf.mbt`）和根的布局（`compute_mod.mbt` 的 `compute_root_layout`）是 Taffy 0.15.0 的移植（`compute/flexbox.rs`、`compute/leaf.rs`、`compute/oof.rs`、`compute/mod.rs`），和 GPUI 用的 Taffy 逐条对应：百分比按父节点的尺寸（`parent_size`）解析，和可用空间（折行宽度）分开；求内容尺寸时不看节点自己的尺寸样式；绝对定位的子项由包含块按 Taffy 的规则排；根的外边距进根的位置，块级的根宽度自动时占满可用宽度。缓存除了已知尺寸和可用空间，还按父节点的尺寸、已知尺寸是否确定、求法和请求的轴区分。
 - 网格布局（`tree/compute_grid_*.mbt`）是 Taffy 0.15.0 `compute/grid/` 的移植：显式和隐式网格、自动放置、轨道尺寸（间距当作轨道）、宽度不确定时 `fr` 轨道按内容伸展、对齐、绝对定位的子项。百分比按网格区域解析；求内容尺寸时不看容器自己的 `size`；按基线对齐的子项按一次完整布局的返回值取基线。命名网格线和 `calc()` 不支持，GPUI 写不出。
@@ -1898,6 +1898,7 @@ moon info && moon fmt                               # 更新 .mbti 接口文件�
 - 对齐基线时读的子节点基线跟着尺寸缓存走：尺寸请求命中缓存时子树没有重排，从子节点手里的位置算出来的基线不是这一次的。回归测试有 `tree/final_layout_cache_wbtest.mbt`、`tests/regression/final_layout_cache_descendants_test.mbt` 和 `ui/layout_keyed_test.mbt`（没变的子树挪动前后的位置和命中区域）。
 - 块级布局重写成 Taffy 0.15.0 的算法（`compute/block.rs`、`compute/oof.rs`，不含浮动），改了 `tree/` 下的 `compute_block.mbt`、`compute_block_absolute.mbt`、`compute_block_helpers.mbt`，`compute_leaf.mbt`、`compute_mod.mbt`、`tree_cache.mbt`、`tree_layout.mbt` 各有几行跟着改。外边距按 CSS 的规则折叠：相邻兄弟之间的，没有内边距和边框、高度自适应的父元素和它第一个、最后一个子元素的；高度为 0 的空块可以被折叠穿过去；最小高度撑起整个高度时，底部外边距留在里面。横向自动外边距平分剩余空间，百分比按父节点的内容盒算，滚动容器给滚动条留位置，`align_content` 把整叠子元素整体挪动，`gap`、`align_items`、`justify_content` 不起作用。绝对定位的子元素按 Taffy 的规则算：没给 `inset` 时在静态位置（前一个元素之后，连同它的底部外边距），两边的 `inset` 都给了才撑满。原先块级的内容宽度按 0 算、外边距不折叠、绝对定位的子元素一律贴父元素原点，`ui` 只好把块级当成“纵向 flex + 子元素不收缩”交给 chicle；现在 `div()` 直接用块级布局。缓存键里加了“子元素的外边距能不能和本节点一起折叠”（Taffy 的 `vertical_margins_are_collapsible`），块级的结果取决于它。回归测试是 `tests/regression/block_taffy_test.mbt`：321 棵树（块级放在 flex 行、纵向容器里，嵌套，折叠，百分比，滚动条，绝对定位，文字，按内容定尺寸的根……）逐个节点和 Taffy 0.15.0（关掉取整）的输出对照，`ui/block_layout_test.mbt` 是界面上看得见的几条。
 - 最终布局的缓存在原地更新时，底部外边距里能和别的元素折叠的负值没跟着更新：容器的宽度变了以后它报给父元素的折叠外边距跟着变，之后父元素重新排版、容器沿用缓存的最终布局时拿到的是旧值，下一个兄弟元素的位置就错了。回归测试是 `tests/regression/final_layout_cache_collapsed_margin_test.mbt`。
+- 整树重排的开销（不改变任何结果）：缓存条目直接引用当次的布局输入，不再每次另建键；测量叶子的 32 条尺寸缓存先比一个散列再逐项比较；节点按宽度解析出的内边距、边框、外边距记在节点上，样式对象和基数每一位都相同时直接沿用；完整布局、最终布局里每一位都没变的尺寸和四边沿用原来的对象，最终布局的遍历不再按节点分配。整树重新布局 0.75 → 0.6 ms
 
 **window**：改了 `macos/` 下的 `view.mbt`、`native_appkit_window.m`、`observer.mbt`、`ffi.mbt`、`native_appkit_observers.m`。
 

@@ -19,6 +19,10 @@
 /// 百分比按父节点传下来的 `parent_size` 解析：内边距、边框（四边都是）按父节点的宽度，
 /// 尺寸和上下限按各自的方向，父节点那一维不确定时当作 auto。求内容尺寸
 /// （`SizingMode::ContentSize`）时只有已知尺寸算数，样式里的尺寸、上下限和宽高比都不看。
+///
+/// 整树重排时每个叶子每帧要排好几遍，所以不建中间的 `Size`、`Rect`：宽、高两个方向
+/// 分开算，每一步和 Taffy 的 `Size` 运算（`maybe_add`、`maybe_clamp`、`maybe_max`
+/// 等）逐项相同，加法的先后也相同。
 fn[C] compute_leaf_layout(
   view : ChicleView[C],
   node_id : NodeId,
@@ -33,77 +37,102 @@ fn[C] compute_leaf_layout(
   let known_dimensions = inputs.known_dimensions
   let parent_size = inputs.parent_size
   let run_mode = inputs.run_mode
-  let style_aspect_ratio = style.aspect_ratio
 
   // 四条边上的百分比内边距和边框都按包含块的行内尺寸（宽度）算，这是 CSS 的规定
-  let padding = @util.resolve_rect_width_basis(
-    style.padding,
-    fx_parent_available(parent_size),
-  )
-  let border = @util.resolve_rect_width_basis(
-    style.border,
-    fx_parent_available(parent_size),
-  )
-  let padding_border_sum = Size(
-    width=padding.left + padding.right + border.left + border.right,
-    height=padding.top + padding.bottom + border.top + border.bottom,
-  )
-  let box_sizing_adjustment = if style.box_sizing is ContentBox {
-    padding_border_sum
-  } else {
-    Size::zero()
-  }
+  let basis_width = parent_width_basis(parent_size)
+  let padding = node.padding_memo.resolve(style.padding, basis_width)
+  let border = node.border_memo.resolve(style.border, basis_width)
+  let padding_border_width = padding.left +
+    padding.right +
+    border.left +
+    border.right
+  let padding_border_height = padding.top +
+    padding.bottom +
+    border.top +
+    border.bottom
+  let content_box = style.box_sizing is ContentBox
+  let box_sizing_width = if content_box { padding_border_width } else { 0.0 }
+  let box_sizing_height = if content_box { padding_border_height } else { 0.0 }
 
-  // 尺寸、上下限：求内容尺寸时只认已知尺寸，按样式排时再按样式解析
-  let (node_size, node_min_size, node_max_size, aspect_ratio) = if inputs.sizing_mode
-    is ContentSize {
-    (known_dimensions, fx_opt_size_none(), fx_opt_size_none(), None)
-  } else {
-    let style_size = fx_opt_size_add(
-      fx_opt_size_apply_aspect(
-        fx_resolve_size(style.size, parent_size),
-        style_aspect_ratio,
-      ),
-      fx_size_opts(box_sizing_adjustment),
+  // 尺寸、上下限：求内容尺寸时只认已知尺寸，按样式排时再按样式解析（尺寸、下限按
+  // 宽高比补另一维，上限不补），再加上 `content-box` 的内边距和边框
+  let mut node_width = known_dimensions.width
+  let mut node_height = known_dimensions.height
+  let mut min_width : Double? = None
+  let mut min_height : Double? = None
+  let mut max_width : Double? = None
+  let mut max_height : Double? = None
+  let mut aspect_ratio : Double? = None
+  if inputs.sizing_mode is InherentSize {
+    let ratio = style.aspect_ratio
+    aspect_ratio = ratio
+    let mut size_width = resolve_dimension_opt(
+      style.size.width,
+      parent_size.width,
     )
-    let style_min_size = fx_opt_size_add(
-      fx_opt_size_apply_aspect(
-        fx_resolve_size(style.min_size, parent_size),
-        style_aspect_ratio,
-      ),
-      fx_size_opts(box_sizing_adjustment),
+    let mut size_height = resolve_dimension_opt(
+      style.size.height,
+      parent_size.height,
     )
-    let style_max_size = fx_opt_size_add(
-      fx_resolve_size(style.max_size, parent_size),
-      fx_size_opts(box_sizing_adjustment),
+    match ratio {
+      Some(r) =>
+        match (size_width, size_height) {
+          (Some(w), None) => size_height = Some(w / r)
+          (None, Some(h)) => size_width = Some(h * r)
+          _ => ()
+        }
+      None => ()
+    }
+    if node_width is None {
+      node_width = opt_add_f(size_width, box_sizing_width)
+    }
+    if node_height is None {
+      node_height = opt_add_f(size_height, box_sizing_height)
+    }
+    let mut style_min_width = resolve_dimension_opt(
+      style.min_size.width,
+      parent_size.width,
     )
-    (
-      fx_opt_size_or(known_dimensions, style_size),
-      style_min_size,
-      style_max_size,
-      style_aspect_ratio,
+    let mut style_min_height = resolve_dimension_opt(
+      style.min_size.height,
+      parent_size.height,
+    )
+    match ratio {
+      Some(r) =>
+        match (style_min_width, style_min_height) {
+          (Some(w), None) => style_min_height = Some(w / r)
+          (None, Some(h)) => style_min_width = Some(h * r)
+          _ => ()
+        }
+      None => ()
+    }
+    min_width = opt_add_f(style_min_width, box_sizing_width)
+    min_height = opt_add_f(style_min_height, box_sizing_height)
+    max_width = opt_add_f(
+      resolve_dimension_opt(style.max_size.width, parent_size.width),
+      box_sizing_width,
+    )
+    max_height = opt_add_f(
+      resolve_dimension_opt(style.max_size.height, parent_size.height),
+      box_sizing_height,
     )
   }
 
   // 滚动条槽：纵向滚动占横向的空间，横向滚动占纵向的空间
-  let scrollbar_gutter = Point(
-    x=if style.overflow.y is OverflowScroll {
-      style.scrollbar_width
-    } else {
-      0.0
-    },
-    y=if style.overflow.x is OverflowScroll {
-      style.scrollbar_width
-    } else {
-      0.0
-    },
-  )
-  let content_box_inset = Rect(
-    left=padding.left + border.left,
-    right=padding.right + border.right + scrollbar_gutter.x,
-    top=padding.top + border.top,
-    bottom=padding.bottom + border.bottom + scrollbar_gutter.y,
-  )
+  let scrollbar_gutter_x = if style.overflow.y is OverflowScroll {
+    style.scrollbar_width
+  } else {
+    0.0
+  }
+  let scrollbar_gutter_y = if style.overflow.x is OverflowScroll {
+    style.scrollbar_width
+  } else {
+    0.0
+  }
+  let inset_left = padding.left + border.left
+  let inset_right = padding.right + border.right + scrollbar_gutter_x
+  let inset_top = padding.top + border.top
+  let inset_bottom = padding.bottom + border.bottom + scrollbar_gutter_y
   let is_scroll_container = fx_point_is_scroll_container(style.overflow)
 
   // 块级的空盒子（高度 0、上下没有内边距和边框、不滚动、在文档流里）才能被外边距
@@ -116,51 +145,33 @@ fn[C] compute_leaf_layout(
     padding.bottom > 0.0 ||
     border.top > 0.0 ||
     border.bottom > 0.0 ||
-    (match node_size.height {
+    (match node_height {
       Some(h) => h > 0.0
       None => false
     }) ||
-    (match node_min_size.height {
+    (match min_height {
       Some(h) => h > 0.0
       None => false
     })
 
-  // 算完以后存下布局，再记下外边距（块级布局折叠外边距时读它）
-  fn finish(
-    size : Size[Double],
-    content_size : Size[Double],
-    can_collapse_through : Bool,
-  ) -> Unit {
-    // 块级的空盒子可以被外边距折叠穿过去（Taffy 的 `margins_can_collapse_through`）
-    tree.nodes[node_id].margins_can_collapse_through = can_collapse_through
-    fx_leaf_store_layout(
-      tree, node_id, size, content_size, scrollbar_gutter, padding, border,
-    )
-    let resolved_margin = @util.resolve_rect_width_basis(
-      style.margin,
-      fx_parent_available(parent_size),
-    )
-    set_effective_margin_states(
-      tree,
-      node_id,
-      margin_collapse_state_from(resolved_margin.top),
-      margin_collapse_state_from(resolved_margin.bottom),
-    )
-  }
-
   // 两个方向都知道了、又只是求尺寸：不再调测量函数
   if run_mode is ComputeSize && has_styles_preventing_being_collapsed_through {
-    match (node_size.width, node_size.height) {
-      (Some(_), Some(_)) => {
-        let size = fx_opt_size_max(
-          fx_opt_size_clamp(node_size, node_min_size, node_max_size),
-          fx_size_opts(padding_border_sum),
-        )
+    match (node_width, node_height) {
+      (Some(w), Some(h)) => {
         // 没有量，内容尺寸是空的
-        finish(
-          Size(width=size.width.unwrap(), height=size.height.unwrap()),
-          Size::zero(),
+        leaf_finish(
+          node,
+          style,
+          basis_width,
+          fx_maxf(fx_clamp(w, min_width, max_width), padding_border_width),
+          fx_maxf(fx_clamp(h, min_height, max_height), padding_border_height),
+          0.0,
+          0.0,
           false,
+          scrollbar_gutter_x,
+          scrollbar_gutter_y,
+          padding,
+          border,
         )
         return
       }
@@ -170,35 +181,40 @@ fn[C] compute_leaf_layout(
 
   // 交给测量的可用空间：已知的尺寸，其次是样式的尺寸，都没有才是调用方给的；确定的
   // 值按上下限夹取，扣掉内边距、边框和滚动条槽
-  let width_space = match known_dimensions.width {
-    Some(w) => @geometry.AvailDefinite(w)
-    None => inputs.available_space.width
+  let inset_width = inset_left + inset_right
+  let inset_height = inset_top + inset_bottom
+  let measure_width = match node_width {
+    Some(w) =>
+      @geometry.AvailDefinite(fx_clamp(w, min_width, max_width) - inset_width)
+    None =>
+      match inputs.available_space.width {
+        @geometry.AvailDefinite(s) =>
+          @geometry.AvailDefinite(
+            fx_clamp(s, min_width, max_width) - inset_width,
+          )
+        space => space
+      }
   }
-  let width_space = width_space
-    .maybe_set(known_dimensions.width)
-    .maybe_set(node_size.width)
-  let height_space = match known_dimensions.height {
-    Some(h) => @geometry.AvailDefinite(h)
-    None => inputs.available_space.height
+  let measure_height = match node_height {
+    Some(h) =>
+      @geometry.AvailDefinite(
+        fx_clamp(h, min_height, max_height) - inset_height,
+      )
+    None =>
+      match inputs.available_space.height {
+        @geometry.AvailDefinite(s) =>
+          @geometry.AvailDefinite(
+            fx_clamp(s, min_height, max_height) - inset_height,
+          )
+        space => space
+      }
   }
-  let height_space = height_space
-    .maybe_set(known_dimensions.height)
-    .maybe_set(node_size.height)
-  let measure_available_space = Size(
-    width=fx_avail_map_definite(width_space, s => {
-      fx_clamp(s, node_min_size.width, node_max_size.width) -
-      (content_box_inset.left + content_box_inset.right)
-    }),
-    height=fx_avail_map_definite(height_space, s => {
-      fx_clamp(s, node_min_size.height, node_max_size.height) -
-      (content_box_inset.top + content_box_inset.bottom)
-    }),
-  )
+  let measure_available_space = Size(width=measure_width, height=measure_height)
   // 按样式排的时候测量函数不看已知尺寸（它从可用空间里拿到）
   let measure_known = if run_mode is ComputeSize {
     known_dimensions
   } else {
-    Size(width=None, height=None)
+    no_known_dimensions
   }
   let measured_size = match
     find_leaf_measure_cache(
@@ -207,7 +223,7 @@ fn[C] compute_leaf_layout(
       measure_available_space,
       run_mode,
     ) {
-    Some(output) => output.size
+    Some(size) => size
     None => {
       let m = (view.measure_function)(
         measure_known,
@@ -229,70 +245,83 @@ fn[C] compute_leaf_layout(
 
   // 已知的尺寸，其次样式的尺寸，都没有才用量出来的加内边距和边框；再按上下限夹取。
   // 有宽高比时高度不小于宽度除以比值。
-  let inner_size = fx_opt_size_or(known_dimensions, node_size)
-  let clamped_size = fx_size_clamp(
-    Size(
-      width=match inner_size.width {
-        Some(w) => w
-        None =>
-          measured_size.width + content_box_inset.left + content_box_inset.right
-      },
-      height=match inner_size.height {
-        Some(h) => h
-        None =>
-          measured_size.height +
-          content_box_inset.top +
-          content_box_inset.bottom
-      },
-    ),
-    node_min_size,
-    node_max_size,
+  let clamped_width = fx_clamp(
+    match node_width {
+      Some(w) => w
+      None => measured_size.width + inset_left + inset_right
+    },
+    min_width,
+    max_width,
   )
-  let size = fx_size_max(
-    Size(
-      width=clamped_size.width,
-      height=match aspect_ratio {
-        Some(ratio) => fx_maxf(clamped_size.height, clamped_size.width / ratio)
-        None => clamped_size.height
-      },
-    ),
-    fx_size_opts(padding_border_sum),
+  let clamped_height = fx_clamp(
+    match node_height {
+      Some(h) => h
+      None => measured_size.height + inset_top + inset_bottom
+    },
+    min_height,
+    max_height,
   )
-  // 滚动容器自己末尾的内边距属于可滚动区域的一部分，其余盒子的不算
-  let content_size = Size(
-    width=padding.left +
-      measured_size.width +
-      (if is_scroll_container { padding.right } else { 0.0 }),
-    height=padding.top +
-      measured_size.height +
-      (if is_scroll_container { padding.bottom } else { 0.0 }),
+  let height = fx_maxf(
+    match aspect_ratio {
+      Some(ratio) => fx_maxf(clamped_height, clamped_width / ratio)
+      None => clamped_height
+    },
+    padding_border_height,
   )
-  finish(
-    size,
-    content_size,
+  leaf_finish(
+    node,
+    style,
+    basis_width,
+    fx_maxf(clamped_width, padding_border_width),
+    height,
+    // 滚动容器自己末尾的内边距属于可滚动区域的一部分，其余盒子的不算
+    padding.left +
+    measured_size.width +
+    (if is_scroll_container { padding.right } else { 0.0 }),
+    padding.top +
+    measured_size.height +
+    (if is_scroll_container { padding.bottom } else { 0.0 }),
     !has_styles_preventing_being_collapsed_through &&
-    size.height == 0.0 &&
+    height == 0.0 &&
     measured_size.height == 0.0,
+    scrollbar_gutter_x,
+    scrollbar_gutter_y,
+    padding,
+    border,
   )
 }
 
 ///|
-fn[C] fx_leaf_store_layout(
-  tree : ChicleTree[C],
-  node_id : NodeId,
-  size : Size[Double],
-  content_size : Size[Double],
-  scrollbar_gutter : Point[Double],
+/// `Some` 时加上 `b`（Taffy 的 `maybe_add`），`None` 还是 `None`
+fn opt_add_f(a : Double?, b : Double) -> Double? {
+  match a {
+    Some(v) => Some(v + b)
+    None => None
+  }
+}
+
+///|
+/// 叶子算完以后存下布局，再记下外边距（块级布局折叠外边距时读它）。块级的空盒子
+/// 可以被外边距折叠穿过去（Taffy 的 `margins_can_collapse_through`）。
+fn leaf_finish(
+  node : NodeData,
+  style : Style,
+  basis_width : Double,
+  width : Double,
+  height : Double,
+  content_width : Double,
+  content_height : Double,
+  can_collapse_through : Bool,
+  scrollbar_gutter_x : Double,
+  scrollbar_gutter_y : Double,
   padding : Rect[Double],
   border : Rect[Double],
 ) -> Unit {
-  tree.set_unrounded_layout(node_id, {
-    ..Layout::zero(),
-    location: Point::zero(),
-    size,
-    content_size,
-    scrollbar_size: Size(width=scrollbar_gutter.x, height=scrollbar_gutter.y),
-    border,
-    padding,
-  })
+  node.margins_can_collapse_through = can_collapse_through
+  node.store_own_layout(
+    width, height, content_width, content_height, scrollbar_gutter_x, scrollbar_gutter_y,
+    border, padding,
+  )
+  let margin = node.margin_memo.resolve(style.margin, basis_width)
+  node.set_own_margin_states(margin.top, margin.bottom)
 }

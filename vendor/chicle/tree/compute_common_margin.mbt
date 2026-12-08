@@ -65,3 +65,23 @@ fn[C] set_effective_margin_states(
     bottom_state,
   )
 }
+
+///|
+/// 节点自己的上下外边距不和子元素折叠时报给父节点的状态：同
+/// `set_effective_margin_states` 配 `margin_collapse_state_from`，不建元组
+fn NodeData::set_own_margin_states(
+  self : NodeData,
+  top : Double,
+  bottom : Double,
+) -> Unit {
+  let top_max_pos = if top > 0.0 { top } else { 0.0 }
+  let top_min_neg = if top < 0.0 { top } else { 0.0 }
+  let bottom_max_pos = if bottom > 0.0 { bottom } else { 0.0 }
+  let bottom_min_neg = if bottom < 0.0 { bottom } else { 0.0 }
+  self.effective_margin_top_max_pos = top_max_pos
+  self.effective_margin_top_min_neg = top_min_neg
+  self.effective_margin_bottom_max_pos = bottom_max_pos
+  self.effective_margin_bottom_min_neg = bottom_min_neg
+  self.effective_margin_top = top_max_pos + top_min_neg
+  self.effective_margin_bottom = bottom_max_pos + bottom_min_neg
+}

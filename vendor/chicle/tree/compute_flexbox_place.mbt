@@ -348,11 +348,9 @@ fn[C] fx_calculate_flex_item(
   let tree = view.tree
   let dir = constants.dir
 
-  // 交给子项的可用空间：容器的边框盒减去子项的外边距
-  let container_available = Size(
-    width=@geometry.AvailDefinite(constants.container_size.width),
-    height=@geometry.AvailDefinite(constants.container_size.height),
-  )
+  // 交给子项的可用空间：容器的边框盒减去子项的外边距，至少是 0
+  // （`fx_avail_size_max(fx_avail_size_sub(container, fx_rect_sum_axes(margin)), Size::zero())`）
+  let margin = item.margin
   let layout_output = view.compute_child_layout(
     item.node,
     fx_layout_input(
@@ -362,9 +360,19 @@ fn[C] fx_calculate_flex_item(
       fx_size_opts(item.target_size),
       fx_item_known_dimension_definiteness(constants, item),
       constants.node_inner_size,
-      fx_avail_size_max(
-        fx_avail_size_sub(container_available, fx_rect_sum_axes(item.margin)),
-        Size::zero(),
+      Size(
+        width=@geometry.AvailDefinite(
+          fx_maxf(
+            constants.container_size.width - (margin.left + margin.right),
+            0.0,
+          ),
+        ),
+        height=@geometry.AvailDefinite(
+          fx_maxf(
+            constants.container_size.height - (margin.top + margin.bottom),
+            0.0,
+          ),
+        ),
       ),
     ),
     false,
@@ -412,29 +420,30 @@ fn[C] fx_calculate_flex_item(
   } else {
     Point(x=offset_cross, y=offset_main)
   }
-  let scrollbar_size = Size(
-    width=if item.overflow.y is OverflowScroll {
-      item.scrollbar_width
-    } else {
-      0.0
-    },
-    height=if item.overflow.x is OverflowScroll {
-      item.scrollbar_width
-    } else {
-      0.0
-    },
-  )
   // 内容尺寸是子项自己（或者它的算法）算的，这里只换位置、尺寸、内边距和边框
-  let content_size = tree.nodes[item.node].unrounded_layout.content_size
-  tree.set_unrounded_layout(item.node, {
+  let node = tree.nodes[item.node]
+  let previous = node.unrounded_layout
+  node.unrounded_layout = {
     order: item.order,
     location,
     size,
-    content_size,
-    scrollbar_size,
+    content_size: previous.content_size,
+    scrollbar_size: size_reusing(
+      if item.overflow.y is OverflowScroll {
+        item.scrollbar_width
+      } else {
+        0.0
+      },
+      if item.overflow.x is OverflowScroll {
+        item.scrollbar_width
+      } else {
+        0.0
+      },
+      previous.scrollbar_size,
+    ),
     border: item.border,
     padding: item.padding,
-  })
+  }
   total_offset_main +
   item.offset_main +
   fx_rect_main_sum(item.margin, dir) +

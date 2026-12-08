@@ -541,11 +541,12 @@ fn fx_item_known_dimension_definiteness(
   let cross_is_definite = is_stretched ||
     fx_size_cross(item.size, dir) is Some(_) ||
     (!dir.is_row && constants.cross_axis_available_space_is_definite)
-  fx_size_with_cross(
-    fx_size_with_main(Size(width=true, height=true), dir, main_is_definite),
-    dir,
-    cross_is_definite,
-  )
+  // 主轴、交叉轴两个分量换回宽、高（`fx_size_with_cross(fx_size_with_main(..))`）
+  if dir.is_row {
+    bool_size(main_is_definite, cross_is_definite)
+  } else {
+    bool_size(cross_is_definite, main_is_definite)
+  }
 }
 
 ///|
@@ -559,10 +560,7 @@ fn[C] fx_determine_hypothetical_cross_size(
 ) -> Unit raise ChicleError {
   let dir = constants.dir
   for child in line.items {
-    let padding_border_sum = fx_rect_cross_sum(
-      fx_rect_add(child.padding, child.border),
-      dir,
-    )
+    let padding_border_sum = fx_item_padding_border_cross(child, dir)
 
     // 交给子项的主轴可用空间：容器的边框盒减去子项的外边距
     let child_available_main = @geometry.AvailDefinite(
@@ -584,31 +582,35 @@ fn[C] fx_determine_hypothetical_cross_size(
     )
 
     // 样式给了交叉轴尺寸就是它（夹过以后），至少是内边距加边框
-    let child_cross = fx_opt_max(
+    let child_cross = match
       fx_opt_clamp(
         fx_size_cross(child.size, dir),
         transferred_min_cross,
         transferred_max_cross,
-      ),
-      Some(padding_border_sum),
-    )
-
-    // 交叉轴上的可用空间：扣掉子项的外边距，按上下限夹取，至少是内边距加边框
-    let child_available_cross = fx_avail_max(
-      fx_avail_clamp(
-        fx_avail_map_definite(fx_size_cross(available_space, dir), val => {
-          fx_maxf(val - fx_rect_cross_sum(child.margin, dir), 0.0)
-        }),
-        transferred_min_cross,
-        transferred_max_cross,
-      ),
-      Some(padding_border_sum),
-    )
+      ) {
+      Some(v) => Some(fx_maxf(v, padding_border_sum))
+      None => None
+    }
 
     // 样式没给交叉轴尺寸：按主轴上的目标尺寸量一遍
     let child_inner_cross = match child_cross {
       Some(cross) => cross
       None => {
+        // 交叉轴上的可用空间：扣掉子项的外边距，按上下限夹取，至少是内边距加边框
+        let child_available_cross = match fx_size_cross(available_space, dir) {
+          @geometry.AvailDefinite(val) =>
+            @geometry.AvailDefinite(
+              fx_maxf(
+                fx_clamp(
+                  fx_maxf(val - fx_rect_cross_sum(child.margin, dir), 0.0),
+                  transferred_min_cross,
+                  transferred_max_cross,
+                ),
+                padding_border_sum,
+              ),
+            )
+          space => space
+        }
         let output = view.compute_child_layout(
           child.node,
           fx_layout_input(
@@ -620,9 +622,9 @@ fn[C] fx_determine_hypothetical_cross_size(
               RequestedHorizontal
             },
             if dir.is_row {
-              Size(width=Some(child.target_size.width), height=child_cross)
+              Size(width=Some(child.target_size.width), height=None)
             } else {
-              Size(width=child_cross, height=Some(child.target_size.height))
+              Size(width=None, height=Some(child.target_size.height))
             },
             fx_item_known_dimension_definiteness(constants, child),
             constants.node_inner_size,
@@ -635,9 +637,9 @@ fn[C] fx_determine_hypothetical_cross_size(
           false,
         )
         let measured_cross = fx_size_cross(output.size, dir)
-        fx_max(
+        fx_maxf(
           fx_clamp(measured_cross, transferred_min_cross, transferred_max_cross),
-          Some(padding_border_sum),
+          padding_border_sum,
         )
       }
     }
@@ -849,29 +851,33 @@ fn[C] fx_determine_used_cross_size(
         !fx_rect_cross_end(child.margin_is_auto, dir) &&
         child.align_self is ItemsStretch &&
         fx_size_cross(child_style.size, dir) is DimAuto {
-        // 这里的上限不看经宽高比换算的：浏览器都这样
-        let max_size_ignoring_aspect_ratio = fx_opt_size_add(
-          fx_resolve_size(child_style.max_size, constants.node_inner_size),
-          fx_size_opts(
-            if child_style.box_sizing is ContentBox {
-              let padding = @util.resolve_rect_width_basis(
-                child_style.padding,
-                fx_parent_available(constants.node_inner_size),
-              )
-              let border = @util.resolve_rect_width_basis(
-                child_style.border,
-                fx_parent_available(constants.node_inner_size),
-              )
-              fx_rect_sum_axes(fx_rect_add(padding, border))
-            } else {
-              Size::zero()
-            },
+        // 这里的上限不看经宽高比换算的：浏览器都这样。只用到交叉轴上的那一维
+        // （`fx_opt_size_add(fx_resolve_size(max_size, node_inner_size), fx_size_opts(box_sizing_adjustment))`）
+        let box_sizing_adjustment_cross = if child_style.box_sizing
+          is ContentBox {
+          let padding = @util.resolve_rect_width_basis(
+            child_style.padding,
+            fx_parent_available(constants.node_inner_size),
+          )
+          let border = @util.resolve_rect_width_basis(
+            child_style.border,
+            fx_parent_available(constants.node_inner_size),
+          )
+          fx_size_cross(fx_rect_sum_axes(fx_rect_add(padding, border)), dir)
+        } else {
+          0.0
+        }
+        let max_cross_ignoring_aspect_ratio = opt_add_f(
+          resolve_dimension_opt(
+            fx_size_cross(child_style.max_size, dir),
+            fx_size_cross(constants.node_inner_size, dir),
           ),
+          box_sizing_adjustment_cross,
         )
         fx_clamp(
           fx_maxf(line_cross_size - fx_rect_cross_sum(child.margin, dir), 0.0),
           fx_size_cross(child.min_size, dir),
-          fx_size_cross(max_size_ignoring_aspect_ratio, dir),
+          max_cross_ignoring_aspect_ratio,
         )
       } else {
         fx_size_cross(child.hypothetical_inner_size, dir)

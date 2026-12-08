@@ -478,6 +478,9 @@ fn rect_is_zero(rect : Rect[Dimension]) -> Bool {
 /// 每条边各自取整，子节点再减去父节点取整后的位置，各条边都落在整像素上（父节点
 /// 在 0.6、子节点相对它 -0.4 时，子节点取整到 0.2 所在的 0，而不是 1 - 0）。相对
 /// 位置取整后差多少取决于子树被放到了哪里，所以沿用了缓存的子树也要每次都走一遍。
+///
+/// 每帧整棵树都要走一遍，多数节点的最终布局和上一帧一样：算出来和上一次每一位都
+/// 相同、其余各项也还是那几个对象时，沿用上一次的最终布局，不另建。
 fn[C] finalize_layout_tree(
   tree : ChicleTree[C],
   root : NodeId,
@@ -485,55 +488,57 @@ fn[C] finalize_layout_tree(
 ) -> Unit {
   // 栈留在树里，容量下次接着用：每帧每个布局树都要走一遍
   let stack = tree.finalize_stack
-  stack.clear()
   let mut count = 0
-  stack.push({ node: root, x: 0.0, y: 0.0, rounded_x: 0.0, rounded_y: 0.0, })
+  stack.set(count, root, 0.0, 0.0, 0.0, 0.0)
   count += 1
   while count > 0 {
     count -= 1
-    let cur = stack[count]
-    if !tree.nodes[cur.node].alive {
+    let node_id = stack.nodes[count]
+    let cur_x = stack.x[count]
+    let cur_y = stack.y[count]
+    let cur_rounded_x = stack.rounded_x[count]
+    let cur_rounded_y = stack.rounded_y[count]
+    let node = tree.nodes[node_id]
+    if !node.alive {
       continue
     }
-    let layout = tree.nodes[cur.node].unrounded_layout
-    let left = cur.x + layout.location.x
-    let top = cur.y + layout.location.y
+    let layout = node.unrounded_layout
+    let left = cur_x + layout.location.x
+    let top = cur_y + layout.location.y
     let rounded_left = left.round()
     let rounded_top = top.round()
-    let final_layout = if round {
+    if round {
       let rounded_right = (left + layout.size.width).round()
       let rounded_bottom = (top + layout.size.height).round()
-      {
-        ..layout,
-        location: Point(
-          x=rounded_left - cur.rounded_x,
-          y=rounded_top - cur.rounded_y,
-        ),
-        size: Size(
-          width=@util.max_double(rounded_right - rounded_left, 0.0),
-          height=@util.max_double(rounded_bottom - rounded_top, 0.0),
-        ),
+      let x = rounded_left - cur_rounded_x
+      let y = rounded_top - cur_rounded_y
+      let width = @util.max_double(rounded_right - rounded_left, 0.0)
+      let height = @util.max_double(rounded_bottom - rounded_top, 0.0)
+      let previous = node.final_layout
+      let unchanged = previous.order == layout.order &&
+        physical_equal(previous.content_size, layout.content_size) &&
+        physical_equal(previous.scrollbar_size, layout.scrollbar_size) &&
+        physical_equal(previous.border, layout.border) &&
+        physical_equal(previous.padding, layout.padding) &&
+        same_bits(previous.location.x, x) &&
+        same_bits(previous.location.y, y) &&
+        same_bits(previous.size.width, width) &&
+        same_bits(previous.size.height, height)
+      if !unchanged {
+        node.final_layout = {
+          ..layout,
+          location: point_reusing(x, y, previous.location),
+          size: size_reusing(width, height, previous.size),
+        }
       }
     } else {
-      layout
+      node.final_layout = layout
     }
-    tree.set_final_layout(cur.node, final_layout)
-    tree.nodes[cur.node].dirty = false
+    node.dirty = false
     let rounded_x = if round { rounded_left } else { left }
     let rounded_y = if round { rounded_top } else { top }
-    for child_id in tree.children[cur.node] {
-      let pending : Pending = {
-        node: child_id,
-        x: left,
-        y: top,
-        rounded_x,
-        rounded_y,
-      }
-      if count < stack.length() {
-        stack[count] = pending
-      } else {
-        stack.push(pending)
-      }
+    for child_id in tree.children[node_id] {
+      stack.set(count, child_id, left, top, rounded_x, rounded_y)
       count += 1
     }
   }
@@ -541,13 +546,58 @@ fn[C] finalize_layout_tree(
 
 ///|
 /// 定最终布局时还没处理的节点：它的绝对位置，取整前的（子节点从这里接着累计）
-/// 和取整后的（子节点的相对位置要减去它）。
-priv struct Pending {
-  node : NodeId
-  x : Double
-  y : Double
-  rounded_x : Double
-  rounded_y : Double
+/// 和取整后的（子节点的相对位置要减去它）。几列分开存，压栈不建对象。
+priv struct FinalizeStack {
+  nodes : Array[NodeId]
+  x : Array[Double]
+  y : Array[Double]
+  rounded_x : Array[Double]
+  rounded_y : Array[Double]
+}
+
+///|
+fn FinalizeStack::new() -> FinalizeStack {
+  { nodes: [], x: [], y: [], rounded_x: [], rounded_y: [], }
+}
+
+///|
+/// 写第 `index` 个位置（`index` 不超过已有的长度，等于时往后加）
+fn FinalizeStack::set(
+  self : FinalizeStack,
+  index : Int32,
+  node : NodeId,
+  x : Double,
+  y : Double,
+  rounded_x : Double,
+  rounded_y : Double,
+) -> Unit {
+  if index < self.nodes.length() {
+    self.nodes[index] = node
+    self.x[index] = x
+    self.y[index] = y
+    self.rounded_x[index] = rounded_x
+    self.rounded_y[index] = rounded_y
+  } else {
+    self.nodes.push(node)
+    self.x.push(x)
+    self.y.push(y)
+    self.rounded_x.push(rounded_x)
+    self.rounded_y.push(rounded_y)
+  }
+}
+
+///|
+/// 两个数拼成点；和 `existing` 每一位都相同时直接返回它，不另建对象
+fn point_reusing(
+  x : Double,
+  y : Double,
+  existing : Point[Double],
+) -> Point[Double] {
+  if same_bits(x, existing.x) && same_bits(y, existing.y) {
+    existing
+  } else {
+    Point(x~, y~)
+  }
 }
 
 ///|
@@ -597,41 +647,27 @@ fn[C] ChicleView::compute_child_layout(
   } else {
     inputs.run_mode
   }
-  match inputs.sizing_mode {
-    ContentSize | InherentSize => ()
-  }
-  match inputs.axis {
-    RequestedHorizontal | RequestedVertical | RequestedBoth => ()
-  }
-  let key = inputs.key()
-  match
-    restore_node_layout_from_cache(
-      tree,
-      node_id,
-      inputs.known_dimensions,
-      inputs.available_space,
-      key,
-      run_mode,
-      is_layout_root,
-    ) {
-    Some(output) => return output
+  match find_node_layout_cache(node.cache, inputs, run_mode, is_layout_root) {
+    Some(entry) => {
+      node.restore_cache_entry(entry)
+      return entry.content
+    }
     None => ()
   }
+  let has_children = tree.children[node_id].length() > 0
   // Flex and block layout size each child several times per pass, and every
   // size request lays out the whole subtree. Without this cache the cost of a
   // container grows exponentially with nesting depth.
-  let can_use_measure_cache = run_mode is ComputeSize &&
-    tree.children[node_id].length() > 0
+  let can_use_measure_cache = run_mode is ComputeSize && has_children
+  let key_hash = if can_use_measure_cache {
+    layout_input_cache_hash(inputs)
+  } else {
+    0L
+  }
   if can_use_measure_cache {
-    match
-      find_container_measure_cache(
-        node.cache,
-        inputs.known_dimensions,
-        inputs.available_space,
-        key,
-      ) {
+    match find_container_measure_cache(node.cache, inputs, key_hash) {
       Some(cached) => {
-        restore_container_measure(tree, node_id, cached)
+        node.restore_cache_entry(cached)
         return cached.content
       }
       None => ()
@@ -640,29 +676,30 @@ fn[C] ChicleView::compute_child_layout(
   // 沿用的整次布局只恢复这个节点自己，要求子节点还是那一次排出来的位置和尺寸。
   // 尺寸请求和隐藏布局会把子树重排一遍，之后子节点的状态和保存的那一条对不上，
   // 所以先作废；完整布局排完会重新保存一条。
-  if !(run_mode is PerformLayout) && tree.children[node_id].length() > 0 {
-    tree.nodes[node_id].cache.final_layout_entry = None
+  if !(run_mode is PerformLayout) && has_children {
+    node.cache.final_layout_entry = None
   }
   // 节点自己的百分比都按父节点的尺寸算（内边距、边框四边都按父节点的宽度）
-  let parent_available = fx_parent_available(inputs.parent_size)
+  let parent_size = inputs.parent_size
   let original_style = node.style
   let uses_content_box = original_style.box_sizing is ContentBox
   if uses_content_box {
-    tree.nodes[node_id].style = style_with_border_box_sizing(
-      original_style, parent_available,
+    node.style = style_with_border_box_sizing(
+      original_style,
+      fx_parent_available(parent_size),
     )
   }
-  tree.set_first_baselines(node_id, Point(x=None, y=None))
-  tree.nodes[node_id].cached_baseline = None
+  node.first_baselines = no_first_baselines
+  node.cached_baseline = None
   // 只有块级布局会报“能不能被折叠穿过去”，其余布局都是不能
-  tree.nodes[node_id].margins_can_collapse_through = false
+  node.margins_can_collapse_through = false
   if run_mode is PerformHiddenLayout {
     compute_hidden_layout(tree, node_id)
   } else {
     match node.style.display {
       DisplayNone => compute_hidden_layout(tree, node_id)
       DisplayGrid =>
-        if tree.children[node_id].length() == 0 {
+        if !has_children {
           compute_leaf_layout(self, node_id, inputs)
         } else {
           // 网格自己算百分比要包含块的尺寸（父节点的内容盒），和可用空间是两回事；
@@ -679,13 +716,13 @@ fn[C] ChicleView::compute_child_layout(
           )
         }
       DisplayBlock =>
-        if tree.children[node_id].length() == 0 {
+        if !has_children {
           compute_leaf_layout(self, node_id, inputs)
         } else {
           compute_block_layout(self, node_id, inputs)
         }
       _ =>
-        if tree.children[node_id].length() == 0 {
+        if !has_children {
           compute_leaf_layout(self, node_id, inputs)
         } else {
           compute_flexbox_layout(self, node_id, inputs)
@@ -693,48 +730,30 @@ fn[C] ChicleView::compute_child_layout(
     }
   }
 
-  apply_relative_inset_after_layout(tree, node_id, node.style, parent_available)
-  if run_mode is PerformLayout && tree.children[node_id].length() > 0 {
+  apply_relative_inset_after_layout(tree, node_id, node.style, parent_size)
+  if run_mode is PerformLayout && has_children {
     assign_child_layout_orders(tree, node_id, node.style.display)
   }
-  finalize_layout_metadata(tree, node_id, node.style, parent_available)
+  finalize_layout_metadata(tree, node_id, node.style, parent_size)
   let output = LayoutOutput::from_layout_and_first_baselines(
-    tree.nodes[node_id].unrounded_layout,
-    tree.nodes[node_id].first_baselines,
+    node.unrounded_layout,
+    node.first_baselines,
   )
   // 基线跟着布局走：上层按基线对齐时会一路读到子树深处（见 `baseline_offset_y`）。
   // 命中的缓存只恢复这个节点自己，子树里还是上一次的位置，所以每个有子节点的节点
   // 排完都把自己的基线记下来，之后一律读记下的那一个。
-  if tree.children[node_id].length() > 0 {
-    tree.nodes[node_id].cached_baseline = Some(baseline_offset_y(tree, node_id))
+  if has_children {
+    node.cached_baseline = Some(baseline_offset_y(tree, node_id))
   }
-  save_node_layout_cache(
-    tree,
-    node_id,
-    inputs.known_dimensions,
-    inputs.available_space,
-    output,
-    run_mode,
-    is_layout_root,
-    key,
-  )
+  save_node_layout_cache(node, inputs, output, run_mode, is_layout_root)
   if can_use_measure_cache {
     store_container_measure_cache(
-      tree.nodes[node_id].cache,
-      node_layout_cache_entry(
-        tree,
-        node_id,
-        inputs.known_dimensions,
-        inputs.available_space,
-        output,
-        false,
-        key~,
-        baseline=tree.nodes[node_id].cached_baseline,
-      ),
+      node.cache,
+      node_layout_cache_entry(node, inputs, key_hash, output, false),
     )
   }
   if uses_content_box {
-    tree.nodes[node_id].style = original_style
+    node.style = original_style
   }
   output
 }
@@ -752,8 +771,7 @@ fn[C] assign_child_layout_orders(
         let child = tree.nodes[child_id]
         if !(child.style.display is DisplayNone) &&
           child.style.position is PosRelative {
-          let layout = child.unrounded_layout
-          tree.set_unrounded_layout(child_id, { ..layout, order, })
+          child.set_layout_order(order)
           order = order + 1
         }
       }
@@ -762,8 +780,7 @@ fn[C] assign_child_layout_orders(
         if child.style.display is DisplayNone {
           order = order + 1
         } else if child.style.position is PosAbsolute {
-          let layout = child.unrounded_layout
-          tree.set_unrounded_layout(child_id, { ..layout, order, })
+          child.set_layout_order(order)
           order = order + 1
         }
       }
@@ -772,8 +789,7 @@ fn[C] assign_child_layout_orders(
       for source_order, child_id in tree.children[node_id] {
         let child = tree.nodes[child_id]
         if !(child.style.display is DisplayNone) {
-          let layout = child.unrounded_layout
-          tree.set_unrounded_layout(child_id, { ..layout, order: source_order, })
+          child.set_layout_order(source_order)
         }
       }
     DisplayBlock => {
@@ -781,8 +797,7 @@ fn[C] assign_child_layout_orders(
       for child_id in tree.children[node_id] {
         let child = tree.nodes[child_id]
         if !(child.style.display is DisplayNone) {
-          let layout = child.unrounded_layout
-          tree.set_unrounded_layout(child_id, { ..layout, order, })
+          child.set_layout_order(order)
           order = order + 1
         }
       }
@@ -792,77 +807,164 @@ fn[C] assign_child_layout_orders(
 }
 
 ///|
+/// 改节点布局里的次序；已经是它时不换掉整个布局
+fn NodeData::set_layout_order(self : NodeData, order : Int32) -> Unit {
+  let layout = self.unrounded_layout
+  if layout.order != order {
+    self.unrounded_layout = { ..layout, order, }
+  }
+}
+
+///|
+/// 两个数的每一位都相同（区分 `0.0` 和 `-0.0`）：沿用已有的对象时要求数值一位不差
+fn same_bits(a : Double, b : Double) -> Bool {
+  a.reinterpret_as_int64() == b.reinterpret_as_int64()
+}
+
+///|
+/// 四条边按包含块的宽度解析（同 `@util.resolve_rect_width_basis`，宽度不确定时按 0
+/// 算）。和 `existing` 每一位都相同时直接返回它，不另建对象。
+fn rect_width_basis_reusing(
+  rect : Rect[Dimension],
+  basis_width : Double,
+  existing : Rect[Double],
+) -> Rect[Double] {
+  let left = @util.resolve_dimension_width_basis(rect.left, basis_width)
+  let right = @util.resolve_dimension_width_basis(rect.right, basis_width)
+  let top = @util.resolve_dimension_width_basis(rect.top, basis_width)
+  let bottom = @util.resolve_dimension_width_basis(rect.bottom, basis_width)
+  if same_bits(left, existing.left) &&
+    same_bits(right, existing.right) &&
+    same_bits(top, existing.top) &&
+    same_bits(bottom, existing.bottom) {
+    existing
+  } else {
+    Rect(left~, right~, top~, bottom~)
+  }
+}
+
+///|
+/// 父节点的宽度当百分比基数：不确定时按 0 算（同 `fx_parent_available` 再交给
+/// `@util.resolve_rect_width_basis`）
+fn parent_width_basis(parent_size : Size[Double?]) -> Double {
+  match parent_size.width {
+    Some(v) => v
+    None => 0.0
+  }
+}
+
+///|
+/// 排完以后补上节点布局里的内边距、边框、滚动条槽和内容尺寸。内容尺寸是自己的
+/// 内容盒和每个子节点的内容贡献里最大的那个：子节点在可见（`visible`）的方向上
+/// 取边框盒和它的内容尺寸里大的，其余方向取边框盒，再加上它的位置；两个方向有
+/// 一个不是正数时不贡献。各项和布局里已有的每一位都相同时沿用原来的对象，都没变
+/// 就不换掉布局。
 fn[C] finalize_layout_metadata(
   tree : ChicleTree[C],
   node_id : NodeId,
   style : Style,
-  available_space : Size[AvailableSpace],
+  parent_size : Size[Double?],
 ) -> Unit {
   if style.display is DisplayNone {
     return
   }
-  let layout = tree.nodes[node_id].unrounded_layout
-  let padding = @util.resolve_rect_width_basis(style.padding, available_space)
-  let border = @util.resolve_rect_width_basis(style.border, available_space)
+  let node = tree.nodes[node_id]
+  let layout = node.unrounded_layout
+  let basis_width = parent_width_basis(parent_size)
+  let padding = node.padding_memo.resolve(style.padding, basis_width)
+  let border = node.border_memo.resolve(style.border, basis_width)
   let scrollbar_width = style.scrollbar_width
-  let scrollbar_size = Size(
-    width=match style.overflow.y {
-      OverflowScroll => scrollbar_width
-      _ => 0.0
-    },
-    height=match style.overflow.x {
-      OverflowScroll => scrollbar_width
-      _ => 0.0
-    },
-  )
-  let horizontal_inset = padding.left +
-    padding.right +
-    border.left +
-    border.right +
-    scrollbar_size.width
-  let vertical_inset = padding.top +
-    padding.bottom +
-    border.top +
-    border.bottom +
-    scrollbar_size.height
-  let content_size = if tree.children[node_id].length() == 0 {
+  let scrollbar_w = match style.overflow.y {
+    OverflowScroll => scrollbar_width
+    _ => 0.0
+  }
+  let scrollbar_h = match style.overflow.x {
+    OverflowScroll => scrollbar_width
+    _ => 0.0
+  }
+  let scrollbar_size = if same_bits(scrollbar_w, layout.scrollbar_size.width) &&
+    same_bits(scrollbar_h, layout.scrollbar_size.height) {
+    layout.scrollbar_size
+  } else {
+    Size(width=scrollbar_w, height=scrollbar_h)
+  }
+  let children = tree.children[node_id]
+  let content_size = if children.length() == 0 {
     layout.content_size
   } else {
-    let mut container_content_size = Size(
-      width=@util.max_double(layout.size.width - horizontal_inset, 0.0),
-      height=@util.max_double(layout.size.height - vertical_inset, 0.0),
-    )
-    for child_id in tree.children[node_id] {
+    let horizontal_inset = padding.left +
+      padding.right +
+      border.left +
+      border.right +
+      scrollbar_w
+    let vertical_inset = padding.top +
+      padding.bottom +
+      border.top +
+      border.bottom +
+      scrollbar_h
+    let mut width = @util.max_double(layout.size.width - horizontal_inset, 0.0)
+    let mut height = @util.max_double(layout.size.height - vertical_inset, 0.0)
+    for child_id in children {
       let child = tree.nodes[child_id]
       if !(child.style.display is DisplayNone) {
+        // 子节点的内容贡献，直接算成两个数，不建中间的尺寸
         let child_layout = child.unrounded_layout
-        let contribution = compute_content_size_contribution(
-          child_layout.location,
-          child_layout.size,
-          child_layout.content_size,
-          child.style.overflow,
+        let overflow = child.style.overflow
+        let contribution_width = match overflow.x {
+          OverflowVisible =>
+            @util.max_double(
+              child_layout.size.width,
+              child_layout.content_size.width,
+            )
+          _ => child_layout.size.width
+        }
+        let contribution_height = match overflow.y {
+          OverflowVisible =>
+            @util.max_double(
+              child_layout.size.height,
+              child_layout.content_size.height,
+            )
+          _ => child_layout.size.height
+        }
+        let visible = contribution_width > 0.0 && contribution_height > 0.0
+        width = @util.max_double(
+          width,
+          if visible {
+            child_layout.location.x + contribution_width
+          } else {
+            0.0
+          },
         )
-        container_content_size = Size(
-          width=@util.max_double(
-            container_content_size.width,
-            contribution.width,
-          ),
-          height=@util.max_double(
-            container_content_size.height,
-            contribution.height,
-          ),
+        height = @util.max_double(
+          height,
+          if visible {
+            child_layout.location.y + contribution_height
+          } else {
+            0.0
+          },
         )
       }
     }
-    container_content_size
+    if same_bits(width, layout.content_size.width) &&
+      same_bits(height, layout.content_size.height) {
+      layout.content_size
+    } else {
+      Size(width~, height~)
+    }
   }
-  tree.set_unrounded_layout(node_id, {
+  if physical_equal(padding, layout.padding) &&
+    physical_equal(border, layout.border) &&
+    physical_equal(scrollbar_size, layout.scrollbar_size) &&
+    physical_equal(content_size, layout.content_size) {
+    return
+  }
+  node.unrounded_layout = {
     ..layout,
     content_size,
     scrollbar_size,
     border,
     padding,
-  })
+  }
 }
 
 ///|
@@ -893,39 +995,22 @@ fn[C] ChicleView::measure_child_size(
 }
 
 ///|
-fn[C] restore_node_layout_from_cache(
-  tree : ChicleTree[C],
-  node_id : NodeId,
-  known_dimensions : Size[Double?],
-  available_space : Size[AvailableSpace],
-  key : LayoutKey,
-  run_mode : RunMode,
-  is_layout_root : Bool,
-) -> LayoutOutput? {
-  let node = tree.nodes[node_id]
-  match
-    find_node_layout_cache(
-      node.cache,
-      known_dimensions,
-      available_space,
-      key,
-      run_mode,
-      is_layout_root,
-    ) {
-    Some(entry) => {
-      tree.set_unrounded_layout(node_id, entry.layout)
-      node.cached_baseline = entry.baseline
-      tree.nodes[node_id].effective_margin_top = entry.effective_margin_top
-      tree.nodes[node_id].effective_margin_bottom = entry.effective_margin_bottom
-      tree.nodes[node_id].effective_margin_top_max_pos = entry.effective_margin_top_max_pos
-      tree.nodes[node_id].effective_margin_top_min_neg = entry.effective_margin_top_min_neg
-      tree.nodes[node_id].effective_margin_bottom_max_pos = entry.effective_margin_bottom_max_pos
-      tree.nodes[node_id].effective_margin_bottom_min_neg = entry.effective_margin_bottom_min_neg
-      tree.nodes[node_id].margins_can_collapse_through = entry.margins_can_collapse_through
-      Some(entry.content)
-    }
-    None => None
-  }
+/// 把缓存的那一次布局结果恢复到节点上：节点自己的布局、基线和外边距。子树不恢复：
+/// 整次布局的缓存要求子节点还是那一次排出来的样子；尺寸请求不决定最终位置，之后的
+/// 完整布局会重新排子树。
+fn NodeData::restore_cache_entry(
+  self : NodeData,
+  entry : NodeLayoutCacheEntry,
+) -> Unit {
+  self.unrounded_layout = entry.layout
+  self.cached_baseline = entry.baseline
+  self.effective_margin_top = entry.effective_margin_top
+  self.effective_margin_bottom = entry.effective_margin_bottom
+  self.effective_margin_top_max_pos = entry.effective_margin_top_max_pos
+  self.effective_margin_top_min_neg = entry.effective_margin_top_min_neg
+  self.effective_margin_bottom_max_pos = entry.effective_margin_bottom_max_pos
+  self.effective_margin_bottom_min_neg = entry.effective_margin_bottom_min_neg
+  self.margins_can_collapse_through = entry.margins_can_collapse_through
 }
 
 ///|
@@ -933,7 +1018,7 @@ fn[C] apply_relative_inset_after_layout(
   tree : ChicleTree[C],
   node_id : NodeId,
   style : Style,
-  available_space : Size[AvailableSpace],
+  parent_size : Size[Double?],
 ) -> Unit raise ChicleError {
   if style.display is DisplayNone {
     return
@@ -941,25 +1026,18 @@ fn[C] apply_relative_inset_after_layout(
   match style.position {
     PosRelative => {
       let inset = style.inset
-      let dx = match
-        @util.resolve_optional_dimension(inset.left, available_space.width) {
+      let dx = match resolve_dimension_opt(inset.left, parent_size.width) {
         Some(v) => v
         None =>
-          match
-            @util.resolve_optional_dimension(inset.right, available_space.width) {
+          match resolve_dimension_opt(inset.right, parent_size.width) {
             Some(v) => -v
             None => 0.0
           }
       }
-      let dy = match
-        @util.resolve_optional_dimension(inset.top, available_space.height) {
+      let dy = match resolve_dimension_opt(inset.top, parent_size.height) {
         Some(v) => v
         None =>
-          match
-            @util.resolve_optional_dimension(
-              inset.bottom,
-              available_space.height,
-            ) {
+          match resolve_dimension_opt(inset.bottom, parent_size.height) {
             Some(v) => -v
             None => 0.0
           }
@@ -973,21 +1051,34 @@ fn[C] apply_relative_inset_after_layout(
 }
 
 ///|
-fn[C] node_layout_cache_entry(
-  tree : ChicleTree[C],
-  node_id : NodeId,
-  known_dimensions : Size[Double?],
-  available_space : Size[AvailableSpace],
+/// 一个方向上的尺寸样式按父节点这一维的尺寸解析（Taffy `MaybeResolve`）：百分比在
+/// 父节点这一维不确定时当作 auto。同 `@util.resolve_optional_dimension` 配
+/// `fx_opt_available`，不建可用空间。
+fn resolve_dimension_opt(d : Dimension, basis : Double?) -> Double? {
+  match d {
+    DimAuto => None
+    DimLength(v) => Some(v)
+    DimPercent(p) =>
+      match basis {
+        Some(v) => Some(v * p)
+        None => None
+      }
+    DimMinMax(_, max) => resolve_dimension_opt(max, basis)
+    _ => None
+  }
+}
+
+///|
+fn node_layout_cache_entry(
+  node : NodeData,
+  inputs : LayoutInput,
+  key_hash : Int64,
   output : LayoutOutput,
   is_layout_root : Bool,
-  key~ : LayoutKey,
-  baseline~ : Double? = None,
 ) -> NodeLayoutCacheEntry {
-  let node = tree.nodes[node_id]
   {
-    known_dimensions,
-    available_space,
-    key,
+    inputs,
+    key_hash,
     content: output,
     layout: node.unrounded_layout,
     effective_margin_top: node.effective_margin_top,
@@ -998,53 +1089,26 @@ fn[C] node_layout_cache_entry(
     effective_margin_bottom_min_neg: node.effective_margin_bottom_min_neg,
     margins_can_collapse_through: node.margins_can_collapse_through,
     is_layout_root,
-    baseline,
+    baseline: node.cached_baseline,
   }
-}
-
-///|
-/// Restores the node state a size request leaves behind. Descendant layouts are
-/// not restored: a size request never decides final positions, and the later
-/// `PerformLayout` pass recomputes them.
-fn[C] restore_container_measure(
-  tree : ChicleTree[C],
-  node_id : NodeId,
-  entry : NodeLayoutCacheEntry,
-) -> Unit {
-  tree.set_unrounded_layout(node_id, entry.layout)
-  let node = tree.nodes[node_id]
-  node.cached_baseline = entry.baseline
-  node.effective_margin_top = entry.effective_margin_top
-  node.effective_margin_bottom = entry.effective_margin_bottom
-  node.effective_margin_top_max_pos = entry.effective_margin_top_max_pos
-  node.effective_margin_top_min_neg = entry.effective_margin_top_min_neg
-  node.effective_margin_bottom_max_pos = entry.effective_margin_bottom_max_pos
-  node.effective_margin_bottom_min_neg = entry.effective_margin_bottom_min_neg
-  node.margins_can_collapse_through = entry.margins_can_collapse_through
 }
 
 ///|
 /// 存下这次完整布局的结果。节点每次完整布局都会走到这里，已经有一条时原地更新，
 /// 不每次新建。
-fn[C] save_node_layout_cache(
-  tree : ChicleTree[C],
-  node_id : NodeId,
-  known_dimensions : Size[Double?],
-  available_space : Size[AvailableSpace],
+fn save_node_layout_cache(
+  node : NodeData,
+  inputs : LayoutInput,
   output : LayoutOutput,
   run_mode : RunMode,
   is_layout_root : Bool,
-  key : LayoutKey,
 ) -> Unit {
   if !(run_mode is PerformLayout) {
     return
   }
-  let node = tree.nodes[node_id]
   match node.cache.final_layout_entry {
     Some(entry) => {
-      entry.known_dimensions = known_dimensions
-      entry.available_space = available_space
-      entry.key = key
+      entry.inputs = inputs
       entry.content = output
       entry.layout = node.unrounded_layout
       entry.effective_margin_top = node.effective_margin_top
@@ -1059,16 +1123,7 @@ fn[C] save_node_layout_cache(
     }
     None =>
       node.cache.final_layout_entry = Some(
-        node_layout_cache_entry(
-          tree,
-          node_id,
-          known_dimensions,
-          available_space,
-          output,
-          is_layout_root,
-          key~,
-          baseline=node.cached_baseline,
-        ),
+        node_layout_cache_entry(node, inputs, 0L, output, is_layout_root),
       )
   }
 }

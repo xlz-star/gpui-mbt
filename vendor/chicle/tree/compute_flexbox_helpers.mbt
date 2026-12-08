@@ -22,16 +22,26 @@ priv struct FlexDir {
 }
 
 ///|
+/// 四种排列方向，`FlexDir` 不可变，各处共用
+let fx_dir_row : FlexDir = { is_row: true, is_reverse: false, }
+
+///|
+let fx_dir_row_reverse : FlexDir = { is_row: true, is_reverse: true, }
+
+///|
+let fx_dir_column : FlexDir = { is_row: false, is_reverse: false, }
+
+///|
+let fx_dir_column_reverse : FlexDir = { is_row: false, is_reverse: true, }
+
+///|
 fn fx_dir(direction : FlexDirection) -> FlexDir {
-  let is_row = match direction {
-    FlexRow | FlexRowReverse => true
-    FlexColumn | FlexColumnReverse => false
+  match direction {
+    FlexRow => fx_dir_row
+    FlexRowReverse => fx_dir_row_reverse
+    FlexColumn => fx_dir_column
+    FlexColumnReverse => fx_dir_column_reverse
   }
-  let is_reverse = match direction {
-    FlexRowReverse | FlexColumnReverse => true
-    FlexRow | FlexColumn => false
-  }
-  { is_row, is_reverse, }
 }
 
 ///|
@@ -284,17 +294,6 @@ fn fx_avail_size_into_opts(space : Size[AvailableSpace]) -> Size[Double?] {
 }
 
 ///|
-fn fx_avail_max(space : AvailableSpace, b : Double?) -> AvailableSpace {
-  match (space, b) {
-    (@geometry.AvailDefinite(v), Some(b)) =>
-      @geometry.AvailDefinite(if v > b { v } else { b })
-    (@geometry.AvailDefinite(_), None) => space
-    (@geometry.AvailMinContent, _) => @geometry.AvailMinContent
-    (@geometry.AvailMaxContent, _) => @geometry.AvailMaxContent
-  }
-}
-
-///|
 /// 按上下限夹取可用空间（Taffy `AvailableSpace::maybe_clamp`）：只夹确定的值，最小、
 /// 最大内容原样返回
 fn fx_avail_clamp(
@@ -382,14 +381,6 @@ fn fx_opt_size_add(a : Size[Double?], b : Size[Double?]) -> Size[Double?] {
 }
 
 ///|
-fn fx_opt_size_sub(a : Size[Double?], b : Size[Double?]) -> Size[Double?] {
-  Size(
-    width=fx_opt_sub(a.width, b.width),
-    height=fx_opt_sub(a.height, b.height),
-  )
-}
-
-///|
 fn fx_opt_size_clamp(
   v : Size[Double?],
   lo : Size[Double?],
@@ -433,11 +424,6 @@ fn fx_size_clamp(
     width=fx_clamp(v.width, lo.width, hi.width),
     height=fx_clamp(v.height, lo.height, hi.height),
   )
-}
-
-///|
-fn fx_size_max(v : Size[Double], b : Size[Double?]) -> Size[Double] {
-  Size(width=fx_max(v.width, b.width), height=fx_max(v.height, b.height))
 }
 
 // ---- 样式的解析 ---------------------------------------------------------------------------
@@ -595,6 +581,11 @@ fn fx_sum_axis_gaps(gap : Double, num_items : Int32) -> Double {
 }
 
 ///|
+/// 子节点的外边距不和父节点的折叠（flex、grid 的子项都是这样）。`Line` 不可变，各处
+/// 共用这一个
+let no_collapse_margins : Line[Bool] = Line(start=false, end=false)
+
+///|
 /// 把子节点交给布局算法排一遍，返回算法给的结果。已知尺寸算不算确定的尺寸
 /// （`known_definite`）单列：父节点按内容分下来的尺寸不算确定，子节点里的百分比
 /// 不按它算。
@@ -615,13 +606,37 @@ fn fx_layout_input(
     known_dimensions_are_definite: known_definite,
     parent_size,
     available_space,
-    vertical_margins_are_collapsible: Line(start=false, end=false),
+    vertical_margins_are_collapsible: no_collapse_margins,
+  }
+}
+
+///|
+/// 两个方向是否确定的四种组合，`Size` 不可变，各处共用
+let all_definite : Size[Bool] = Size(width=true, height=true)
+
+///|
+let only_width_definite : Size[Bool] = Size(width=true, height=false)
+
+///|
+let only_height_definite : Size[Bool] = Size(width=false, height=true)
+
+///|
+let none_definite : Size[Bool] = Size(width=false, height=false)
+
+///|
+/// 两个布尔值拼成的尺寸，取共用的那一个
+fn bool_size(width : Bool, height : Bool) -> Size[Bool] {
+  match (width, height) {
+    (true, true) => all_definite
+    (true, false) => only_width_definite
+    (false, true) => only_height_definite
+    (false, false) => none_definite
   }
 }
 
 ///|
 fn fx_all_definite() -> Size[Bool] {
-  Size(width=true, height=true)
+  all_definite
 }
 
 ///|
