@@ -85,10 +85,15 @@ case "${1:-}" in
     shift
     build_tool
     build_runner
-    if [ $# -gt 0 ] && [ "${1:-}" != "--last" ]; then
-      "$tool" minimize --runner "$runner" "$@"
+    # 给了文件就读文件，否则读标准输入；`--last` 这类开关原样交给工具
+    flags=(); files=()
+    for a in "$@"; do
+      case "$a" in --*) flags+=("$a") ;; *) files+=("$a") ;; esac
+    done
+    if [ ${#files[@]} -gt 0 ]; then
+      cat "${files[@]}" | "$tool" minimize --runner "$runner" ${flags[@]+"${flags[@]}"}
     else
-      read_stdin_records | "$tool" minimize --runner "$runner" "$@"
+      read_stdin_records | "$tool" minimize --runner "$runner" ${flags[@]+"${flags[@]}"}
     fi
     ;;
   show)

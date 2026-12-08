@@ -49,12 +49,6 @@ pub(all) enum FlexDirection {
 }
 
 ///|
-/// 主轴是不是水平方向。
-fn FlexDirection::is_horizontal(self : FlexDirection) -> Bool {
-  self is (Row | RowReverse)
-}
-
-///|
 /// 交叉轴对齐（`align-items` / `align-self`）。
 #derive(Eq, Debug)
 pub(all) enum Align {
@@ -373,25 +367,10 @@ fn LayoutStyle::to_chicle(self : LayoutStyle) -> @layout_style.Style {
         SpaceEvenly => AlignSpaceEvenly
       }
     }),
-    // 不换行的 flex 容器只有主轴间距起作用。Taffy 不计交叉轴上的间距，chicle 的
-    // flex 会把它算进内容尺寸（横排两行 20 高的子项、`gap: 6`，容器高 26 而不是
-    // 20），所以置 0。块级布局不看间距
-    gap: {
-      width: DimLength(
-        if self.cross_gap_ignored(Column) {
-          0.0
-        } else {
-          self.gap_x.to_double()
-        },
-      ),
-      height: DimLength(
-        if self.cross_gap_ignored(Row) {
-          0.0
-        } else {
-          self.gap_y.to_double()
-        },
-      ),
-    },
+    gap: Size(
+      width=DimLength(self.gap_x.to_double()),
+      height=DimLength(self.gap_y.to_double()),
+    ),
     flex_direction: match self.flex_direction {
       Row => FlexRow
       RowReverse => FlexRowReverse
@@ -407,14 +386,4 @@ fn LayoutStyle::to_chicle(self : LayoutStyle) -> @layout_style.Style {
     flex_grow: self.flex_grow.to_double(),
     flex_shrink: self.flex_shrink.to_double(),
   }
-}
-
-///|
-/// 不换行的 flex 容器，交叉轴（`direction` 是它的主轴）上的间距没有作用。
-fn LayoutStyle::cross_gap_ignored(
-  self : LayoutStyle,
-  direction : FlexDirection,
-) -> Bool {
-  !self.flex_wrap &&
-  self.flex_direction.is_horizontal() == direction.is_horizontal()
 }

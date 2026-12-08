@@ -1,8 +1,7 @@
-// gpui-mbt 补丁：flex 子项最终布局时，测量叶子（文字）的主轴尺寸总是已知的，
-// 和 taffy 一样按最终尺寸传（known_dimensions）。原先尺寸没被伸缩改变时传
-// `None`、可用空间是容器的确定宽度，叶子就按容器宽量：GPUI 的文字只有在宽度
-// 已知或确定时才折行，最小内容宽度等于完整宽度，放不下又缩不窄的文字于是按
-// 容器宽折成多行，而容器的高度还是按基准尺寸量出的那一行。
+// 测量叶子（文字）在 flex 子项的各次测量里拿到什么（Taffy 0.15.0 `compute/leaf.rs` 的
+// `compute_leaf_layout`）：求尺寸时已知尺寸照传；最终布局（`PerformLayout`）不看缓存，
+// 已知尺寸不给、可用空间就是排进去的最终尺寸。GPUI 的文字只在宽度已知或确定时折行，
+// 最小内容宽度等于完整宽度、放不下又缩不窄的文字因此保持一行。
 
 ///|
 /// 叶子的每次测量：(已知尺寸, 可用空间)。
@@ -59,13 +58,13 @@ fn measure_recording(
 }
 
 ///|
-/// 宽度不确定时可用宽度不会是确定值：文字只在最小内容、最大内容宽度下量，
-/// 不会按容器的宽度折行。
-fn assert_no_definite_measure_without_known_width(
+/// 求尺寸的测量：已知宽度给了，或者可用宽度不是确定的值，文字不会按容器的宽度折行。
+/// 最后一次是最终布局，另查。
+fn assert_size_measures_without_known_width_are_unconstrained(
   calls : Array[MeasureCall],
 ) -> Unit raise {
-  for call in calls {
-    let (known, available) = call
+  for i in 0..<(calls.length() - 1) {
+    let (known, available) = calls[i]
     assert_true(
       known.width is Some(_) ||
       available.width is AvailMinContent ||
@@ -73,6 +72,20 @@ fn assert_no_definite_measure_without_known_width(
       msg="宽度不确定时按确定宽度量了",
     )
   }
+}
+
+///|
+/// 最终布局的那一次测量：已知尺寸都不给，可用空间就是排进去的最终尺寸
+fn assert_final_measure_gets_final_size(
+  calls : Array[MeasureCall],
+  width : Double,
+  height : Double,
+) -> Unit raise {
+  let (known, available) = calls[calls.length() - 1]
+  assert_eq(known.width, None)
+  assert_eq(known.height, None)
+  assert_true(available.width is AvailDefinite(w) && w == width)
+  assert_true(available.height is AvailDefinite(h) && h == height)
 }
 
 ///|
@@ -94,7 +107,7 @@ fn container(width : Double) -> @regression.Style {
 }
 
 ///|
-test "flex 行里放不下的文字不折行：叶子的最终测量拿到 known = Some(最终主轴尺寸)，高度和最终布局一致" {
+test "flex 行里放不下的文字不折行：最终布局按最终主轴尺寸量，高度和最终布局一致" {
   let chicle : @regression.ChicleTree[Unit] = ChicleTree()
   let leaf = chicle.new_leaf_with_context(@regression.Style::default(), ())
   let icon = chicle.new_leaf(fixed_box(16.0, 16.0))
@@ -112,11 +125,9 @@ test "flex 行里放不下的文字不折行：叶子的最终测量拿到 known
   assert_eq(leaf_layout.size.height, 10.0)
   assert_eq(leaf_layout.location.x, 26.0)
   assert_eq(chicle.layout(row).size.height, 16.0)
-  // 最后一次测量是最终布局：按最终主轴尺寸量
-  let (known, _) = calls[calls.length() - 1]
-  assert_eq(known.width, Some(120.0))
-  assert_eq(known.height, None)
-  assert_no_definite_measure_without_known_width(calls)
+  // 最后一次测量是最终布局：已知尺寸不给，可用空间就是最终尺寸 120 x 10
+  assert_final_measure_gets_final_size(calls, 120.0, 10.0)
+  assert_size_measures_without_known_width_are_unconstrained(calls)
 }
 
 ///|
@@ -140,13 +151,13 @@ test "折行的 flex 行里，落在自己那一行上的文字同样按最终�
   assert_eq(leaf_layout.size.height, 10.0)
   assert_eq(leaf_layout.location.y, 16.0)
   assert_eq(chicle.layout(row).size.height, 26.0)
-  let (known, _) = calls[calls.length() - 1]
-  assert_eq(known.width, Some(120.0))
-  assert_no_definite_measure_without_known_width(calls)
+  // 最后一次测量是最终布局：已知尺寸不给，可用空间就是最终尺寸 120 x 10
+  assert_final_measure_gets_final_size(calls, 120.0, 10.0)
+  assert_size_measures_without_known_width_are_unconstrained(calls)
 }
 
 ///|
-test "纵向容器里叶子的最终布局沿用基准尺寸的测量，不再按容器的确定高度量一次" {
+test "纵向容器里叶子的最终布局按最终尺寸再量一次，不沿用测量" {
   let chicle : @regression.ChicleTree[Unit] = ChicleTree()
   let leaf = chicle.new_leaf_with_context(@regression.Style::default(), ())
   let footer = chicle.new_leaf(fixed_box(40.0, 12.0))
@@ -164,9 +175,10 @@ test "纵向容器里叶子的最终布局沿用基准尺寸的测量，不再�
   assert_eq(leaf_layout.size.width, 120.0)
   assert_eq(leaf_layout.size.height, 10.0)
   assert_eq(chicle.layout(footer).location.y, 10.0)
-  // 只在量基准尺寸时测了一次（最终布局高度已知，缓存直接命中）
-  assert_eq(calls.length(), 1)
+  // 先按最大内容宽度量一次基准尺寸（已知尺寸都不给）
   let (known, _) = calls[0]
   assert_eq(known.width, None)
   assert_eq(known.height, None)
+  // 最终布局不沿用测量：已知尺寸不给，可用空间是最终尺寸 120 x 10
+  assert_final_measure_gets_final_size(calls, 120.0, 10.0)
 }

@@ -52,23 +52,3 @@ fn[C] offset_layout(
     location: { x: layout.location.x + dx, y: layout.location.y + dy, },
   })
 }
-
-///|
-fn[C] subtree_has_measure_context(
-  tree : ChicleTree[C],
-  node_id : NodeId,
-) -> Bool raise ChicleError {
-  match tree.nodes.get(node_id) {
-    Some(_) => ()
-    None => raise InvalidNodeId(node_id)
-  }
-  if tree.node_context_data[node_id] is Some(_) {
-    return true
-  }
-  for child_id in tree.children[node_id] {
-    if subtree_has_measure_context(tree, child_id) {
-      return true
-    }
-  }
-  false
-}

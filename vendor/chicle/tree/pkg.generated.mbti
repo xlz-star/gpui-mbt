@@ -7,7 +7,7 @@ import {
 }
 
 // Values
-pub fn layout_input_for_compute_size(@geometry.Size[Double?], @geometry.Size[Double?], @geometry.Size[@geometry.AvailableSpace], SizingMode, RequestedAxis, @geometry.Line[Bool]) -> LayoutInput
+pub fn layout_input_for_compute_size(@geometry.Size[Double?], @geometry.Size[Double?], @geometry.Size[@geometry.AvailableSpace], SizingMode, RequestedAxis, @geometry.Line[Bool], known_dimensions_are_definite? : @geometry.Size[Bool]) -> LayoutInput
 
 pub fn layout_input_for_perform_layout(@geometry.Size[Double?], @geometry.Size[@geometry.AvailableSpace]) -> LayoutInput
 
@@ -60,6 +60,7 @@ pub(all) struct LayoutInput {
   sizing_mode : SizingMode
   axis : RequestedAxis
   known_dimensions : @geometry.Size[Double?]
+  known_dimensions_are_definite : @geometry.Size[Bool]
   parent_size : @geometry.Size[Double?]
   available_space : @geometry.Size[@geometry.AvailableSpace]
   vertical_margins_are_collapsible : @geometry.Line[Bool]

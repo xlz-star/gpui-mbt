@@ -91,11 +91,17 @@ pub(all) enum RequestedAxis {
 }
 
 ///|
+/// 交给布局算法的输入。`known_dimensions` 和 `available_space` 是让节点排进去的约束；
+/// `parent_size` 是父节点的内容盒尺寸，节点自己的百分比（尺寸、上下限、内边距、
+/// 边框、外边距、定位）按它解析，某一维是 `None` 时百分比当作 auto。
 pub(all) struct LayoutInput {
   run_mode : RunMode
   sizing_mode : SizingMode
   axis : RequestedAxis
   known_dimensions : Size[Double?]
+  /// 已知尺寸算不算确定的尺寸（Taffy 的 `known_dimensions_are_definite`）。父节点按
+  /// 内容分下来的尺寸不算确定：子节点里的百分比不按它算，折行也不按它分行。
+  known_dimensions_are_definite : Size[Bool]
   parent_size : Size[Double?]
   available_space : Size[AvailableSpace]
   vertical_margins_are_collapsible : Line[Bool]
@@ -108,6 +114,7 @@ pub fn LayoutInput::hidden() -> LayoutInput {
     sizing_mode: InherentSize,
     axis: RequestedBoth,
     known_dimensions: Size(width=None, height=None),
+    known_dimensions_are_definite: Size(width=true, height=true),
     parent_size: Size(width=None, height=None),
     available_space: Size(width=AvailMaxContent, height=AvailMaxContent),
     vertical_margins_are_collapsible: Line(start=false, end=false),
@@ -115,6 +122,8 @@ pub fn LayoutInput::hidden() -> LayoutInput {
 }
 
 ///|
+/// 按样式排一遍（`SizingMode::InherentSize`）。没有另外给父节点的尺寸，百分比按确定的
+/// 可用空间算
 pub fn layout_input_for_perform_layout(
   known_dimensions : Size[Double?],
   available_space : Size[AvailableSpace],
@@ -124,7 +133,11 @@ pub fn layout_input_for_perform_layout(
     sizing_mode: InherentSize,
     axis: RequestedBoth,
     known_dimensions,
-    parent_size: known_dimensions,
+    known_dimensions_are_definite: Size(width=true, height=true),
+    parent_size: Size(
+      width=available_space.width.into_option(),
+      height=available_space.height.into_option(),
+    ),
     available_space,
     vertical_margins_are_collapsible: Line(start=false, end=false),
   }
@@ -138,12 +151,14 @@ pub fn layout_input_for_compute_size(
   sizing_mode : SizingMode,
   axis : RequestedAxis,
   vertical_margins_are_collapsible : Line[Bool],
+  known_dimensions_are_definite~ : Size[Bool] = Size(width=true, height=true),
 ) -> LayoutInput {
   {
     run_mode: ComputeSize,
     sizing_mode,
     axis,
     known_dimensions,
+    known_dimensions_are_definite,
     parent_size,
     available_space,
     vertical_margins_are_collapsible,
@@ -155,6 +170,85 @@ pub fn requested_axis_from_absolute(axis : AbsoluteAxis) -> RequestedAxis {
   match axis {
     Horizontal => RequestedHorizontal
     Vertical => RequestedVertical
+  }
+}
+
+///|
+/// 布局输入里除已知尺寸、可用空间、运行方式以外的部分。它们同样决定布局的结果，所以
+/// 和已知尺寸、可用空间一起是缓存的键（Taffy 0.15.0 `tree/cache.rs` 的 `CacheKey`、
+/// `CacheMode`）。
+priv struct LayoutKey {
+  parent_size : Size[Double?]
+  /// 已知尺寸算不算确定的（没有已知尺寸的方向算确定）
+  known_definite : Size[Bool]
+  sizing_mode : SizingMode
+  axis : RequestedAxis
+  vertical_margins_are_collapsible : Line[Bool]
+}
+
+///|
+fn LayoutInput::key(self : LayoutInput) -> LayoutKey {
+  {
+    parent_size: self.parent_size,
+    known_definite: {
+      width: self.known_dimensions_are_definite.width ||
+      self.known_dimensions.width is None,
+      height: self.known_dimensions_are_definite.height ||
+      self.known_dimensions.height is None,
+    },
+    sizing_mode: self.sizing_mode,
+    axis: self.axis,
+    vertical_margins_are_collapsible: self.vertical_margins_are_collapsible,
+  }
+}
+
+///|
+/// 完整布局的缓存只能沿用输入完全相同的那一条
+fn layout_key_equal(a : LayoutKey, b : LayoutKey) -> Bool {
+  @util.optional_double_equal(a.parent_size.width, b.parent_size.width) &&
+  @util.optional_double_equal(a.parent_size.height, b.parent_size.height) &&
+  a.known_definite.width == b.known_definite.width &&
+  a.known_definite.height == b.known_definite.height &&
+  sizing_mode_equal(a.sizing_mode, b.sizing_mode) &&
+  requested_axis_equal(a.axis, b.axis) &&
+  a.vertical_margins_are_collapsible.start ==
+  b.vertical_margins_are_collapsible.start &&
+  a.vertical_margins_are_collapsible.end ==
+  b.vertical_margins_are_collapsible.end
+}
+
+///|
+/// 尺寸请求的缓存：父节点的尺寸、已知尺寸是否确定、求法、外边距能不能折叠都要相同。
+/// 只求了一个方向的尺寸的那一条只能给同一个方向的请求用，两个方向都求过的哪条都能用
+fn measure_key_matches(entry : LayoutKey, key : LayoutKey) -> Bool {
+  @util.optional_double_equal(entry.parent_size.width, key.parent_size.width) &&
+  @util.optional_double_equal(entry.parent_size.height, key.parent_size.height) &&
+  entry.known_definite.width == key.known_definite.width &&
+  entry.known_definite.height == key.known_definite.height &&
+  sizing_mode_equal(entry.sizing_mode, key.sizing_mode) &&
+  (entry.axis is RequestedBoth || requested_axis_equal(entry.axis, key.axis)) &&
+  entry.vertical_margins_are_collapsible.start ==
+  key.vertical_margins_are_collapsible.start &&
+  entry.vertical_margins_are_collapsible.end ==
+  key.vertical_margins_are_collapsible.end
+}
+
+///|
+fn sizing_mode_equal(a : SizingMode, b : SizingMode) -> Bool {
+  match (a, b) {
+    (ContentSize, ContentSize) => true
+    (InherentSize, InherentSize) => true
+    _ => false
+  }
+}
+
+///|
+fn requested_axis_equal(a : RequestedAxis, b : RequestedAxis) -> Bool {
+  match (a, b) {
+    (RequestedHorizontal, RequestedHorizontal) => true
+    (RequestedVertical, RequestedVertical) => true
+    (RequestedBoth, RequestedBoth) => true
+    _ => false
   }
 }
 
@@ -172,6 +266,7 @@ type LeafMeasureCacheEntry = CacheEntry[Size[Double]]
 priv struct NodeLayoutCacheEntry {
   mut known_dimensions : Size[Double?]
   mut available_space : Size[AvailableSpace]
+  mut key : LayoutKey
   mut content : LayoutOutput
   /// 节点自己的布局，位置只含 `position: relative` 的偏移（父节点给的位置不存）
   mut layout : Layout
@@ -184,7 +279,6 @@ priv struct NodeLayoutCacheEntry {
   mut margins_can_collapse_through : Bool
   /// 存这一条时子元素的外边距能不能和本节点一起折叠。块级布局的结果取决于它，
   /// 所以也是缓存键的一部分
-  mut vertical_margins_are_collapsible : Line[Bool]
   mut is_layout_root : Bool
   /// 尺寸请求排完时节点自己的基线（从它的子树算出来的），只给尺寸缓存用
   mut baseline : Double?
@@ -314,8 +408,4 @@ priv struct ChicleView[C] {
   measure_function : (Size[Double?], Size[AvailableSpace], NodeId, C?, Style) -> Size[
     Double,
   ]
-  /// 正被临时清掉尺寸去量的节点（`resolve_flex_auto_min_main`），-1 表示没有。它
-  /// 这一次量出来的尺寸不能进尺寸缓存，也不能拿缓存里的当结果：样式马上就恢复，
-  /// 缓存键里看不出这一次的样式和保存时不一样。
-  cleared_style_node : Ref[NodeId]
 }

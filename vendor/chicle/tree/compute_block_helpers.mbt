@@ -58,14 +58,6 @@ fn collapse_state_merge(
 }
 
 ///|
-fn bp_opt(available : AvailableSpace) -> Double? {
-  match available {
-    @geometry.AvailDefinite(v) => Some(v)
-    _ => None
-  }
-}
-
-///|
 /// 按基数解析长度百分比；`min-content`、`max-content` 这类关键字和基数未知时的百分比
 /// 都当作 auto。
 fn bp_resolve(d : Dimension, basis : Double?) -> Double? {
@@ -181,15 +173,6 @@ fn bp_maybe_sub(v : Double?, sub : Double) -> Double? {
 fn bp_avail_sub(a : AvailableSpace, rhs : Double) -> AvailableSpace {
   match a {
     @geometry.AvailDefinite(v) => @geometry.AvailDefinite(v - rhs)
-    _ => a
-  }
-}
-
-///|
-fn bp_max0(a : AvailableSpace) -> AvailableSpace {
-  match a {
-    @geometry.AvailDefinite(v) =>
-      @geometry.AvailDefinite(@util.max_double(v, 0.0))
     _ => a
   }
 }

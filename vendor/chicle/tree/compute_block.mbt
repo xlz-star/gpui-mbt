@@ -31,7 +31,6 @@ fn[C] compute_block_layout(
   view : ChicleView[C],
   node_id : NodeId,
   inputs : LayoutInput,
-  is_layout_root : Bool,
 ) -> Unit raise ChicleError {
   let tree = view.tree
   let node = match tree.nodes.get(node_id) {
@@ -48,26 +47,19 @@ fn[C] compute_block_layout(
   let establishes_new_bfc = is_scroll_container ||
     style.align_content is Some(_)
   let available = inputs.available_space
-  let own_margin = @util.resolve_rect_width_basis(style.margin, available)
-  // 布局根的可用空间不含它自己的外边距，宽度撑满这个空间
-  let node_available = if is_layout_root {
-    Size(
-      width=bp_max0(
-        bp_avail_sub(available.width, own_margin.left + own_margin.right),
-      ),
-      height=bp_max0(
-        bp_avail_sub(available.height, own_margin.top + own_margin.bottom),
-      ),
-    )
-  } else {
-    available
-  }
+  // 自己的百分比按父节点的尺寸解析（Taffy 的 `parent_size`），可用空间只是排进去的约束
+  let parent_available = fx_parent_available(inputs.parent_size)
+  let own_margin = @util.resolve_rect_width_basis(
+    style.margin,
+    parent_available,
+  )
+  let node_available = available
   // 块级父元素和 flex 父元素传下来的可用宽度都是父节点的内容宽度（不含本节点自己的
   // 横向外边距），百分比按它算
-  let parent_width = bp_opt(available.width)
-  let parent_height = bp_opt(available.height)
-  let padding = @util.resolve_rect_width_basis(style.padding, available)
-  let border = @util.resolve_rect_width_basis(style.border, available)
+  let parent_width = inputs.parent_size.width
+  let parent_height = inputs.parent_size.height
+  let padding = @util.resolve_rect_width_basis(style.padding, parent_available)
+  let border = @util.resolve_rect_width_basis(style.border, parent_available)
   let padding_border_size = Size(
     width=padding.left + padding.right + border.left + border.right,
     height=padding.top + padding.bottom + border.top + border.bottom,
@@ -93,9 +85,13 @@ fn[C] compute_block_layout(
     ),
     aspect_ratio,
   )
-  // 自己的尺寸总是生效：Taffy 求内容尺寸（`ContentSize`）时由调用方把解析好的尺寸
-  // 当已知尺寸传进来，flex 调用方传“未知”时也按自己的尺寸算
-  let clamped_style_size = bp_size_clamp(style_size, min_size, max_size)
+  // 求内容尺寸（`ContentSize`）时不看自己的尺寸，只有已知尺寸算数（Taffy 的
+  // `compute_block_layout`）：flex 子项的基准尺寸和自动最小尺寸才会按内容量
+  let clamped_style_size = if inputs.sizing_mode is ContentSize {
+    fx_opt_size_none()
+  } else {
+    bp_size_clamp(style_size, min_size, max_size)
+  }
   // 最小最大同时给出且最大不大于最小时，尺寸就是最小
   let min_max_definite_size = Size(
     width=match (min_size.width, max_size.width) {
@@ -107,11 +103,7 @@ fn[C] compute_block_layout(
       _ => None
     },
   )
-  let root_width = if is_layout_root {
-    bp_opt(node_available.width)
-  } else {
-    None
-  }
+  let root_width : Double? = None
   let known_dimensions = bp_size_max(
     bp_size_or(
       inputs.known_dimensions,
@@ -147,12 +139,8 @@ fn[C] compute_block_layout(
   // 已知高度算不算确定的尺寸（Taffy 的 `known_dimensions_are_definite`）：块级
   // 父节点和布局根给的、自己尺寸给出的都是；flex 父节点给的只有可用空间在这一维是
   // 确定值时才算。算确定的尺寸时，里面的百分比高度才能按它算
-  let known_height_definite = known_dimensions.height is Some(_) &&
-    (
-      inputs.known_dimensions.height is None ||
-      available.height is @geometry.AvailDefinite(_) ||
-      style_size.height is Some(_)
-    )
+  let known_height_definite = inputs.known_dimensions_are_definite.height ||
+    inputs.known_dimensions.height is None
   let percentage_basis_dimensions = Size(
     width=known_dimensions.width,
     height=if known_height_definite { known_dimensions.height } else { None },
@@ -337,7 +325,8 @@ fn[C] compute_block_layout(
   let can_be_collapsed_through = !has_styles_preventing_being_collapsed_through &&
     container_outer_height == 0.0 &&
     all_in_flow_can_collapse_through
-  tree.set_first_baselines(node_id, Point(x=first_baseline, y=None))
+  // 第一条基线记在竖直方向上（Taffy 的 `Baselines::from_first`），flex 父节点从这里读
+  tree.set_first_baselines(node_id, Point(x=None, y=first_baseline))
   block_set_margin_state(
     tree,
     node_id,
@@ -370,11 +359,6 @@ fn[C] compute_block_layout(
     } else {
       ()
     }
-  }
-  if is_layout_root && (own_margin.left != 0.0 || own_margin.top != 0.0) {
-    offset_layout(tree, node_id, own_margin.left, own_margin.top)
-  } else {
-    ()
   }
 }
 
@@ -570,16 +554,10 @@ fn[C] block_perform_final_layout(
             height=height_basis,
           )
         } else {
-          // flex、grid 子元素：已知的高度给成确定的可用空间，chicle 的 flex 据此认为
-          // 高度是确定的尺寸，里面的百分比高度才按它算（taffy 用
-          // `known_dimensions_are_definite` 表达这一点）；高度不确定时是最大内容高度，
-          // 不会因此撑满容器
+          // flex、grid 子元素拿到的可用高度也是容器确定的内容高度
           Size(
             width=@geometry.AvailDefinite(stretch_width),
-            height=match known_dimensions.height {
-              Some(h) => @geometry.AvailDefinite(h)
-              None => @geometry.AvailMaxContent
-            },
+            height=height_basis,
           )
         }
         let child_inputs : LayoutInput = {
@@ -587,7 +565,11 @@ fn[C] block_perform_final_layout(
           sizing_mode: InherentSize,
           axis: RequestedBoth,
           known_dimensions,
-          parent_size: known_dimensions,
+          parent_size: Size(
+            width=Some(container_inner_width),
+            height=inset_height_basis,
+          ),
+          known_dimensions_are_definite: Size(width=true, height=true),
           available_space: child_available,
           vertical_margins_are_collapsible: if is_in_same_bfc {
             collapsible_child
@@ -782,7 +764,7 @@ fn[C] block_child_first_baseline(
     return None
   }
   let baseline = match child.style.display {
-    DisplayBlock | DisplayGrid => child.first_baselines.x
+    DisplayBlock | DisplayGrid => child.first_baselines.y
     _ =>
       if flex_first_line_has_baseline_item(tree, child_id) {
         Some(baseline_offset_y(tree, child_id))

@@ -425,6 +425,7 @@ fn[C] compute_block_absolute_children(
               sizing_mode: ContentSize,
               axis: RequestedBoth,
               known_dimensions,
+              known_dimensions_are_definite: Size(width=true, height=true),
               parent_size: Size(
                 width=Some(area_size.width),
                 height=Some(area_size.height),
@@ -456,6 +457,7 @@ fn[C] compute_block_absolute_children(
           width=Some(final_size.width),
           height=Some(final_size.height),
         ),
+        known_dimensions_are_definite: Size(width=true, height=true),
         parent_size: Size(
           width=Some(area_size.width),
           height=Some(area_size.height),

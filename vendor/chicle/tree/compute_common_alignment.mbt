@@ -32,7 +32,7 @@ fn[C] baseline_offset_y(
   match node.style.display {
     // 块级容器有真实的基线（第一个有基线的流内子元素的）就用它，没有就取边框盒的高度
     DisplayBlock =>
-      match node.first_baselines.x {
+      match node.first_baselines.y {
         Some(baseline) => baseline
         None => node_layout.size.height
       }

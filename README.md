@@ -1886,21 +1886,15 @@ moon info && moon fmt                               # 更新 .mbti 接口文件�
 
 ### 改了什么
 
-**chicle**：改了 `tree/` 下的 `compute_mod.mbt`、`tree_cache.mbt`、`tree_layout.mbt` 和各布局算法里读写位置的地方；回归测试是 `tests/regression/` 下新增的 `measure_cache_nested_flex_test.mbt`、`stretch_measured_leaf_indefinite_cross_test.mbt`、`final_layout_cache_descendants_test.mbt` 和 `tree/final_layout_cache_wbtest.mbt`。
+**chicle**：flex、块级、叶子和根的布局换成了 Taffy 0.15.0（GPUI 用的版本）的移植，其余改动在 `tree/` 下的 `compute_mod.mbt`、`tree_cache.mbt`、`tree_layout.mbt`。回归测试在 `tests/regression/`；和 Taffy 逐节点比较的一致性测试在 `tests/taffy_conformance/`，用例和期望值由 `tools/taffy_conformance/conformance.sh suite` 生成。
 
+- flex 布局（`tree/compute_flexbox*.mbt`）、叶子（`compute_leaf.mbt`）和根的布局（`compute_mod.mbt` 的 `compute_root_layout`）是 Taffy 0.15.0 的移植（`compute/flexbox.rs`、`compute/leaf.rs`、`compute/oof.rs`、`compute/mod.rs`），和 GPUI 用的 Taffy 逐条对应：百分比按父节点的尺寸（`parent_size`）解析，和可用空间（折行宽度）分开；求内容尺寸时不看节点自己的尺寸样式；绝对定位的子项由包含块按 Taffy 的规则排；根的外边距进根的位置，块级的根宽度自动时占满可用宽度。缓存除了已知尺寸和可用空间，还按父节点的尺寸、已知尺寸是否确定、求法和请求的轴区分。
 - 有子节点的节点加了尺寸缓存。原先 flex 每测一次子元素的尺寸，都要把整棵子树完整布局一遍。
-- flex 求子元素的内容尺寸时改用尺寸请求，不再做完整布局。
 - 尺寸缓存原先按约束类别分 9 个槽、每槽只存一条，flex 对同一节点试探的几种宽度互相覆盖；改成每个节点最多 32 条的有界列表。演示画面一次布局的尺寸请求从 18623 次降到 4582 次。
-- 交叉轴拉伸：只在交叉轴尺寸确定以后才按拉伸后的宽度测量；容器子项和测量叶子一样按拉伸后的尺寸测量。原先 `items_center` 下的块级文字会被拉满整行，纵向容器里一行图标加文字的行高会测小。折行容器不这样测：子项拉伸到的是所在行的高度，要分完行才知道，原先每一项都被测成和整个容器一样高，第二行画到了容器外面。
-- 伸缩改变了子项的主轴尺寸以后，按最终尺寸重新求交叉轴尺寸（CSS Flexbox §9.4），容器的交叉轴尺寸随之调整：文字被压窄、折成两行时，所在的行会变高；`flex_1` 的子项先按基准尺寸量出的高度偏大时（例如折行容器里的标签先被量得比实际窄、多折了几行），伸到最终宽度后高度也会改小（有基线对齐的项时只增不减）。回归测试在 `ui/layout_test.mbt`（“flex_1 的折行容器”）。
-- 尺寸不确定的 flex 容器给子项的可用空间不超过自己的最大尺寸：放在带 `max_w` 的气泡里的文字才会折行，并把气泡撑高。
-- 百分比尺寸按父节点的尺寸算（taffy 的 parent_size），不再按上一层传下来的可用空间算：容器某一维的尺寸由内容决定时，子项在这一维的百分比当作 auto。原先自动高度的容器里，百分比高度的子项会撑到上一层给的高度那么高，折行容器里被挤到另一行的子项按整个容器的可用高度算；量它尺寸时和最终排版时算出来的还不一样。给子项量尺寸用的可用空间没变，带 `max_w` 的气泡里的文字照旧折行。回归测试是 `tests/regression/percent_in_indefinite_parent_test.mbt`。
-- 求子项的自动最小尺寸（`min-height: auto` 的下限）时，会临时清掉它的主轴尺寸再量一次。原先这一次量出来的结果留在尺寸缓存里，之后同样的请求直接拿到它，一直带着缓存的树和新建的树排出来不一样。现在这一次不查也不存缓存，量完把节点自己的布局和基线恢复。
-- 每个有子节点的节点排完都记下自己的基线，缓存里也跟着存取。原先只记父节点按基线对齐的那一层，更深处的基线是从子树里当时的位置算的；尺寸请求命中缓存时子树没有重排，算出来的是上一次的。这两处的回归测试是 `tests/regression/cache_reuse_random_test.mbt`：随机生成 1499 棵树、每棵改 7 轮，一直带着缓存的树和按同样操作新建的树每个节点的布局都相同（修之前有 3 棵不同）。
+- 每个有子节点的节点排完都记下自己的基线，缓存里也跟着存取。原先只记父节点按基线对齐的那一层，更深处的基线是从子树里当时的位置算的；尺寸请求命中缓存时子树没有重排，算出来的是上一次的。回归测试是 `tests/regression/cache_reuse_random_test.mbt`：随机生成 1499 棵树、每棵改 7 轮，一直带着缓存的树和按同样操作新建的树每个节点的布局都相同。
 - 节点的位置相对父节点存放（和 taffy 相同），每个节点都缓存整次布局的结果：没被标脏、已知尺寸和可用空间也和上次一样的节点，下次直接沿用，不再进子树，放在哪里、有几个子节点都一样。原先只有位于布局原点、最多一个子节点的容器能沿用，父元素一重排，别的子树都跟着重排。沿用只在子节点还是那一次排出来的样子时成立：子树被尺寸请求重排过就作废，完整布局排完再存一条。
 - 容器的缓存键必须和请求完全相同。原先已知尺寸等于缓存量出来的尺寸、或者某一维的尺寸给定时，就不比较可用空间；对容器这样沿用出来的布局和重新排一遍的不一样（子节点拿到的可用空间变了），现在都重新排。测量叶子的尺寸缓存仍按 taffy 的这两条放宽：测量函数给了已知尺寸就照此返回，另一维只取决于已知尺寸，所以量出来的尺寸再当已知尺寸量一次结果不变。隐藏节点（`display: none`）的位置是相对父节点的 (0, 0)。
 - 对齐基线时读的子节点基线跟着尺寸缓存走：尺寸请求命中缓存时子树没有重排，从子节点手里的位置算出来的基线不是这一次的。回归测试有 `tree/final_layout_cache_wbtest.mbt`、`tests/regression/final_layout_cache_descendants_test.mbt` 和 `ui/layout_keyed_test.mbt`（没变的子树挪动前后的位置和命中区域）。
-- flex 子项最终布局时，测量叶子（文字）的主轴尺寸总是已知的，按最终尺寸交给测量函数（taffy 也这样做）。原先尺寸没被伸缩改变时交的是“未知”、可用空间是容器的确定宽度，文字就按容器宽量：文字只在宽度已知或确定时折行、最小内容宽度等于完整宽度，于是放不下又缩不窄的文字按容器宽折成好几行，而容器的高度还是按基准尺寸量出的那一行。回归测试是 `tests/regression/flex_final_leaf_known_main_test.mbt`。
 - 块级布局重写成 Taffy 0.15.0 的算法（`compute/block.rs`、`compute/oof.rs`，不含浮动），改了 `tree/` 下的 `compute_block.mbt`、`compute_block_absolute.mbt`、`compute_block_helpers.mbt`，`compute_leaf.mbt`、`compute_mod.mbt`、`tree_cache.mbt`、`tree_layout.mbt` 各有几行跟着改。外边距按 CSS 的规则折叠：相邻兄弟之间的，没有内边距和边框、高度自适应的父元素和它第一个、最后一个子元素的；高度为 0 的空块可以被折叠穿过去；最小高度撑起整个高度时，底部外边距留在里面。横向自动外边距平分剩余空间，百分比按父节点的内容盒算，滚动容器给滚动条留位置，`align_content` 把整叠子元素整体挪动，`gap`、`align_items`、`justify_content` 不起作用。绝对定位的子元素按 Taffy 的规则算：没给 `inset` 时在静态位置（前一个元素之后，连同它的底部外边距），两边的 `inset` 都给了才撑满。原先块级的内容宽度按 0 算、外边距不折叠、绝对定位的子元素一律贴父元素原点，`ui` 只好把块级当成“纵向 flex + 子元素不收缩”交给 chicle；现在 `div()` 直接用块级布局。缓存键里加了“子元素的外边距能不能和本节点一起折叠”（Taffy 的 `vertical_margins_are_collapsible`），块级的结果取决于它。回归测试是 `tests/regression/block_taffy_test.mbt`：321 棵树（块级放在 flex 行、纵向容器里，嵌套，折叠，百分比，滚动条，绝对定位，文字，按内容定尺寸的根……）逐个节点和 Taffy 0.15.0（关掉取整）的输出对照，`ui/block_layout_test.mbt` 是界面上看得见的几条。
 - 最终布局的缓存在原地更新时，底部外边距里能和别的元素折叠的负值没跟着更新：容器的宽度变了以后它报给父元素的折叠外边距跟着变，之后父元素重新排版、容器沿用缓存的最终布局时拿到的是旧值，下一个兄弟元素的位置就错了。回归测试是 `tests/regression/final_layout_cache_collapsed_margin_test.mbt`。
 

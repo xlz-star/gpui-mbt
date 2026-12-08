@@ -13,6 +13,13 @@
 // limitations under the License.
 
 ///|
+/// 布局树的根：Taffy 0.15.0 `compute/mod.rs` 的 `compute_root_layout`。
+///
+/// 根的包含块是初始包含块（可用空间那么大，原点在画布原点）：根的边框盒从它的外边距
+/// 开始（位置就是外边距），根的子项可用的空间先扣掉外边距；`display: block` 的根宽度
+/// 自动时占满可用的宽度。`position: relative` 的偏移按初始包含块算，加在位置上。根
+/// 自己是 `position: absolute`、可用空间又都确定时，按绝对定位的规则排（静态位置在
+/// 原点）。
 fn[C] ChicleView::compute_root_layout(
   self : ChicleView[C],
   root : NodeId,
@@ -30,15 +37,142 @@ fn[C] ChicleView::compute_root_layout(
   // recursive path, the trampoline returns false and the normal recursive
   // compute path runs.
   if !compute_default_single_child_chain_trampoline(self, root, available_space) {
-    self.perform_child_layout(
-      root,
-      Size(width=None, height=None),
-      available_space,
-      Point::zero(),
-      true,
-    )
+    let absolute_root = tree.nodes[root].style.position is PosAbsolute &&
+      available_space.width is @geometry.AvailDefinite(_) &&
+      available_space.height is @geometry.AvailDefinite(_)
+    if absolute_root {
+      fx_layout_absolute_root(self, root, available_space)
+    } else {
+      compute_in_flow_root_layout(self, root, available_space)
+    }
   }
   finalize_layout_tree(tree, root, tree.config.use_rounding)
+}
+
+///|
+/// 在文档流里的根（Taffy 的 `compute_in_flow_root_layout`）：先定下根的已知尺寸
+/// （样式尺寸、上下限，块级的根再加上可用宽度），排完以后把根放到它的外边距上。
+fn[C] compute_in_flow_root_layout(
+  view : ChicleView[C],
+  root : NodeId,
+  available_space : Size[AvailableSpace],
+) -> Unit raise ChicleError {
+  let tree = view.tree
+  let style = tree.nodes[root].style
+  let parent_size = fx_avail_size_into_opts(available_space)
+
+  // 根可用的空间不包括自己的外边距（百分比的外边距按可用宽度算）
+  let margin = @util.resolve_rect_width_basis(style.margin, available_space)
+  let root_available_space = fx_avail_size_max(
+    fx_avail_size_sub(
+      available_space,
+      Size(width=margin.left + margin.right, height=margin.top + margin.bottom),
+    ),
+    Size::zero(),
+  )
+
+  let mut known_dimensions = fx_opt_size_none()
+  if style.display is DisplayBlock {
+    // 块级的盒子宽度自动时填满可用的宽度
+    let padding = @util.resolve_rect_width_basis(style.padding, available_space)
+    let border = @util.resolve_rect_width_basis(style.border, available_space)
+    let padding_border_size = fx_rect_sum_axes(fx_rect_add(padding, border))
+    let box_sizing_adjustment = if style.box_sizing is ContentBox {
+      padding_border_size
+    } else {
+      Size::zero()
+    }
+    let aspect_ratio = style.aspect_ratio
+    let min_size = fx_opt_size_add(
+      fx_opt_size_apply_aspect(
+        fx_resolve_size(style.min_size, parent_size),
+        aspect_ratio,
+      ),
+      fx_size_opts(box_sizing_adjustment),
+    )
+    let max_size = fx_opt_size_add(
+      fx_opt_size_apply_aspect(
+        fx_resolve_size(style.max_size, parent_size),
+        aspect_ratio,
+      ),
+      fx_size_opts(box_sizing_adjustment),
+    )
+    let clamped_style_size = fx_opt_size_clamp(
+      fx_opt_size_add(
+        fx_opt_size_apply_aspect(
+          fx_resolve_size(style.size, parent_size),
+          aspect_ratio,
+        ),
+        fx_size_opts(box_sizing_adjustment),
+      ),
+      min_size,
+      max_size,
+    )
+    // 两边都给了、上限又不大于下限的方向，尺寸就定为下限
+    let min_max_definite_size = fx_min_max_definite(min_size, max_size)
+    // 高度不从可用空间来，只有宽度自动时填满可用宽度
+    let available_space_based_size = Size(
+      width=root_available_space.width.into_option(),
+      height=None,
+    )
+    let sized = fx_opt_size_or(min_max_definite_size, clamped_style_size)
+    let sized = fx_opt_size_or(sized, available_space_based_size)
+    known_dimensions = fx_opt_size_max(sized, fx_size_opts(padding_border_size))
+  }
+
+  let output = view.compute_child_layout(
+    root,
+    fx_layout_input(
+      PerformLayout,
+      InherentSize,
+      RequestedBoth,
+      known_dimensions,
+      fx_all_definite(),
+      parent_size,
+      root_available_space,
+    ),
+    true,
+  )
+
+  // 根的边框盒放在初始包含块的原点上，也就是从自己的外边距开始
+  let padding = @util.resolve_rect_width_basis(style.padding, available_space)
+  let border = @util.resolve_rect_width_basis(style.border, available_space)
+  let scrollbar_size = Size(
+    width=if style.overflow.y is OverflowScroll {
+      style.scrollbar_width
+    } else {
+      0.0
+    },
+    height=if style.overflow.x is OverflowScroll {
+      style.scrollbar_width
+    } else {
+      0.0
+    },
+  )
+  let mut location = Point(x=margin.left, y=margin.top)
+  if style.position is PosRelative {
+    let inset = fx_resolve_rect_opts(style.inset, parent_size)
+    let dx = match (inset.left, inset.right) {
+      (Some(left), _) => left
+      (None, Some(right)) => -right
+      _ => 0.0
+    }
+    let dy = match (inset.top, inset.bottom) {
+      (Some(top), _) => top
+      (None, Some(bottom)) => -bottom
+      _ => 0.0
+    }
+    location = Point(x=location.x + dx, y=location.y + dy)
+  }
+  tree.set_unrounded_layout(root, {
+    ..tree.nodes[root].unrounded_layout,
+    order: 0,
+    location,
+    size: output.size,
+    scrollbar_size,
+    padding,
+    border,
+  })
 }
 
 ///|
@@ -71,8 +205,8 @@ fn[C] compute_default_single_child_chain_trampoline(
   available_space : Size[AvailableSpace],
 ) -> Bool {
   let tree = view.tree
-  if !(available_space.width is AvailMaxContent) ||
-    !(available_space.height is AvailMaxContent) {
+  if !(available_space.width is @geometry.AvailMaxContent) ||
+    !(available_space.height is @geometry.AvailMaxContent) {
     return false
   }
   let chain : Array[NodeId] = []
@@ -287,6 +421,7 @@ fn style_with_border_box_sizing(
         border.bottom
       {
         ..style,
+        box_sizing: BorderBox,
         size: Size(
           width=dimension_with_box_sizing_inset(
             style.size.width,
@@ -465,38 +600,11 @@ fn[C] ChicleView::place_child(
 }
 
 ///|
-/// Lays a child out for the parent's own run mode: a parent that is only being
-/// sized asks its children for sizes too, so no subtree gets fully positioned
-/// until the final `PerformLayout` pass.
-fn[C] ChicleView::layout_child(
-  self : ChicleView[C],
-  run_mode : RunMode,
-  node_id : NodeId,
-  known_dimensions : Size[Double?],
-  available_space : Size[AvailableSpace],
-  location : Point[Double],
-) -> Unit raise ChicleError {
-  let inputs = if run_mode is ComputeSize {
-    layout_input_for_compute_size(
-      known_dimensions,
-      known_dimensions,
-      available_space,
-      InherentSize,
-      RequestedBoth,
-      Line(start=false, end=false),
-    )
-  } else {
-    layout_input_for_perform_layout(known_dimensions, available_space)
-  }
-  self.place_child(node_id, inputs, location, false)
-}
-
-///|
 /// 算出 `node_id` 在 `inputs` 下的布局，返回父节点要用的尺寸等信息。
 ///
 /// 位置相对父节点存放，布局结果放在哪里都一样：样式没变（标脏时缓存已经清掉）、
-/// 已知尺寸和可用空间也和上次完整布局相同的节点，直接沿用那一次的结果，不再进
-/// 子树，见 `Cache::final_layout_entry`。
+/// 输入（已知尺寸、它算不算确定、父节点的尺寸、可用空间、求法）和上次完整布局相同的
+/// 节点，直接沿用那一次的结果，不再进子树，见 `Cache::final_layout_entry`。
 fn[C] ChicleView::compute_child_layout(
   self : ChicleView[C],
   node_id : NodeId,
@@ -520,15 +628,14 @@ fn[C] ChicleView::compute_child_layout(
   match inputs.axis {
     RequestedHorizontal | RequestedVertical | RequestedBoth => ()
   }
-  ignore(inputs.parent_size)
-  let collapsible = inputs.vertical_margins_are_collapsible
+  let key = inputs.key()
   match
     restore_node_layout_from_cache(
       tree,
       node_id,
       inputs.known_dimensions,
       inputs.available_space,
-      collapsible,
+      key,
       run_mode,
       is_layout_root,
     ) {
@@ -539,15 +646,14 @@ fn[C] ChicleView::compute_child_layout(
   // size request lays out the whole subtree. Without this cache the cost of a
   // container grows exponentially with nesting depth.
   let can_use_measure_cache = run_mode is ComputeSize &&
-    tree.children[node_id].length() > 0 &&
-    self.cleared_style_node.val != node_id
+    tree.children[node_id].length() > 0
   if can_use_measure_cache {
     match
       find_container_measure_cache(
         node.cache,
         inputs.known_dimensions,
         inputs.available_space,
-        collapsible,
+        key,
       ) {
       Some(cached) => {
         restore_container_measure(tree, node_id, cached)
@@ -562,12 +668,13 @@ fn[C] ChicleView::compute_child_layout(
   if !(run_mode is PerformLayout) && tree.children[node_id].length() > 0 {
     tree.nodes[node_id].cache.final_layout_entry = None
   }
+  // 节点自己的百分比都按父节点的尺寸算（内边距、边框四边都按父节点的宽度）
+  let parent_available = fx_parent_available(inputs.parent_size)
   let original_style = node.style
   let uses_content_box = original_style.box_sizing is ContentBox
   if uses_content_box {
     tree.nodes[node_id].style = style_with_border_box_sizing(
-      original_style,
-      inputs.available_space,
+      original_style, parent_available,
     )
   }
   tree.set_first_baselines(node_id, Point(x=None, y=None))
@@ -581,12 +688,7 @@ fn[C] ChicleView::compute_child_layout(
       DisplayNone => compute_hidden_layout(tree, node_id)
       DisplayGrid =>
         if tree.children[node_id].length() == 0 {
-          compute_leaf_layout(
-            self,
-            node_id,
-            inputs.known_dimensions,
-            inputs.available_space,
-          )
+          compute_leaf_layout(self, node_id, inputs)
         } else {
           compute_grid_layout(
             self,
@@ -597,45 +699,24 @@ fn[C] ChicleView::compute_child_layout(
         }
       DisplayBlock =>
         if tree.children[node_id].length() == 0 {
-          compute_leaf_layout(
-            self,
-            node_id,
-            inputs.known_dimensions,
-            inputs.available_space,
-          )
+          compute_leaf_layout(self, node_id, inputs)
         } else {
-          compute_block_layout(self, node_id, inputs, is_layout_root)
+          compute_block_layout(self, node_id, inputs)
         }
       _ =>
         if tree.children[node_id].length() == 0 {
-          compute_leaf_layout(
-            self,
-            node_id,
-            inputs.known_dimensions,
-            inputs.available_space,
-          )
+          compute_leaf_layout(self, node_id, inputs)
         } else {
-          compute_flexbox_layout(
-            self,
-            node_id,
-            inputs.known_dimensions,
-            inputs.available_space,
-            run_mode,
-          )
+          compute_flexbox_layout(self, node_id, inputs)
         }
     }
   }
 
-  apply_relative_inset_after_layout(
-    tree,
-    node_id,
-    node.style,
-    inputs.available_space,
-  )
+  apply_relative_inset_after_layout(tree, node_id, node.style, parent_available)
   if run_mode is PerformLayout && tree.children[node_id].length() > 0 {
     assign_child_layout_orders(tree, node_id, node.style.display)
   }
-  finalize_layout_metadata(tree, node_id, node.style, inputs.available_space)
+  finalize_layout_metadata(tree, node_id, node.style, parent_available)
   let output = LayoutOutput::from_layout_and_first_baselines(
     tree.nodes[node_id].unrounded_layout,
     tree.nodes[node_id].first_baselines,
@@ -654,7 +735,7 @@ fn[C] ChicleView::compute_child_layout(
     output,
     run_mode,
     is_layout_root,
-    collapsible~,
+    key,
   )
   if can_use_measure_cache {
     store_container_measure_cache(
@@ -666,7 +747,7 @@ fn[C] ChicleView::compute_child_layout(
         inputs.available_space,
         output,
         false,
-        collapsible~,
+        key~,
         baseline=tree.nodes[node_id].cached_baseline,
       ),
     )
@@ -836,7 +917,7 @@ fn[C] restore_node_layout_from_cache(
   node_id : NodeId,
   known_dimensions : Size[Double?],
   available_space : Size[AvailableSpace],
-  collapsible : Line[Bool],
+  key : LayoutKey,
   run_mode : RunMode,
   is_layout_root : Bool,
 ) -> LayoutOutput? {
@@ -846,7 +927,7 @@ fn[C] restore_node_layout_from_cache(
       node.cache,
       known_dimensions,
       available_space,
-      collapsible,
+      key,
       run_mode,
       is_layout_root,
     ) {
@@ -918,13 +999,14 @@ fn[C] node_layout_cache_entry(
   available_space : Size[AvailableSpace],
   output : LayoutOutput,
   is_layout_root : Bool,
-  collapsible~ : Line[Bool],
+  key~ : LayoutKey,
   baseline~ : Double? = None,
 ) -> NodeLayoutCacheEntry {
   let node = tree.nodes[node_id]
   {
     known_dimensions,
     available_space,
+    key,
     content: output,
     layout: node.unrounded_layout,
     effective_margin_top: node.effective_margin_top,
@@ -934,7 +1016,6 @@ fn[C] node_layout_cache_entry(
     effective_margin_bottom_max_pos: node.effective_margin_bottom_max_pos,
     effective_margin_bottom_min_neg: node.effective_margin_bottom_min_neg,
     margins_can_collapse_through: node.margins_can_collapse_through,
-    vertical_margins_are_collapsible: collapsible,
     is_layout_root,
     baseline,
   }
@@ -972,7 +1053,7 @@ fn[C] save_node_layout_cache(
   output : LayoutOutput,
   run_mode : RunMode,
   is_layout_root : Bool,
-  collapsible~ : Line[Bool],
+  key : LayoutKey,
 ) -> Unit {
   if !(run_mode is PerformLayout) {
     return
@@ -982,6 +1063,7 @@ fn[C] save_node_layout_cache(
     Some(entry) => {
       entry.known_dimensions = known_dimensions
       entry.available_space = available_space
+      entry.key = key
       entry.content = output
       entry.layout = node.unrounded_layout
       entry.effective_margin_top = node.effective_margin_top
@@ -991,7 +1073,6 @@ fn[C] save_node_layout_cache(
       entry.effective_margin_bottom_max_pos = node.effective_margin_bottom_max_pos
       entry.effective_margin_bottom_min_neg = node.effective_margin_bottom_min_neg
       entry.margins_can_collapse_through = node.margins_can_collapse_through
-      entry.vertical_margins_are_collapsible = collapsible
       entry.is_layout_root = is_layout_root
       entry.baseline = node.cached_baseline
     }
@@ -1004,7 +1085,7 @@ fn[C] save_node_layout_cache(
           available_space,
           output,
           is_layout_root,
-          collapsible~,
+          key~,
           baseline=node.cached_baseline,
         ),
       )

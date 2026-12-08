@@ -12,442 +12,722 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// flex 容器里绝对定位的子项（以及自己是绝对定位的根）：Taffy 0.15.0 的
+// `compute/flexbox.rs` 的 `collect_oof_candidates` 和 `compute/oof.rs` 的 `layout_oof_box`。
+//
+// Taffy 里绝对定位的盒子由它的包含块排：父节点是 `position: relative`（GPUI 的缺省值）
+// 或者 `absolute` 时就是父节点。chicle 的样式只有这两种，所以绝对定位的子项总是由
+// 父节点排，不会往上冒。块级布局有一份同样的求解（`compute_block_absolute.mbt`）。
+
 ///|
-fn[C] compute_flex_absolute_and_hidden_children(
+/// 静态位置上贴哪一边
+priv enum OofEdge {
+  OofEdgeStart
+  OofEdgeCenter
+  OofEdgeEnd
+}
+
+///|
+/// 绝对定位的盒子在一条轴上的自身对齐（`justify-self`、`align-self`），`auto` 和 `normal`
+/// 都是 `OofAlignNormal`
+priv enum OofAlignment {
+  OofAlignNormal
+  OofAlignStretch
+  OofAlignStart
+  OofAlignCenter
+  OofAlignEnd
+}
+
+///|
+/// 一条轴上的静态位置：一条线的起点和终点，以及盒子在这条线上贴哪一边
+priv struct OofStaticPosition {
+  area : Line[Double]
+  align : OofEdge
+}
+
+///|
+priv struct OofCandidate {
+  node : NodeId
+  order : Int32
+  static_position : Point[OofStaticPosition]
+}
+
+///|
+/// 绝对定位的盒子在一条轴上的求解（Taffy 的 `OofAxis`）。坐标都相对包含块去掉边框和
+/// 滚动条槽以后的那一块，从左到右、从上到下。
+priv struct OofAxis {
+  /// 包含块在这一轴的尺寸
+  cb_size : Double
+  /// `inset`，`None` 是 auto
+  inset_start : Double?
+  inset_end : Double?
+  /// 外边距，`None` 是 auto
+  margin_start : Double?
+  margin_end : Double?
+  static_position : OofStaticPosition
+  alignment : OofAlignment
+  /// 是不是包含块的行内轴（横向）
+  is_inline : Bool
+  /// 包含块在这一轴上是不是滚动容器
+  is_scroll_axis : Bool
+}
+
+///|
+/// 把 `size` 大的盒子在 `container` 这条线上贴 `edge` 那一边，返回它的起点
+fn fx_align_in_line(
+  container : Line[Double],
+  size : Double,
+  edge : OofEdge,
+) -> Double {
+  match edge {
+    OofEdgeStart => container.start
+    OofEdgeEnd => container.end - size
+    OofEdgeCenter => (container.start + container.end - size) / 2.0
+  }
+}
+
+///|
+/// `align-self`、`justify-self` 折成绝对定位盒子的自身对齐：`normal` 是 `OofAlignNormal`，
+/// `stretch` 是 `OofAlignStretch`，居中是 `OofAlignCenter`，各种终点是 `OofAlignEnd`，其余（包括基线，
+/// 它的回退是起点）都是 `OofAlignStart`
+fn fx_oof_alignment(alignment : AlignItems?) -> OofAlignment {
+  match alignment {
+    None => OofAlignNormal
+    Some(ItemsStretch) => OofAlignStretch
+    Some(ItemsCenter) => OofAlignCenter
+    Some(ItemsEnd | ItemsFlexEnd) => OofAlignEnd
+    Some(_) => OofAlignStart
+  }
+}
+
+///|
+/// 修改后的包含块（Taffy 的 `inset_modified_containing_block`）：两边的 `inset` 都给了就是
+/// 两边之间；只给一边时另一边到包含块的边；都没给时按静态位置和它的对齐定。两边矛盾
+/// 时让较弱的那一边，这条线的长度不小于 0。
+fn fx_oof_imcb(axis : OofAxis) -> Line[Double] {
+  let (imcb, weaker_is_start) = match (axis.inset_start, axis.inset_end) {
+    (Some(start), Some(end)) => (Line(start~, end=axis.cb_size - end), false)
+    (Some(start), None) => (Line(start~, end=axis.cb_size), false)
+    (None, Some(end)) => (Line(start=0.0, end=axis.cb_size - end), true)
+    (None, None) => {
+      let sp = axis.static_position
+      let line = match sp.align {
+        OofEdgeStart => Line(start=sp.area.start, end=axis.cb_size)
+        OofEdgeEnd => Line(start=0.0, end=sp.area.end)
+        OofEdgeCenter => {
+          // 以静态位置那一条线的中心为中心，两头最多到包含块的边
+          let center = (sp.area.start + sp.area.end) / 2.0
+          if @util.abs_double(center) <= @util.abs_double(axis.cb_size - center) {
+            Line(start=0.0, end=2.0 * center)
+          } else {
+            Line(
+              start=axis.cb_size - 2.0 * (axis.cb_size - center),
+              end=axis.cb_size,
+            )
+          }
+        }
+      }
+      (line, false)
+    }
+  }
+  if imcb.end < imcb.start {
+    if weaker_is_start {
+      Line(start=imcb.end, end=imcb.end)
+    } else {
+      Line(start=imcb.start, end=imcb.start)
+    }
+  } else {
+    imcb
+  }
+}
+
+///|
+/// 撑满修改后的包含块时边框盒的尺寸：扣掉不是 auto 的外边距，不小于 0
+fn fx_oof_stretch_fit_size(axis : OofAxis) -> Double {
+  let imcb = fx_oof_imcb(axis)
+  @util.max_double(
+    imcb.end -
+    imcb.start -
+    axis.margin_start.unwrap_or(0.0) -
+    axis.margin_end.unwrap_or(0.0),
+    0.0,
+  )
+}
+
+///|
+/// 两边的 `inset` 都给了时，自动尺寸撑满包含块（`normal` 和 `stretch`），否则按内容
+fn fx_oof_is_stretch_sized(axis : OofAxis) -> Bool {
+  axis.inset_start is Some(_) &&
+  axis.inset_end is Some(_) &&
+  (axis.alignment is OofAlignNormal || axis.alignment is OofAlignStretch)
+}
+
+///|
+/// 解析这一轴的外边距。两边的 `inset` 都给了时 auto 外边距分掉剩余空间：两个平分
+/// （行内轴上剩余为负时终点那边吃掉负值），一个全给 auto 的那边。否则 auto 当作 0
+fn fx_oof_resolve_margins(axis : OofAxis, size : Double) -> (Double, Double) {
+  let both_insets = axis.inset_start is Some(_) && axis.inset_end is Some(_)
+  match (axis.margin_start, axis.margin_end) {
+    (Some(start), Some(end)) => (start, end)
+    _ =>
+      if !both_insets {
+        (axis.margin_start.unwrap_or(0.0), axis.margin_end.unwrap_or(0.0))
+      } else {
+        let imcb = fx_oof_imcb(axis)
+        let free_space = imcb.end - imcb.start - size
+        match (axis.margin_start, axis.margin_end) {
+          (Some(start), None) => (start, free_space - start)
+          (None, Some(end)) => (free_space - end, end)
+          _ =>
+            if free_space < 0.0 && axis.is_inline {
+              (0.0, free_space)
+            } else {
+              (free_space / 2.0, free_space / 2.0)
+            }
+        }
+      }
+  }
+}
+
+///|
+/// 定盒子边框盒的起点（Taffy 的 `position`）。两边的 `inset` 都是 auto 时按静态位置对齐；
+/// 只给一边时贴那一边；两边都给了时在修改后的包含块里按自身对齐摆，摆不下（溢出）时
+/// 按 CSS 的回退规则：先保证盖住包含块、尽量贴指定的边，实在不行贴起点的边。
+fn fx_oof_position(
+  axis : OofAxis,
+  size : Double,
+  margin_start : Double,
+  margin_end : Double,
+) -> Double {
+  let imcb = fx_oof_imcb(axis)
+  match (axis.inset_start, axis.inset_end) {
+    (None, None) => {
+      let margin_box_size = size + margin_start + margin_end
+      fx_align_in_line(
+        axis.static_position.area,
+        margin_box_size,
+        axis.static_position.align,
+      ) +
+      margin_start
+    }
+    (Some(_), None) => imcb.start + margin_start
+    (None, Some(_)) => imcb.end - size - margin_end
+    (Some(_), Some(_)) => {
+      // auto 外边距已经吃掉了全部剩余空间
+      if axis.margin_start is None || axis.margin_end is None {
+        return imcb.start + margin_start
+      }
+      let margin_box_size = size + margin_start + margin_end
+      let imcb_size = imcb.end - imcb.start
+      // 自身对齐贴哪一边（从左到右、从上到下）
+      let edge = match axis.alignment {
+        OofAlignCenter => OofEdgeCenter
+        OofAlignEnd => OofEdgeEnd
+        _ => OofEdgeStart
+      }
+      let margin_box_start = if margin_box_size <= imcb_size ||
+        axis.alignment is OofAlignNormal {
+        // 放得下，或者 `normal`：照指定的对齐
+        fx_align_in_line(imcb, margin_box_size, edge)
+      } else {
+        // 溢出限度的矩形：修改后的包含块和包含块的并集，滚动轴上朝着可滚动的方向无限长
+        let mut limit = Line(
+          start=@util.min_double(imcb.start, 0.0),
+          end=@util.max_double(imcb.end, axis.cb_size),
+        )
+        if axis.is_scroll_axis {
+          limit = { ..limit, end: 1.0 / 0.0, }
+        }
+        if margin_box_size <= limit.end - limit.start {
+          // 在溢出限度的矩形里放得下：照指定的对齐，但不出这个矩形
+          let start = fx_align_in_line(imcb, margin_box_size, edge)
+          @util.max_double(
+            @util.min_double(start, limit.end - margin_box_size),
+            limit.start,
+          )
+        } else {
+          // 实在放不下：贴起点的边
+          fx_align_in_line(limit, margin_box_size, OofEdgeStart)
+        }
+      }
+      margin_box_start + margin_start
+    }
+  }
+}
+
+///|
+/// 排一个绝对定位的盒子（Taffy 的 `layout_oof_box`）：`area_size`、`area_offset` 是包含块
+/// 去掉边框和滚动条槽以后的那一块（尺寸，以及相对包含块边框盒左上角的偏移），
+/// `container_overflow` 是包含块的 `overflow`。
+fn[C] fx_layout_oof_box(
   view : ChicleView[C],
-  abs_children : Array[NodeId],
-  hidden_children : Array[NodeId],
-  border : Rect[Double],
-  padding : Rect[Double],
-  border_box_width : Double,
-  border_box_height : Double,
-  is_col : Bool,
-  container_main : Double,
-  container_cross : Double,
-  justify : AlignContent,
-  is_reverse : Bool,
-  is_wrap_reverse : Bool,
-  align_items : AlignItems?,
+  candidate : OofCandidate,
+  area_size : Size[Double],
+  area_offset : Point[Double],
+  container_overflow : Point[Overflow],
 ) -> Unit raise ChicleError {
   let tree = view.tree
-  // Absolute positioned children: compute after container size is known, and do not affect flow layout.
-  // Follow the same sizing rules as the block layout absolute-positioning pass:
-  // inset constraints can determine auto sizes, and aspect-ratio participates in sizing.
-  let padding_origin = Point(x=border.left, y=border.top)
-  let padding_box_width = @util.max_double(
-    border_box_width - border.left - border.right,
-    0.0,
+  let child_style = tree.nodes[candidate.node].style
+  let area_width = area_size.width
+  let area_height = area_size.height
+  let aspect_ratio = child_style.aspect_ratio
+  let area_parent_size = Size(width=Some(area_width), height=Some(area_height))
+  let area_available = Size(
+    width=@geometry.AvailDefinite(area_width),
+    height=@geometry.AvailDefinite(area_height),
   )
-  let padding_box_height = @util.max_double(
-    border_box_height - border.top - border.bottom,
-    0.0,
+
+  // 外边距的百分比按包含块的宽度算（四边都是）；内边距、边框也是
+  let margin = fx_resolve_rect_opts(
+    child_style.margin,
+    Size(width=Some(area_width), height=Some(area_width)),
   )
-  let abs_available = Size(
-    width=@geometry.AvailDefinite(padding_box_width),
-    height=AvailDefinite(padding_box_height),
+  let padding = @util.resolve_rect_width_basis(
+    child_style.padding,
+    area_available,
   )
-  for child_id in abs_children {
-    let child = match tree.nodes.get(child_id) {
-      Some(c) => c
-      None => raise InvalidNodeId(child_id)
-    }
-    let margin = child.style.margin
-    // CSS compatibility: margin percentages are resolved against the width.
-    let margin_left_auto = margin.left is DimAuto
-    let margin_right_auto = margin.right is DimAuto
-    let margin_top_auto = margin.top is DimAuto
-    let margin_bottom_auto = margin.bottom is DimAuto
-    let margin_left_fixed = @util.resolve_dimension_width_basis(
-      margin.left,
-      padding_box_width,
-    )
-    let margin_right_fixed = @util.resolve_dimension_width_basis(
-      margin.right,
-      padding_box_width,
-    )
-    let margin_top_fixed = @util.resolve_dimension_width_basis(
-      margin.top,
-      padding_box_width,
-    )
-    let margin_bottom_fixed = @util.resolve_dimension_width_basis(
-      margin.bottom,
-      padding_box_width,
-    )
-    let inset = child.style.inset
-    let left = @util.resolve_optional_dimension(inset.left, abs_available.width)
-    let right = @util.resolve_optional_dimension(
-      inset.right,
-      abs_available.width,
-    )
-    let top = @util.resolve_optional_dimension(inset.top, abs_available.height)
-    let bottom = @util.resolve_optional_dimension(
-      inset.bottom,
-      abs_available.height,
-    )
+  let border = @util.resolve_rect_width_basis(
+    child_style.border,
+    area_available,
+  )
+  let padding_border_sum = fx_rect_sum_axes(fx_rect_add(padding, border))
+  let box_sizing_adjustment = if child_style.box_sizing is ContentBox {
+    padding_border_sum
+  } else {
+    Size::zero()
+  }
 
-    // Compute the used size for absolutely positioned items.
-    let mut used_width = @util.resolve_optional_dimension(
-      child.style.size.width,
-      abs_available.width,
-    )
-    let mut used_height = @util.resolve_optional_dimension(
-      child.style.size.height,
-      abs_available.height,
-    )
-    let width_was_auto = used_width is None
-    let height_was_auto = used_height is None
-    let mut width_from_inset = false
-    let mut height_from_inset = false
-    // If size is auto and both insets are definite, the size is determined by the inset constraints.
-    match used_width {
-      Some(_) => ()
-      None =>
-        match (left, right) {
-          (Some(l), Some(r)) =>
-            used_width = Some(
-              @util.max_double(
-                padding_box_width -
-                l -
-                r -
-                margin_left_fixed -
-                margin_right_fixed,
-                0.0,
-              ),
-            )
-          _ => ()
-        }
-    }
-    match used_height {
-      Some(_) => ()
-      None =>
-        match (top, bottom) {
-          (Some(t), Some(b)) =>
-            used_height = Some(
-              @util.max_double(
-                padding_box_height -
-                t -
-                b -
-                margin_top_fixed -
-                margin_bottom_fixed,
-                0.0,
-              ),
-            )
-          _ => ()
-        }
-    }
-    match (used_width, used_height) {
-      (Some(_), _) =>
-        if width_was_auto {
-          match (left, right) {
-            (Some(_), Some(_)) => width_from_inset = true
-            _ => ()
-          }
-        } else {
-          ()
-        }
-      _ => ()
-    }
-    match (used_width, used_height) {
-      (_, Some(_)) =>
-        if height_was_auto {
-          match (top, bottom) {
-            (Some(_), Some(_)) => height_from_inset = true
-            _ => ()
-          }
-        } else {
-          ()
-        }
-      _ => ()
-    }
-    // Apply aspect ratio when only one axis is known.
-    match child.style.aspect_ratio {
-      Some(ratio) =>
-        if ratio > 0.0 {
-          match (used_width, used_height) {
-            (Some(w), None) => used_height = Some((w / ratio).round())
-            (None, Some(h)) => used_width = Some((h * ratio).round())
-            (Some(w), Some(_h)) =>
-              if width_was_auto &&
-                height_was_auto &&
-                width_from_inset &&
-                height_from_inset {
-                used_height = Some((w / ratio).round())
-              } else {
-                ()
-              }
-            _ => ()
-          }
-        }
-      None => ()
-    }
+  // `inset`：左右按包含块的宽，上下按包含块的高
+  let left = @util.resolve_optional_dimension(
+    child_style.inset.left,
+    @geometry.AvailDefinite(area_width),
+  )
+  let right = @util.resolve_optional_dimension(
+    child_style.inset.right,
+    @geometry.AvailDefinite(area_width),
+  )
+  let top = @util.resolve_optional_dimension(
+    child_style.inset.top,
+    @geometry.AvailDefinite(area_height),
+  )
+  let bottom = @util.resolve_optional_dimension(
+    child_style.inset.bottom,
+    @geometry.AvailDefinite(area_height),
+  )
 
-    // Apply aspect ratio to min/max constraints (chicle 0.5 behavior).
-    let mut min_width = @util.resolve_optional_dimension(
-      child.style.min_size.width,
-      abs_available.width,
-    )
-    let mut min_height = @util.resolve_optional_dimension(
-      child.style.min_size.height,
-      abs_available.height,
-    )
-    let mut max_width = @util.resolve_optional_dimension(
-      child.style.max_size.width,
-      abs_available.width,
-    )
-    let mut max_height = @util.resolve_optional_dimension(
-      child.style.max_size.height,
-      abs_available.height,
-    )
-    match child.style.aspect_ratio {
-      Some(ratio) =>
-        if ratio > 0.0 {
-          match (min_width, min_height) {
-            (None, Some(h)) => min_width = Some((h * ratio).round())
-            (Some(w), None) => min_height = Some((w / ratio).round())
-            _ => ()
-          }
-          match (max_width, max_height) {
-            (None, Some(h)) => max_width = Some((h * ratio).round())
-            (Some(w), None) => max_height = Some((w / ratio).round())
-            _ => ()
-          }
-        } else {
-          ()
-        }
-      None => ()
-    }
-
-    // First pass: determine intrinsic size under the containing block constraints, if needed.
-    let intrinsic = match (used_width, used_height) {
-      (Some(w), Some(h)) => Size(width=w, height=h)
-      _ => {
-        view.perform_child_layout(
-          child_id,
-          Size(width=None, height=None),
-          abs_available,
-          Point::zero(),
-          false,
-        )
-        tree.nodes[child_id].unrounded_layout.size
-      }
-    }
-    let final_width = match used_width {
-      Some(w) => w
-      None => intrinsic.width
-    }
-    let final_height = match used_height {
-      Some(h) => h
-      None => intrinsic.height
-    }
-    let mut clamped_final_width = final_width
-    let mut clamped_final_height = final_height
-    match min_width {
-      Some(m) => clamped_final_width = @util.max_double(clamped_final_width, m)
-      None => ()
-    }
-    match max_width {
-      Some(m) =>
-        if clamped_final_width > m {
-          clamped_final_width = m
-        } else {
-          ()
-        }
-      None => ()
-    }
-    match min_height {
-      Some(m) =>
-        clamped_final_height = @util.max_double(clamped_final_height, m)
-      None => ()
-    }
-    match max_height {
-      Some(m) =>
-        if clamped_final_height > m {
-          clamped_final_height = m
-        } else {
-          ()
-        }
-      None => ()
-    }
-
-    // Second pass: compute final size (may be clamped by min/max).
-    view.perform_child_layout(
-      child_id,
-      Size(width=Some(clamped_final_width), height=Some(clamped_final_height)),
-      abs_available,
-      Point::zero(),
-      false,
-    )
-    let final_size = tree.nodes[child_id].unrounded_layout.size
-    let mut final_margin_left = if margin_left_auto {
-      0.0
-    } else {
-      margin_left_fixed
-    }
-    let mut final_margin_right = if margin_right_auto {
-      0.0
-    } else {
-      margin_right_fixed
-    }
-    let mut final_margin_top = if margin_top_auto {
-      0.0
-    } else {
-      margin_top_fixed
-    }
-    let mut final_margin_bottom = if margin_bottom_auto {
-      0.0
-    } else {
-      margin_bottom_fixed
-    }
-
-    // Absolute auto margins: distribute remaining space when both inset sides are definite.
-    match (left, right) {
-      (Some(l), Some(r)) => {
-        let fixed = (if margin_left_auto { 0.0 } else { final_margin_left }) +
-          (if margin_right_auto { 0.0 } else { final_margin_right })
-        let remaining = padding_box_width - l - r - final_size.width - fixed
-        let auto_count = (if margin_left_auto { 1 } else { 0 }) +
-          (if margin_right_auto { 1 } else { 0 })
-        match auto_count {
-          2 =>
-            if remaining >= 0.0 {
-              final_margin_left = remaining / 2.0
-              final_margin_right = remaining / 2.0
-            } else {
-              final_margin_left = 0.0
-              final_margin_right = 0.0
-            }
-          1 =>
-            if margin_left_auto {
-              final_margin_left = remaining
-            } else {
-              final_margin_right = remaining
-            }
-          _ => ()
-        }
-      }
-      _ => ()
-    }
-    match (top, bottom) {
-      (Some(t), Some(b)) => {
-        let fixed = (if margin_top_auto { 0.0 } else { final_margin_top }) +
-          (if margin_bottom_auto { 0.0 } else { final_margin_bottom })
-        let remaining = padding_box_height - t - b - final_size.height - fixed
-        let auto_count = (if margin_top_auto { 1 } else { 0 }) +
-          (if margin_bottom_auto { 1 } else { 0 })
-        match auto_count {
-          2 =>
-            if remaining >= 0.0 {
-              final_margin_top = remaining / 2.0
-              final_margin_bottom = remaining / 2.0
-            } else {
-              final_margin_top = 0.0
-              final_margin_bottom = 0.0
-            }
-          1 =>
-            if margin_top_auto {
-              final_margin_top = remaining
-            } else {
-              final_margin_bottom = remaining
-            }
-          _ => ()
-        }
-      }
-      _ => ()
-    }
-
-    // Static position fallback when no inset is specified on an axis.
-    let main_margin_start = if is_col {
-      final_margin_top
-    } else {
-      final_margin_left
-    }
-    let main_margin_end = if is_col {
-      final_margin_bottom
-    } else {
-      final_margin_right
-    }
-    let cross_margin_start = if is_col {
-      final_margin_left
-    } else {
-      final_margin_top
-    }
-    let cross_margin_end = if is_col {
-      final_margin_right
-    } else {
-      final_margin_bottom
-    }
-    let main_size = if is_col { final_size.height } else { final_size.width }
-    let cross_size = if is_col { final_size.width } else { final_size.height }
-    let outer_main = main_margin_start + main_size + main_margin_end
-    let leftover_main = container_main - outer_main
-    let leftover_main = if leftover_main > 0.0 { leftover_main } else { 0.0 }
-    let static_start_main = resolve_justify_start_main(
-      justify, leftover_main, is_reverse,
-    )
-    let static_main = static_start_main + main_margin_start
-    let align = match child.style.align_self {
-      Some(v) => v
-      None =>
-        match align_items {
-          Some(v) => v
-          None => ItemsStretch
-        }
-    }
-    let available_cross_for_item = @util.max_double(
-      container_cross - cross_margin_start - cross_margin_end,
-      0.0,
-    )
-    let cross_pos_in_available = match align {
-      ItemsEnd | ItemsFlexEnd => available_cross_for_item - cross_size
-      ItemsCenter => (available_cross_for_item - cross_size) / 2.0
-      _ => 0.0
-    }
-    let cross_pos_in_available = if is_wrap_reverse {
-      available_cross_for_item - cross_size - cross_pos_in_available
-    } else {
-      cross_pos_in_available
-    }
-    let static_cross = cross_margin_start + cross_pos_in_available
-    let x_in_padding = match left {
-      Some(v) => v + final_margin_left
-      None =>
-        match right {
-          Some(v) =>
-            padding_box_width - v - final_margin_right - final_size.width
-          None =>
-            padding.left + (if is_col { static_cross } else { static_main })
-        }
-    }
-    let y_in_padding = match top {
-      Some(v) => v + final_margin_top
-      None =>
-        match bottom {
-          Some(v) =>
-            padding_box_height - v - final_margin_bottom - final_size.height
-          None =>
-            padding.top + (if is_col { static_main } else { static_cross })
-        }
-    }
-    view.perform_child_layout(
-      child_id,
-      Size(width=Some(final_size.width), height=Some(final_size.height)),
-      abs_available,
-      Point(
-        x=padding_origin.x + x_in_padding,
-        y=padding_origin.y + y_in_padding,
+  // 尺寸：样式定了就是它，再按上下限夹取。下限至少是内边距加边框
+  let style_size = fx_opt_size_add(
+    fx_opt_size_apply_aspect(
+      fx_resolve_size(child_style.size, area_parent_size),
+      aspect_ratio,
+    ),
+    fx_size_opts(box_sizing_adjustment),
+  )
+  // 下限：没给（auto）时是内边距加边框，给了也不小于它（Taffy `oof.rs` 的
+  // `.or(padding_border_sum).maybe_max(padding_border_sum)`）
+  let style_min_size = fx_opt_size_add(
+    fx_opt_size_apply_aspect(
+      fx_resolve_size(child_style.min_size, area_parent_size),
+      aspect_ratio,
+    ),
+    fx_size_opts(box_sizing_adjustment),
+  )
+  let min_size = Size(
+    width=Some(
+      fx_maxf(
+        style_min_size.width.unwrap_or(padding_border_sum.width),
+        padding_border_sum.width,
       ),
-      false,
+    ),
+    height=Some(
+      fx_maxf(
+        style_min_size.height.unwrap_or(padding_border_sum.height),
+        padding_border_sum.height,
+      ),
+    ),
+  )
+  let max_size = fx_opt_size_add(
+    fx_opt_size_apply_aspect(
+      fx_resolve_size(child_style.max_size, area_parent_size),
+      aspect_ratio,
+    ),
+    fx_size_opts(box_sizing_adjustment),
+  )
+  let mut known_dimensions = fx_opt_size_clamp(style_size, min_size, max_size)
+
+  // 静态位置原是相对包含块的边框盒的，换成相对去掉边框和滚动条槽以后的那一块
+  let static_position = Point(
+    x={
+      area: {
+        start: candidate.static_position.x.area.start - area_offset.x,
+        end: candidate.static_position.x.area.end - area_offset.x,
+      },
+      align: candidate.static_position.x.align,
+    },
+    y={
+      area: {
+        start: candidate.static_position.y.area.start - area_offset.y,
+        end: candidate.static_position.y.area.end - area_offset.y,
+      },
+      align: candidate.static_position.y.align,
+    },
+  )
+  let horizontal = OofAxis::{
+    cb_size: area_width,
+    inset_start: left,
+    inset_end: right,
+    margin_start: margin.left,
+    margin_end: margin.right,
+    static_position: static_position.x,
+    alignment: fx_oof_alignment(child_style.justify_self),
+    is_inline: true,
+    is_scroll_axis: fx_is_scroll_container(container_overflow.x),
+  }
+  let vertical = OofAxis::{
+    cb_size: area_height,
+    inset_start: top,
+    inset_end: bottom,
+    margin_start: margin.top,
+    margin_end: margin.bottom,
+    static_position: static_position.y,
+    alignment: fx_oof_alignment(child_style.align_self),
+    is_inline: false,
+    is_scroll_axis: fx_is_scroll_container(container_overflow.y),
+  }
+  let stretch_fit_size = Size(
+    width=fx_oof_stretch_fit_size(horizontal),
+    height=fx_oof_stretch_fit_size(vertical),
+  )
+
+  // 交给盒子的可用空间是它的 stretch-fit 尺寸（修改后的包含块扣掉不是 auto 的外边距），
+  // 按上下限夹取
+  let available_space = Size(
+    width=@geometry.AvailDefinite(
+      fx_clamp(stretch_fit_size.width, min_size.width, max_size.width),
+    ),
+    height=@geometry.AvailDefinite(
+      fx_clamp(stretch_fit_size.height, min_size.height, max_size.height),
+    ),
+  )
+
+  // 自动尺寸（CSS Position §7）：两边的 `inset` 都给了、自身对齐是 `stretch` 或者
+  // `normal` 时撑满修改后的包含块，否则按内容（下面量）。先定撑满的那一轴，另一轴的
+  // 尺寸经宽高比换算过来；两边都显式写 `stretch` 时都撑满，不看宽高比。
+  let stretch_width = known_dimensions.width is None &&
+    fx_oof_is_stretch_sized(horizontal)
+  let stretch_height = known_dimensions.height is None &&
+    fx_oof_is_stretch_sized(vertical)
+  let stretch_aspect_ratio = if stretch_width &&
+    stretch_height &&
+    horizontal.alignment is OofAlignStretch &&
+    vertical.alignment is OofAlignStretch {
+    None
+  } else {
+    aspect_ratio
+  }
+  if stretch_width {
+    known_dimensions = {
+      width: Some(stretch_fit_size.width),
+      height: known_dimensions.height,
+    }
+    known_dimensions = fx_opt_size_clamp(
+      fx_opt_size_apply_aspect(known_dimensions, stretch_aspect_ratio),
+      min_size,
+      max_size,
+    )
+  }
+  if known_dimensions.height is None && stretch_height {
+    known_dimensions = {
+      width: known_dimensions.width,
+      height: Some(stretch_fit_size.height),
+    }
+    known_dimensions = fx_opt_size_clamp(
+      fx_opt_size_apply_aspect(known_dimensions, stretch_aspect_ratio),
+      min_size,
+      max_size,
     )
   }
 
-  // Ensure `display: none` children get laid out (to zero) as well.
-  for child_id in hidden_children {
-    view.perform_child_layout(
-      child_id,
-      Size(width=None, height=None),
-      abs_available,
-      Point::zero(),
-      false,
+  // 两个方向的尺寸都知道了就不用量；缺的按内容量
+  let final_size = match (known_dimensions.width, known_dimensions.height) {
+    (Some(w), Some(h)) => Size(width=w, height=h)
+    _ => {
+      let measured_size = fx_measure_child_size_both(
+        view,
+        candidate.node,
+        known_dimensions,
+        area_parent_size,
+        available_space,
+      )
+      Size(
+        width=known_dimensions.width.unwrap_or(measured_size.width),
+        height=known_dimensions.height.unwrap_or(measured_size.height),
+      )
+    }
+  }
+  let final_size = fx_size_clamp(final_size, min_size, max_size)
+
+  // 按样式排一遍：两个方向的尺寸都作为确定的已知尺寸交给它
+  let layout_output = view.compute_child_layout(
+    candidate.node,
+    fx_layout_input(
+      PerformLayout,
+      ContentSize,
+      RequestedBoth,
+      fx_size_opts(final_size),
+      fx_all_definite(),
+      area_parent_size,
+      available_space,
+    ),
+    false,
+  )
+
+  // 解 auto 外边距，再在修改后的包含块里摆
+  let horizontal_margin = fx_oof_resolve_margins(horizontal, final_size.width)
+  let vertical_margin = fx_oof_resolve_margins(vertical, final_size.height)
+  let location = Point(
+    x=fx_oof_position(
+        horizontal,
+        final_size.width,
+        horizontal_margin.0,
+        horizontal_margin.1,
+      ) +
+      area_offset.x,
+    y=fx_oof_position(
+        vertical,
+        final_size.height,
+        vertical_margin.0,
+        vertical_margin.1,
+      ) +
+      area_offset.y,
+  )
+  let scrollbar_size = Size(
+    width=if child_style.overflow.y is OverflowScroll {
+      child_style.scrollbar_width
+    } else {
+      0.0
+    },
+    height=if child_style.overflow.x is OverflowScroll {
+      child_style.scrollbar_width
+    } else {
+      0.0
+    },
+  )
+  tree.set_unrounded_layout(candidate.node, {
+    order: candidate.order,
+    location,
+    size: final_size,
+    content_size: layout_output.content_size,
+    scrollbar_size,
+    border,
+    padding,
+  })
+}
+
+///|
+/// 绝对定位的子项在主轴上的静态位置贴哪一边：`justify-content` 是 `start`、`end` 时是
+/// 书写模式相对的，其余按 flex 的方向走
+fn fx_oof_main_edge(
+  keyword : AlignContent,
+  flex_start_reversed : Bool,
+) -> OofEdge {
+  // `start` / `end` 是书写模式相对的（从左到右时起点就是左边），不随反向排布翻转
+  let start_position = !(keyword is AlignEnd)
+  match keyword {
+    AlignStart | AlignEnd =>
+      if start_position {
+        OofEdgeStart
+      } else {
+        OofEdgeEnd
+      }
+    AlignSpaceEvenly | AlignSpaceAround | AlignCenter => OofEdgeCenter
+    // `flex-start`、`space-between`，以及 `stretch`、`normal`（当成 `flex-start`）
+    AlignFlexEnd => if flex_start_reversed { OofEdgeStart } else { OofEdgeEnd }
+    _ => if flex_start_reversed { OofEdgeEnd } else { OofEdgeStart }
+  }
+}
+
+///|
+/// 绝对定位的子项在交叉轴上的静态位置贴哪一边：`align-self` 的 `start`、`end`（以及回退到
+/// `start` 的 `baseline`）是书写模式相对的，`flex-start`、`flex-end` 和 `stretch` 的回退
+/// 是 flex 相对的（`wrap-reverse` 时翻转）
+fn fx_oof_cross_edge(
+  keyword : AlignItems,
+  flex_start_reversed : Bool,
+) -> OofEdge {
+  let start_position = !(keyword is ItemsEnd)
+  match keyword {
+    ItemsStart | ItemsEnd | ItemsBaseline =>
+      if start_position {
+        OofEdgeStart
+      } else {
+        OofEdgeEnd
+      }
+    // `stretch` 对绝对定位的子项不适用，回退到 `flex-start`
+    ItemsStretch | ItemsFlexStart =>
+      if flex_start_reversed {
+        OofEdgeEnd
+      } else {
+        OofEdgeStart
+      }
+    ItemsFlexEnd => if flex_start_reversed { OofEdgeStart } else { OofEdgeEnd }
+    ItemsCenter => OofEdgeCenter
+  }
+}
+
+///|
+/// flex 容器里隐藏的子节点和绝对定位的子项（Taffy 的 `collect_oof_candidates`，以及
+/// `compute_preliminary` 末尾的隐藏布局）。
+///
+/// 绝对定位的子项不参加 flex 的排布：静态位置按容器的 `justify-content`、子项的
+/// `align-self` 定在内容盒里，尺寸和位置由 `fx_layout_oof_box` 按绝对定位的规则算。
+fn[C] fx_layout_absolute_and_hidden_children(
+  view : ChicleView[C],
+  node_id : NodeId,
+  constants : FlexConstants,
+) -> Unit raise ChicleError {
+  let tree = view.tree
+  let dir = constants.dir
+  let children = tree.children[node_id]
+
+  // 隐藏的子节点：布局全是 0，子树也一起隐藏
+  let max_content = Size(
+    width=@geometry.AvailMaxContent,
+    height=@geometry.AvailMaxContent,
+  )
+  for order in 0..<children.length() {
+    let child = children[order]
+    if tree.nodes[child].style.display is DisplayNone {
+      tree.set_unrounded_layout(child, { ..Layout::zero(), order, })
+      ignore(
+        view.compute_child_layout(
+          child,
+          fx_layout_input(
+            PerformLayout,
+            ContentSize,
+            RequestedBoth,
+            fx_opt_size_none(),
+            fx_all_definite(),
+            fx_opt_size_none(),
+            max_content,
+          ),
+          false,
+        ),
+      )
+    }
+  }
+
+  // 静态位置的区域是容器的内容盒
+  let main_area = Line(
+    start=fx_rect_main_start(constants.content_box_inset, dir),
+    end=fx_size_main(constants.container_size, dir) -
+      fx_rect_main_end(constants.content_box_inset, dir),
+  )
+  let cross_area = Line(
+    start=fx_rect_cross_start(constants.content_box_inset, dir),
+    end=fx_size_cross(constants.container_size, dir) -
+      fx_rect_cross_end(constants.content_box_inset, dir),
+  )
+  // 解析 `inset` 的那一块：边框盒去掉边框和滚动条槽
+  let inset = fx_rect_sum_axes(
+    Rect(
+      left=constants.border.left,
+      right=constants.border.right + constants.scrollbar_gutter.x,
+      top=constants.border.top,
+      bottom=constants.border.bottom + constants.scrollbar_gutter.y,
+    ),
+  )
+  let area_size = Size(
+    width=constants.container_size.width - inset.width,
+    height=constants.container_size.height - inset.height,
+  )
+  let area_offset = Point(x=constants.border.left, y=constants.border.top)
+  let container_overflow = tree.nodes[node_id].style.overflow
+
+  for order in 0..<children.length() {
+    let child = children[order]
+    let child_style = tree.nodes[child].style
+    if child_style.display is DisplayNone ||
+      !(child_style.position is PosAbsolute) {
+      continue
+    }
+    let align_self = match child_style.align_self {
+      Some(v) => v
+      None => constants.align_items
+    }
+    let main_edge = fx_oof_main_edge(constants.justify_content, dir.is_reverse)
+    let cross_edge = fx_oof_cross_edge(align_self, constants.is_wrap_reverse)
+    let static_position = if dir.is_row {
+      Point(x={ area: main_area, align: main_edge, }, y={
+        area: cross_area,
+        align: cross_edge,
+      })
+    } else {
+      Point(x={ area: cross_area, align: cross_edge, }, y={
+        area: main_area,
+        align: main_edge,
+      })
+    }
+    fx_layout_oof_box(
+      view,
+      { node: child, order, static_position, },
+      area_size,
+      area_offset,
+      container_overflow,
     )
   }
+}
+
+///|
+/// 自己是 `position: absolute` 的根（Taffy 的 `compute_root_layout` 里 `oof_root_area` 的
+/// 那一支）：初始包含块是包含块（可用空间都确定），静态位置在原点。
+fn[C] fx_layout_absolute_root(
+  view : ChicleView[C],
+  root : NodeId,
+  available_space : Size[AvailableSpace],
+) -> Unit raise ChicleError {
+  let origin = Line(start=0.0, end=0.0)
+  let candidate : OofCandidate = {
+    node: root,
+    order: 0,
+    static_position: Point(x={ area: origin, align: OofEdgeStart, }, y={
+      area: origin,
+      align: OofEdgeStart,
+    }),
+  }
+  let area_size = Size(
+    width=available_space.width.unwrap_or(0.0),
+    height=available_space.height.unwrap_or(0.0),
+  )
+  fx_layout_oof_box(
+    view,
+    candidate,
+    area_size,
+    Point::zero(),
+    Point(x=OverflowVisible, y=OverflowVisible),
+  )
+}
+
+///|
+/// 两个方向的尺寸都求一遍（Taffy 的 `measure_child_size_both`），求的是内容尺寸
+fn[C] fx_measure_child_size_both(
+  view : ChicleView[C],
+  node_id : NodeId,
+  known_dimensions : Size[Double?],
+  parent_size : Size[Double?],
+  available_space : Size[AvailableSpace],
+) -> Size[Double] raise ChicleError {
+  view.compute_child_layout(
+    node_id,
+    fx_layout_input(
+      ComputeSize,
+      ContentSize,
+      RequestedBoth,
+      known_dimensions,
+      fx_all_definite(),
+      parent_size,
+      available_space,
+    ),
+    false,
+  ).size
 }

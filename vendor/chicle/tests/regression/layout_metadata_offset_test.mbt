@@ -95,7 +95,9 @@ test "relative subtree offset preserves descendant layout metadata" {
       layout.content_size.width,
       layout.content_size.height,
     ],
-    content="[3, 4, 5, 6, 1, 2, 3, 4, 7, 7, 12, 13]",
+    content=(
+      #|[3, 4, 5, 6, 1, 2, 3, 4, 7, 7, 19, 24]
+    ),
   )
   debug_inspect(layout.order, content="1")
 }
@@ -228,6 +230,8 @@ test "block margin collapse offset preserves descendant metadata" {
       layout.content_size.width,
       layout.content_size.height,
     ],
-    content="[3, 4, 5, 6, 12, 13]",
+    content=(
+      #|[3, 4, 5, 6, 15, 18]
+    ),
   )
 }
