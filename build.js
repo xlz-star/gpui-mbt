@@ -1,5 +1,4 @@
-// MoonBit native 目前只内置 platform="windows"，不能区分 macOS 和 Linux。
-// 让编译器在链接前消去另一套窗口和渲染入口，应用无需传平台参数。
+// MoonBit native 默认使用构建机平台，移动端交叉编译由 scripts/ 下的脚本指定目标。
 const fs = require("fs");
 const path = require("path");
 
@@ -35,14 +34,20 @@ function d3d11Shaders() {
   return dir.replace(/^\\\\\?\\UNC\\/, "\\\\").replace(/^\\\\\?\\/, "").replaceAll("\\", "/");
 }
 
-const mac = process.platform === "darwin";
-const win = process.platform === "win32";
-if (!mac && !win && process.platform !== "linux") {
+const ios = process.env.GPUI_MBT_IOS === "1";
+const android = process.env.GPUI_MBT_ANDROID === "1";
+const ohos = process.env.GPUI_MBT_OHOS === "1";
+const mobile = [ios, android, ohos].filter(Boolean).length;
+if (mobile > 1) throw new Error("请只指定一个移动平台");
+const mac = !mobile && process.platform === "darwin";
+const win = !mobile && process.platform === "win32";
+if (ios && process.platform !== "darwin") throw new Error("iOS 构建需要 Xcode");
+if (!mobile && !mac && !win && process.platform !== "linux") {
   throw new Error(`不支持的桌面平台 ${process.platform}`);
 }
 
 const target = path.join(__dirname, "internal/host/target.mbt");
-const source = `///|\npub const MACOS : Bool = ${mac}\n\n///|\npub const WINDOWS : Bool = ${win}\n`;
+const source = `///|\npub const MACOS : Bool = ${mac}\n\n///|\npub const WINDOWS : Bool = ${win}\n\n///|\npub const IOS : Bool = ${ios}\n\n///|\npub const ANDROID : Bool = ${android}\n\n///|\npub const OHOS : Bool = ${ohos}\n`;
 // 本地检查由 dev_build 生成。依赖包要在扫描时就带上此文件（见 internal/host/.moonignore），
 // 这里在编译前把发布机的平台替换为构建机的平台。
 if (!fs.existsSync(target) || fs.readFileSync(target, "utf8") !== source) {
@@ -58,16 +63,30 @@ function link(pkg, flags) {
 const vars = {
   NATIVE_FLAGS: win ? "/utf-8 /std:c11 /experimental:c11atomics" : "",
   // moon 将 stub 参数放到源文件之后，Clang 的 -x 只影响后续输入。
-  OBJC_FLAGS: mac ? "-ObjC" : "",
+  OBJC_FLAGS: mac || ios ? "-ObjC" : "",
+  UIKIT_FLAGS: ios ? "-ObjC -fobjc-arc" : "",
 };
 vars.GPU_FLAGS = vars.OBJC_FLAGS;
 vars.PLATFORM_FLAGS = mac ? vars.OBJC_FLAGS : vars.NATIVE_FLAGS;
-if (mac) {
-  link("gpu", "-framework Metal -framework QuartzCore -framework AppKit -framework Foundation");
+if (ios || mac) {
+  link("internal/native_gpu", "-framework Metal -framework QuartzCore -framework Foundation" + (ios ? " -framework UIKit" : " -framework AppKit"));
+}
+if (ios) {
+  link("ios", "-Wl,-dead_strip -framework UIKit -framework QuartzCore -framework Foundation");
+  link("text", "-framework CoreText -framework CoreGraphics -framework CoreFoundation -framework Foundation");
+} else if (android) {
+  link("android", "-landroid -llog");
+  link("internal/native_gpu", "-lEGL -lGLESv3 -landroid -llog");
+  link("text", "-landroid");
+} else if (ohos) {
+  link("ohos", "-lace_napi.z -lnative_window");
+  link("internal/native_gpu", "-lEGL -lGLESv3 -lhilog_ndk.z");
+  link("text", "-lnative_drawing");
+} else if (mac) {
   link("vendor/window/macos", "-Wl,-dead_strip -framework AppKit -framework Foundation -framework CoreGraphics -framework CoreVideo -framework ApplicationServices");
 } else if (win) {
   vars.GPU_FLAGS = `${vars.NATIVE_FLAGS} /I"${d3d11Shaders()}"`;
-  link("gpu", "d3d11.lib dxgi.lib dxguid.lib");
+  link("internal/native_gpu", "d3d11.lib dxgi.lib dxguid.lib");
   const root = process.env.SDL3_DIR?.replaceAll("\\", "/");
   const arch = process.arch === "arm64" ? "arm64" : "x64";
   if (root) vars.PLATFORM_FLAGS += ` /I"${root}/include"`;

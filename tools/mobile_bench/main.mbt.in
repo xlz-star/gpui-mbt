@@ -1,0 +1,12 @@
+///|
+#borrow(line)
+extern "C" fn log_line(line : String) -> Unit = "bench_log"
+
+///|
+fn main {
+  @mobile.run(@ui.App::new(), (window, app) => {
+    measure_ui(window, app)
+    measure_direct()
+    measure_channels(() => log_line("GPUI BENCH OK"))
+  })
+}

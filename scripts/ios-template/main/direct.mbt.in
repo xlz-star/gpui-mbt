@@ -1,0 +1,16 @@
+///|
+extern "C" fn page_size() -> Int32 = "app_page_size"
+
+///|
+extern "C" fn machine() -> @ios.Buffer = "app_machine"
+
+///|
+fn machine_name() -> String {
+  let value = machine()
+  if value.is_empty() {
+    return "不可用"
+  }
+  @utf8.decode(value.to_bytes().unwrap()) catch {
+    _ => "编码错误"
+  }
+}

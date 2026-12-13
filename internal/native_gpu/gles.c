@@ -1,0 +1,392 @@
+#if defined(__ANDROID__) || defined(__OHOS__)
+#include <EGL/egl.h>
+#include <GLES3/gl31.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include "moonbit.h"
+#include "gles_shaders.h"
+
+#ifdef __OHOS__
+#include <hilog/log.h>
+#include <stdio.h>
+static void log_error(const char *text) {
+  OH_LOG_Print(LOG_APP, LOG_ERROR, 0, "gpui-mbt GLES", "%{public}s", text);
+}
+#define LOGE(...) do { char msg[2304]; snprintf(msg, sizeof(msg), __VA_ARGS__); log_error(msg); } while (0)
+#else
+#include <android/log.h>
+#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "gpui-mbt GLES", __VA_ARGS__)
+#endif
+
+// 绑定号与 WGSL 和 native.mbt 一致，块大小由 Naga 按实例步长生成。
+#define SHADERS(binding, kind) {#kind, vs_##kind, fs_##kind, gpui_block_##binding}
+static const struct {
+  const char *name, *vs, *fs;
+  GLsizeiptr block;
+} shaders[] = {
+    SHADERS(1, quad), SHADERS(2, shadow), SHADERS(3, sprite),
+    SHADERS(4, poly_sprite), SHADERS(5, image), SHADERS(6, path_sprite)};
+
+typedef struct {
+  GLuint program, instances;
+  GLint first_instance;
+  GLintptr offset;
+} Pipeline;
+
+typedef struct {
+  EGLDisplay display;
+  EGLContext context;
+  EGLSurface draw, read;
+} Current;
+
+typedef struct {
+  EGLDisplay display;
+  EGLConfig config;
+  EGLContext context;
+  EGLSurface surface;
+  Current previous;
+  int window;
+  uint32_t width, height;
+  GLuint viewport;
+  Pipeline pipelines[sizeof(shaders) / sizeof(shaders[0])];
+} Renderer;
+
+typedef struct {
+  Renderer *renderer;
+  GLuint name;
+  int32_t width, height, channels, levels;
+} Texture;
+
+static EGLint egl_error(const char *action) {
+  EGLint code = eglGetError();
+  LOGE("%s: EGL 0x%x", action, code);
+  return code;
+}
+
+static GLenum gl_error(const char *action) {
+  GLenum code = glGetError();
+  if (code) LOGE("%s: GL 0x%x", action, code);
+  return code;
+}
+
+// UI 线程通常没有其他 EGL 上下文，帧间保持绑定。若宿主已有上下文，保存并在
+// 帧末（包括上传失败时）恢复它的读写表面。切换离屏 pbuffer 时也要重新绑定。
+static int activate(Renderer *r, EGLSurface surface, Current *previous) {
+  EGLContext current = eglGetCurrentContext();
+  if (current == r->context && surface == r->surface) return 1;
+  if (current != EGL_NO_CONTEXT && current != r->context) {
+    previous->display = eglGetCurrentDisplay();
+    previous->draw = eglGetCurrentSurface(EGL_DRAW);
+    previous->read = eglGetCurrentSurface(EGL_READ);
+  }
+  if (!eglMakeCurrent(r->display, surface, surface, r->context)) {
+    egl_error("eglMakeCurrent");
+    return 0;
+  }
+  if (current != r->context) previous->context = current;
+  return 1;
+}
+
+static void restore(Current *previous) {
+  if (previous->context == EGL_NO_CONTEXT) return;
+  if (!eglMakeCurrent(previous->display, previous->draw, previous->read, previous->context))
+    egl_error("restore eglMakeCurrent");
+  previous->context = EGL_NO_CONTEXT;
+}
+
+void gpui_native_release(Renderer *r) {
+  restore(&r->previous);
+  if (r->context && eglGetCurrentContext() == r->context)
+    eglMakeCurrent(r->display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+  // 上下文不与其他渲染器共享，销毁时一并回收程序、缓冲和纹理，设备丢失时也无需 GL 调用。
+  if (r->surface) eglDestroySurface(r->display, r->surface);
+  if (r->context) eglDestroyContext(r->display, r->context);
+  eglTerminate(r->display);
+  free(r);
+}
+
+// 宿主持有原生窗口直到 EGLSurface 销毁。句柄为 0 时创建离屏表面。
+Renderer *gpui_native_new(uint64_t handle) {
+  Renderer *r = calloc(1, sizeof(*r));
+  if (!r) return NULL;
+  r->display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+  if (!r->display || !eglInitialize(r->display, NULL, NULL)) {
+    egl_error("eglInitialize");
+    free(r);
+    return NULL;
+  }
+  r->window = handle != 0;
+  const EGLint attrs[] = {
+      EGL_SURFACE_TYPE, r->window ? EGL_WINDOW_BIT : EGL_PBUFFER_BIT,
+      EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
+      EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
+      EGL_NONE};
+  EGLint count;
+  if (!eglChooseConfig(r->display, attrs, &r->config, 1, &count) || !count) {
+    egl_error("eglChooseConfig RGBA8");
+    goto fail;
+  }
+  const EGLint version[] = {EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION, 1, EGL_NONE};
+  r->context = eglCreateContext(r->display, r->config, EGL_NO_CONTEXT, version);
+  if (!r->context) {
+    egl_error("eglCreateContext ES 3.1");
+    goto fail;
+  }
+  if (r->window) {
+    EGLNativeWindowType window = (EGLNativeWindowType)(uintptr_t)handle;
+    r->surface = eglCreateWindowSurface(r->display, r->config, window, NULL);
+    if (!r->surface) {
+      egl_error("eglCreateWindowSurface");
+      goto fail;
+    }
+  }
+  return r;
+fail:
+  gpui_native_release(r);
+  return NULL;
+}
+
+int32_t gpui_native_resize(Renderer *r, uint32_t width, uint32_t height) {
+  if (r->width == width && r->height == height) return 1;
+  if (width > INT32_MAX || height > INT32_MAX) return 0;
+  // 窗口缓冲随平台视图的布局调整，不能在这里固定尺寸。
+  EGLSurface target = r->surface;
+  if (!r->window) {
+    const EGLint size[] = {EGL_WIDTH, (EGLint)width, EGL_HEIGHT, (EGLint)height, EGL_NONE};
+    target = eglCreatePbufferSurface(r->display, r->config, size);
+    if (!target) {
+      egl_error("eglCreatePbufferSurface");
+      return 0;
+    }
+  }
+  Current previous = {0};
+  if (!activate(r, target, &previous)) {
+    if (!r->window) eglDestroySurface(r->display, target);
+    return 0;
+  }
+  if (!r->viewport) {
+    GLint major, minor;
+    glGetIntegerv(GL_MAJOR_VERSION, &major);
+    glGetIntegerv(GL_MINOR_VERSION, &minor);
+    if (major < 3 || (major == 3 && minor < 1)) {
+      LOGE("OpenGL ES 3.1 required, got %d.%d", major, minor);
+      goto fail;
+    }
+    glDisable(GL_DITHER);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    // WGSL 输出非预乘颜色，RGB 在混合时乘一次源 alpha，alpha 本身不再相乘。
+    glEnable(GL_BLEND);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glGenBuffers(1, &r->viewport);
+  }
+  const GLfloat viewport[] = {(float)width, (float)height, 0, 0};
+  glBindBuffer(GL_UNIFORM_BUFFER, r->viewport);
+  glBufferData(GL_UNIFORM_BUFFER, sizeof(viewport), viewport, GL_STATIC_DRAW);
+  glBindBufferBase(GL_UNIFORM_BUFFER, 0, r->viewport);
+  glViewport(0, 0, width, height);
+  if (gl_error("resize")) goto fail;
+  if (!r->window && r->surface) eglDestroySurface(r->display, r->surface);
+  r->surface = target;
+  r->width = width;
+  r->height = height;
+  restore(&previous);
+  return 1;
+fail:
+  restore(&previous);
+  if (!r->window) {
+    if (eglGetCurrentContext() == r->context)
+      eglMakeCurrent(r->display, r->surface, r->surface, r->surface ? r->context : EGL_NO_CONTEXT);
+    eglDestroySurface(r->display, target);
+  }
+  return 0;
+}
+
+static GLuint compile(GLenum type, const char *name, const char *source) {
+  GLuint shader = glCreateShader(type);
+  if (!shader) return 0;
+  glShaderSource(shader, 1, &source, NULL);
+  glCompileShader(shader);
+  GLint ok;
+  glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+  if (ok) return shader;
+  char log[2048];
+  glGetShaderInfoLog(shader, sizeof(log), NULL, log);
+  LOGE("%s %s: %s", name, type == GL_VERTEX_SHADER ? "vertex" : "fragment", log);
+  glDeleteShader(shader);
+  return 0;
+}
+
+static int create_pipeline(Pipeline *p, int index) {
+  const char *name = shaders[index].name;
+  GLuint vs = compile(GL_VERTEX_SHADER, name, shaders[index].vs);
+  if (!vs) return 0;
+  GLuint fs = compile(GL_FRAGMENT_SHADER, name, shaders[index].fs);
+  if (!fs) {
+    glDeleteShader(vs);
+    return 0;
+  }
+  GLuint program = glCreateProgram();
+  if (program) {
+    glAttachShader(program, vs);
+    glAttachShader(program, fs);
+    glLinkProgram(program);
+  }
+  glDeleteShader(vs);
+  glDeleteShader(fs);
+  if (!program) return 0;
+  GLint linked;
+  glGetProgramiv(program, GL_LINK_STATUS, &linked);
+  if (!linked) {
+    char log[2048];
+    glGetProgramInfoLog(program, sizeof(log), NULL, log);
+    LOGE("%s link: %s", name, log);
+    glDeleteProgram(program);
+    return 0;
+  }
+  p->first_instance = glGetUniformLocation(program, "naga_vs_first_instance");
+  if (p->first_instance < 0) {
+    LOGE("%s: missing naga_vs_first_instance", name);
+    glDeleteProgram(program);
+    return 0;
+  }
+  p->program = program;
+  glGenBuffers(1, &p->instances);
+  return 1;
+}
+
+int32_t gpui_native_prepare(Renderer *r) {
+  return activate(r, r->surface, &r->previous);
+}
+
+int32_t gpui_native_instances(Renderer *r, int32_t binding, const float *data, int32_t count) {
+  int index = binding - 1;
+  Pipeline *p = &r->pipelines[index];
+  if (!p->program && !create_pipeline(p, index)) goto fail;
+  GLsizeiptr bytes = (GLsizeiptr)count * sizeof(float);
+  GLsizeiptr block = shaders[index].block;
+  // 末块也要能绑定完整 UBO，但只从 MoonBit 暂存区读取实际上传的字节数。
+  GLsizeiptr capacity = (bytes + block - 1) / block * block;
+  glBindBuffer(GL_UNIFORM_BUFFER, p->instances);
+  glBufferData(GL_UNIFORM_BUFFER, capacity, NULL, GL_STREAM_DRAW);
+  glBufferSubData(GL_UNIFORM_BUFFER, 0, bytes, data);
+  if (gl_error("instances")) goto fail;
+  p->offset = -1;
+  return 1;
+fail:
+  restore(&r->previous);
+  return 0;
+}
+
+Texture *gpui_native_texture(Renderer *r, int32_t width, int32_t height, int32_t channels, int32_t levels) {
+  if (width <= 0 || height <= 0 || levels <= 0) goto fail;
+  Texture *t = malloc(sizeof(*t));
+  if (!t) goto fail;
+  *t = (Texture){r, 0, width, height, channels, levels};
+  glGenTextures(1, &t->name);
+  glBindTexture(GL_TEXTURE_2D, t->name);
+  glTexStorage2D(GL_TEXTURE_2D, levels, channels == 1 ? GL_R8 : GL_RGBA8, width, height);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, levels > 1 ? GL_LINEAR_MIPMAP_LINEAR : GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  if (!gl_error("texture")) return t;
+  glDeleteTextures(1, &t->name);
+  free(t);
+fail:
+  restore(&r->previous);
+  return NULL;
+}
+
+int32_t gpui_native_write(Renderer *r, Texture *t, int32_t level, moonbit_bytes_t data) {
+  if (level < 0 || level >= t->levels) goto fail;
+  int32_t width = t->width >> level, height = t->height >> level;
+  if (!width) width = 1;
+  if (!height) height = 1;
+  if (Moonbit_array_length(data) != (int64_t)width * height * t->channels) goto fail;
+  // 纹理坐标仍以首行作为 y=0，图集和图片均按 MoonBit 字节顺序上传。
+  glBindTexture(GL_TEXTURE_2D, t->name);
+  glTexSubImage2D(GL_TEXTURE_2D, level, 0, 0, width, height,
+                  t->channels == 1 ? GL_RED : GL_RGBA, GL_UNSIGNED_BYTE, data);
+  if (!gl_error("texture upload")) return 1;
+fail:
+  restore(&r->previous);
+  return 0;
+}
+
+void gpui_native_drop_texture(Texture *t) {
+  if (!t) return;
+  Renderer *r = t->renderer;
+  Current previous = {0};
+  if (activate(r, r->surface, &previous)) {
+    glDeleteTextures(1, &t->name);
+    restore(&previous);
+  }
+  free(t);
+}
+
+int32_t gpui_native_begin(Renderer *r, float red, float green, float blue, float alpha) {
+  glClearColor(red, green, blue, alpha);
+  glClear(GL_COLOR_BUFFER_BIT);
+  if (!gl_error("clear")) return 1;
+  restore(&r->previous);
+  return 0;
+}
+
+void gpui_native_draw(Renderer *r, int32_t binding, Texture *texture, int32_t start, int32_t count) {
+  int index = binding - 1;
+  Pipeline *p = &r->pipelines[index];
+  GLsizeiptr block = shaders[index].block;
+  glUseProgram(p->program);
+  if (texture) glBindTexture(GL_TEXTURE_2D, texture->name);
+  // gl_InstanceID 每次从 0 开始。跨块时按原顺序拆批，把块内起点传给 Naga。
+  while (count > 0) {
+    GLintptr offset = (start / gpui_instances_per_block) * block;
+    if (p->offset != offset) {
+      glBindBufferRange(GL_UNIFORM_BUFFER, binding, p->instances, offset, block);
+      p->offset = offset;
+    }
+    int first = start % gpui_instances_per_block;
+    int n = gpui_instances_per_block - first;
+    if (n > count) n = count;
+    glUniform1ui(p->first_instance, first);
+    glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, n);
+    start += n;
+    count -= n;
+  }
+}
+
+uint32_t gpui_native_end(Renderer *r) {
+  uint32_t status = gl_error("draw");
+  // 先取 swap 的原始错误码，再恢复宿主上下文。上层据 EGL_CONTEXT_LOST 重建渲染器。
+  if (r->window && !eglSwapBuffers(r->display, r->surface)) status = egl_error("eglSwapBuffers");
+  restore(&r->previous);
+  return status;
+}
+
+moonbit_bytes_t gpui_native_read(Renderer *r) {
+  uint64_t size = (uint64_t)r->width * r->height * 4;
+  if (r->window || !size || size > INT32_MAX) return moonbit_empty_int8_array;
+  Current previous = {0};
+  if (!activate(r, r->surface, &previous)) return moonbit_empty_int8_array;
+  moonbit_bytes_t pixels = moonbit_make_bytes_raw((int32_t)size);
+  glReadPixels(0, 0, r->width, r->height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+  GLenum error = gl_error("readback");
+  restore(&previous);
+  if (error) {
+    moonbit_decref(pixels);
+    return moonbit_empty_int8_array;
+  }
+  // GL 从最底行开始读，原生接口要求左上角为首像素。
+  size_t stride = r->width * 4;
+  for (uint32_t y = 0; y < r->height / 2; ++y) {
+    uint8_t *top = pixels + y * stride;
+    uint8_t *bottom = pixels + (r->height - y - 1) * stride;
+    for (size_t x = 0; x < stride; ++x) {
+      uint8_t byte = top[x];
+      top[x] = bottom[x];
+      bottom[x] = byte;
+    }
+  }
+  return pixels;
+}
+#endif

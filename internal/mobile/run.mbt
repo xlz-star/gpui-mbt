@@ -1,0 +1,212 @@
+///|
+priv struct Host {
+  window : @ui.Window
+  background : @scene.Rgba
+  mut init : ((@ui.Window, @ui.App) -> Unit)?
+  mut renderer : @native_gpu.Renderer?
+  mut size : (UInt32, UInt32)
+  mut editing : Int32?
+  mut marked : (Int32, Int32)?
+  mut last_text : String?
+}
+
+///|
+// 每个进程只启动一次。即使平台重建视图，应用和根实体也继续存活。
+let running : Ref[Host?] = Ref(None)
+
+///|
+extern "C" fn clipboard_text() -> String = "gpui_mobile_clipboard_text"
+
+///|
+#borrow(text)
+extern "C" fn set_clipboard_text(text : String) -> Unit = "gpui_mobile_set_clipboard_text"
+
+///|
+pub fn start(
+  app : @ui.App,
+  init : (@ui.Window, @ui.App) -> Unit,
+  background : @scene.Rgba,
+) -> Unit {
+  app.set_clipboard(
+    () => {
+      let text = clipboard_text()
+      if text.is_empty() {
+        None
+      } else {
+        Some(text)
+      }
+    },
+    set_clipboard_text,
+  )
+  running.val = Some({
+    window: @ui.Window::new(app),
+    background,
+    init: Some(init),
+    renderer: None,
+    size: (0U, 0U),
+    editing: None,
+    marked: None,
+    last_text: None,
+  })
+}
+
+///|
+pub fn stop() -> Unit {
+  running.val = None
+}
+
+///|
+pub fn defer_reply(reply : () -> Unit) -> Unit {
+  if running.val is Some(host) {
+    host.window.app().after(0.0, _ => reply()) |> ignore
+  } else {
+    reply()
+  }
+}
+
+///|
+pub fn frame(
+  view : UInt64,
+  width : UInt32,
+  height : UInt32,
+  scale : Float,
+  traits : Int32,
+) -> Double {
+  let host = running.val.unwrap()
+  let window = host.window
+  let app = window.app()
+  window.set_appearance(if (traits & 1) != 0 { Dark } else { Light })
+  app.set_system_reduce_motion((traits & 2) != 0)
+  app.set_system_layout_direction(if (traits & 4) != 0 { Rtl } else { Ltr })
+  if host.init is Some(init) {
+    host.init = None
+    if app.text_system().load_system_fonts() == 0 {
+      println("gpui-mbt: 没有找到系统字体")
+    }
+    init(window, app)
+  }
+  app.poll_background() |> ignore
+  window.advance_time() |> ignore
+  host.draw(view, width, height, scale) catch {
+    @native_gpu.AcquireFailed => window.refresh()
+    // EGL_CONTEXT_LOST：下一帧从 CPU 图集重建全部 GPU 资源。
+    @native_gpu.PresentFailed(0x300EU) => {
+      host.release_renderer()
+      window.refresh()
+    }
+    err => abort("gpui-mbt: 移动端呈现失败：\{err}")
+  }
+  host.sync_input()
+  if window.is_dirty() {
+    return 0.0
+  }
+  let next = match (window.next_frame_at(), app.next_timer_at()) {
+    (Some(a), Some(b)) => Some(a.min(b))
+    (Some(a), None) => Some(a)
+    (None, b) => b
+  }
+  match next {
+    Some(t) => (t - app.now()).max(0.0)
+    None => -1.0
+  }
+}
+
+///|
+fn Host::draw(
+  self : Host,
+  view : UInt64,
+  width : UInt32,
+  height : UInt32,
+  scale : Float,
+) -> Unit raise {
+  let window = self.window
+  let renderer = match self.renderer {
+    None => {
+      let renderer = @native_gpu.Renderer::new(view, width, height)
+      self.renderer = Some(renderer)
+      window.refresh()
+      renderer
+    }
+    Some(renderer) => {
+      if self.size != (width, height) {
+        renderer.resize(width, height)
+      }
+      renderer
+    }
+  }
+  self.size = (width, height)
+  if window.render_root(
+      Float::from_uint(width) / scale,
+      Float::from_uint(height) / scale,
+      scale,
+    ) {
+    renderer.draw(window.scene(), window.atlas(), self.background)
+  }
+}
+
+///|
+fn Host::release_renderer(self : Host) -> Unit {
+  if self.renderer is Some(renderer) {
+    renderer.release()
+    self.renderer = None
+  }
+}
+
+///|
+// 由平台识别轻点和滚动。只有轻点胜出才合成左键按下与松开。
+pub fn event(
+  kind : Int32,
+  x : Float,
+  y : Float,
+  dx : Float,
+  dy : Float,
+) -> Unit {
+  let host = running.val.unwrap()
+  let window = host.window
+  let position : @ui.Point = { x, y, }
+  let modifiers = @ui.Modifiers::none()
+  match kind {
+    0 => {
+      window.set_active(true)
+      window.refresh()
+    }
+    1 | 2 => {
+      window.mouse_exited()
+      window.set_modifiers(modifiers)
+      window.set_active(false)
+      if kind == 2 {
+        host.release_renderer()
+        host.editing = None
+        host.last_text = None
+        host.marked = None
+      }
+    }
+    3 => {
+      window.dispatch_mouse_event(Down({ position, button: Left, modifiers, }))
+      window.dispatch_mouse_event(Up({ position, button: Left, modifiers, }))
+      window.mouse_exited()
+    }
+    4 | 5 | 6 => {
+      window.dispatch_mouse_event(
+        ScrollWheel({
+          position,
+          delta_x: dx,
+          delta_y: dy,
+          modifiers,
+          precise: true,
+          touch_phase: match kind {
+            4 => Started
+            6 => Ended
+            _ => Moved
+          },
+        }),
+      )
+      if kind == 6 {
+        window.mouse_exited()
+      }
+    }
+    // 后台收到内存警告时先释放 GPU 资源，回到前台由 draw 重建，保留输入和应用状态。
+    7 => host.release_renderer()
+    _ => abort("未知的移动端事件")
+  }
+}

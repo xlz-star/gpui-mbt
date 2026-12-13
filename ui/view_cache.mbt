@@ -65,7 +65,7 @@ priv struct ViewCacheEntry {
   dispatch : Array[DispatchNode]
   /// 这个视图的 Tab 顺序登记，沿用时在所在的组里重放
   tab_stops : Array[TabStopOperation]
-  input_handler : (Int32, InputHandler)?
+  input_handler : RegisteredInput?
   /// 里面的缓存视图：本视图沿用时，它们的录制也要留到下一帧
   nested : Array[Int32]
 }

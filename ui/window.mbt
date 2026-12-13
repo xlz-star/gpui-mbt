@@ -108,9 +108,9 @@ struct Window {
   /// 本帧渲染过的视图实体；它们 `notify` 时窗口需要重绘
   mut rendered_views : @hashset.HashSet[Int32]
   mut next_rendered_views : @hashset.HashSet[Int32]
-  /// 获得焦点的文字输入元素登记的输入处理器（焦点编号, 处理器）
-  mut input_handler : (Int32, InputHandler)?
-  mut next_input_handler : (Int32, InputHandler)?
+  /// 获得焦点的文字输入元素登记的输入处理器。
+  mut input_handler : RegisteredInput?
+  mut next_input_handler : RegisteredInput?
   /// 正在预绘制或绘制的元素所在的视图（实体编号），不在任何视图里时是 -1。
   /// 命中区域、按下和滚动按它记，这些状态变了只让这个视图重画
   mut painting_view : Int32

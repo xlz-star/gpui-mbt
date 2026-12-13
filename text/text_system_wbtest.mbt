@@ -30,6 +30,83 @@ test "加载系统字体：UI 字体、等宽字体和中文字体都在" {
     Win32 => assert_true(loaded >= 3)
     // 装了哪些字体取决于系统，至少有 fontconfig 的默认无衬线字体
     Linux => assert_true(loaded > 0)
+    Android => {
+      assert_true(text.has_glyph(0x41))
+      assert_true(text.has_glyph(han_probe))
+      assert_true(
+        text.font_system.fonts().iter().any(font => font.is_monospace()),
+      )
+    }
+    Ohos => {
+      assert_true(text.has_glyph(0x41))
+      assert_true(text.has_glyph(han_probe))
+      let mono = TextStyle::new(family=monospace)
+      let narrow = text.layout("iiii", mono).width()
+      let wide = text.layout("WWWW", mono).width()
+      assert_true(narrow > 0.0 && (wide - narrow).abs() < 0.01)
+    }
+    // SF（含粗体）、Menlo（含粗体）、苹方：至少这三份
+    Ios => assert_true(loaded >= 3)
+  }
+}
+
+///|
+test "鸿蒙：可变字体的粗体不重复加载，斜体与常规体分开匹配" {
+  guard current_os is Ohos else { return }
+  let regular = FontQuery::new("sans-serif")
+  guard ohos_fonts().lookup(regular) is Some(upright) else {
+    fail("缺少系统界面字体")
+  }
+  assert_eq(upright.family, "HarmonyOS Sans")
+  assert_true(upright.attributes.style() is Normal)
+  guard ohos_fonts().lookup({ ..regular, weight: 700, }) is Some(bold) else {
+    fail("缺少粗体")
+  }
+  if upright.attributes.has_weight_variation() {
+    assert_true(physical_equal(upright.charmap.data, bold.charmap.data))
+  }
+  guard ohos_fonts().lookup({ ..regular, italic: true, }) is Some(italic) else {
+    fail("缺少斜体")
+  }
+  assert_true(italic.attributes.style() is Italic)
+}
+
+///|
+test "鸿蒙：中英混排后能继续为其他文字和旗帜补字形" {
+  guard current_os is Ohos else { return }
+  let text = loaded_system_text()
+  text.layout(
+    "Hello 中文 שלום \u{1F600} \u{1F1E8}\u{1F1F3}",
+    TextStyle::new(),
+  )
+  |> ignore
+  for code in [0x41, han_probe, 0x05E9, 0x1F600, 0x1F1E8, 0x1F1F3] {
+    assert_true(text.has_glyph(code))
+  }
+}
+
+///|
+test "鸿蒙：同一 TTC 的不同族只加载一次，中文匹配保留实际族名" {
+  guard current_os is Ohos else { return }
+  // 不同设备提供的合集不同，选一个含多个族、非首面含汉字的实际文件。
+  let catalog = ohos_fonts()
+  for name in catalog.names {
+    guard catalog.families.get(name) is Some([file]) else { continue }
+    let path = file.path.to_lower()
+    guard path.has_suffix(".ttc") || path.has_suffix(".otc") else { continue }
+    let faces = file.faces()
+    guard faces.length() > 1 && faces[0].family != name else { continue }
+    let query = FontQuery::new(name, code=han_probe)
+    guard catalog.match_family(name, query) is Some(_) else { continue }
+    let text = TextSystem::new()
+    assert_eq(text.load_source(Query(query)), Some(name))
+    assert_true(text.has_glyph(han_probe))
+    let first = FontQuery::new(faces[0].family)
+    if catalog.lookup(first) is Some(font) && font.path == file.path {
+      assert_eq(text.load_source(Query(first)), None)
+      assert_eq(text.font_count(), faces.length())
+    }
+    return
   }
 }
 
@@ -76,7 +153,12 @@ test "emoji 字体：“✓”“★”“⚠”有现成字形时不加载" {
   let base = text.font_count()
   text.layout("✓ 读代码\n★ 改代码 ⚠ 注意", TextStyle::new())
   |> ignore
-  assert_eq(text.font_count(), base)
+  if current_os is Android || current_os is Ohos {
+    // 移动端可以按需补入单色符号字体，检查是否误载了 emoji 字体。
+    assert_true(text.font_system.fonts().iter().all(font => font.not_emoji()))
+  } else {
+    assert_eq(text.font_count(), base)
+  }
 }
 
 ///|
@@ -125,4 +207,19 @@ test "Windows 字体候选路径：按文件名的优先顺序，同名的先找
     "C:\\Windows\\Fonts\\msyh.ttc", "C:\\Users\\a\\Fonts\\msyh.ttc", "C:\\Windows\\Fonts\\simsun.ttc",
     "C:\\Users\\a\\Fonts\\simsun.ttc",
   ])
+}
+
+///|
+test "查询结果：只有路径，或者路径加换行和指纹（读不了文件时）" {
+  let readable = FoundFont::parse("/System/Library/Fonts/Core/SFUI.ttf")
+  assert_eq(readable.path, "/System/Library/Fonts/Core/SFUI.ttf")
+  assert_eq(readable.face, "")
+  let sandboxed = FoundFont::parse(
+    "/System/Library/Fonts/CoreUI/Menlo.ttc\nc084d52c47701c8d",
+  )
+  assert_eq(sandboxed.path, "/System/Library/Fonts/CoreUI/Menlo.ttc")
+  assert_eq(sandboxed.face, "c084d52c47701c8d")
+  let unnamed = FoundFont::parse("coretext:.SFUI-Regular\n0011223344556677")
+  assert_eq(unnamed.path, "coretext:.SFUI-Regular")
+  assert_eq(unnamed.face, "0011223344556677")
 }

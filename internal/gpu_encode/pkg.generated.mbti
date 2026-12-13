@@ -1,0 +1,49 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "xlz-star/gpui-mbt/internal/gpu_encode"
+
+import {
+  "xlz-star/gpui-mbt/scene",
+}
+
+// Values
+pub const IMAGE_STRIDE : Int32 = 128
+
+pub const PATH_SPRITE_STRIDE : Int32 = 192
+
+pub const POLY_SPRITE_STRIDE : Int32 = 144
+
+pub const QUAD_STRIDE : Int32 = 208
+
+pub const SHADOW_STRIDE : Int32 = 160
+
+pub const SPRITE_STRIDE : Int32 = 144
+
+pub fn draw_batches(@scene.Scene, (@scene.PrimitiveKind, Int32, Int32) -> Unit) -> Unit
+
+pub fn encode_images(InstanceData, ArrayView[@scene.ImageSprite]) -> Unit
+
+pub fn encode_path_sprites(InstanceData, ArrayView[@scene.PathSprite]) -> Unit
+
+pub fn encode_poly_sprites(InstanceData, ArrayView[@scene.PolychromeSprite]) -> Unit
+
+pub fn encode_quads(InstanceData, ArrayView[@scene.Quad]) -> Unit
+
+pub fn encode_shadows(InstanceData, ArrayView[@scene.Shadow]) -> Unit
+
+pub fn encode_sprites(InstanceData, ArrayView[@scene.MonochromeSprite]) -> Unit
+
+pub fn write_vec4(InstanceData, Float, Float, Float, Float) -> Unit
+
+// Errors
+
+// Types and methods
+pub struct InstanceData {
+  mut data : FixedArray[Float]
+  mut pos : Int32
+}
+pub fn InstanceData::new(Int32) -> Self
+pub fn InstanceData::reset(Self, Int32, Int32) -> Unit
+
+// Type aliases
+
+// Traits

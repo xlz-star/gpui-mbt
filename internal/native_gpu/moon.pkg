@@ -1,0 +1,14 @@
+import {
+  "xlz-star/gpui-mbt/internal/gpu_encode" @encode,
+  "xlz-star/gpui-mbt/scene",
+  "moonbitlang/core/hashmap",
+}
+
+supported_targets = "native"
+
+pkgtype(kind: "library")
+
+options(
+  "native-stub": [ "metal.c", "d3d11.c", "gles.c", "handle.c" ],
+  link: { "native": { "stub-cc-flags": "${build.GPU_FLAGS}" } },
+)

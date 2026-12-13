@@ -1,0 +1,261 @@
+///|
+let device : @ios.MethodChannel = @ios.MethodChannel("device")
+
+///|
+struct DeviceInfo {
+  mut system : String
+  machine : String
+  page : String
+  mut orientation : String
+  mut events : @ios.ChannelTask?
+  mut sharing : Bool
+  mut note : String
+  scroll : @ui.ScrollHandle
+}
+
+///|
+fn DeviceInfo::new(cx : @ui.Context[DeviceInfo]) -> DeviceInfo {
+  let info = {
+    system: "读取中",
+    machine: machine_name(),
+    page: "\{page_size() / 1024} KiB",
+    orientation: "读取中",
+    events: None,
+    sharing: false,
+    note: "",
+    scroll: @ui.ScrollHandle::new(),
+  }
+  let app = cx.app()
+  let view = cx.weak_entity()
+  device.invoke("info", result => {
+    if view.upgrade() is Some(view) {
+      view.update(app, (state, cx) => {
+        state.system = match result {
+          Ok(String(s)) => s
+          Err(e) => e.code
+          _ => "系统信息格式有误"
+        }
+        cx.notify()
+      })
+    }
+  })
+  |> ignore
+  @ios.MessageChannel("summary").set_handler(
+    Some(_ => {
+      guard view.upgrade() is Some(view) else {
+        return Err({ code: "closed", message: "", })
+      }
+      let state = view.read(app)
+      Ok(
+        String(
+          "\{state.system}\n硬件标识  \{state.machine}\n内存页  \{state.page}",
+        ),
+      )
+    }),
+  )
+  info.toggle(cx)
+  info
+}
+
+///|
+fn DeviceInfo::toggle(self : DeviceInfo, cx : @ui.Context[DeviceInfo]) -> Unit {
+  if self.events is Some(events) {
+    events.cancel()
+    self.events = None
+    self.orientation = "已暂停"
+  } else {
+    let app = cx.app()
+    let view = cx.weak_entity()
+    self.events = Some(
+      @ios.EventChannel("orientation").listen(result => {
+        if view.upgrade() is Some(view) {
+          view.update(app, (state, cx) => {
+            state.orientation = match result {
+              Ok(String(s)) => s
+              Err(e) => {
+                state.events = None
+                e.code
+              }
+              _ => "方向格式有误"
+            }
+            cx.notify()
+          })
+        }
+      }),
+    )
+  }
+  cx.notify()
+}
+
+///|
+fn DeviceInfo::share(self : DeviceInfo, cx : @ui.Context[DeviceInfo]) -> Unit {
+  if self.sharing {
+    return
+  }
+  self.sharing = true
+  self.note = ""
+  cx.notify()
+  let app = cx.app()
+  let view = cx.weak_entity()
+  device.invoke("share", result => {
+    if view.upgrade() is Some(view) {
+      view.update(app, (state, cx) => {
+        state.sharing = false
+        state.note = match result {
+          Ok(Bool(true)) => "已分享"
+          Ok(_) => "已取消分享"
+          Err(error) => error.code
+        }
+        cx.notify()
+      })
+    }
+  })
+  |> ignore
+}
+
+///|
+fn row(label : String, value : String) -> @ui.Div {
+  @ui.div()
+  .flex_row()
+  .flex_none()
+  .items_center()
+  .justify_between()
+  .gap(10.0)
+  .h(54.0)
+  .child(@ui.div().text_color(@scene.rgb(0x526479U)).child(label))
+  .child(@ui.div().min_w(0.0).truncate().font_weight(600).child(value))
+}
+
+///|
+fn button(
+  id : String,
+  title : String,
+  primary : Bool,
+  action : (@ui.ClickEvent, @ui.Window, @ui.App) -> Unit,
+) -> @ui.Div {
+  @ui.div()
+  .id(id)
+  .flex_none()
+  .h(50.0)
+  .rounded(14.0)
+  .flex_row()
+  .items_center()
+  .justify_center()
+  .font_weight(600)
+  .bg(@scene.rgb(if primary { 0x184F46U } else { 0xDCECE8U }))
+  .text_color(@scene.rgb(if primary { 0xFFFFFFU } else { 0x184F46U }))
+  .on_click(action)
+  .child(title)
+}
+
+///|
+impl @ui.Render for DeviceInfo with fn render(self, window, cx) {
+  let (width, height) = window.viewport_size()
+  let compact = height < 540.0
+  let heading = @ui.div()
+    .flex_none()
+    .flex_col()
+    .gap(6.0)
+    .child(
+      @ui.div()
+      .text_size(14.0)
+      .font_weight(600)
+      .text_color(@scene.rgb(0x247565U))
+      .child("GPUI  /  iOS"),
+    )
+    .child(@ui.div().text_size(32.0).font_weight(700).child("本机信息"))
+  let card = @ui.div()
+    .flex_col()
+    .px(18.0)
+    .py(4.0)
+    .rounded(20.0)
+    .bg(@scene.rgb(0xFFFFFFU))
+    .child(row("系统", self.system))
+    .child(row("硬件标识", self.machine))
+    .child(row("内存页", self.page))
+    .child(row("设备方向", self.orientation))
+  let controls = @ui.div()
+    .flex_col()
+    .flex_none()
+    .gap(10.0)
+    .child(
+      button(
+        "share",
+        if self.sharing {
+          "分享中"
+        } else {
+          "分享设备信息"
+        },
+        true,
+        cx.listener((state, _, _, cx) => state.share(cx)),
+      ),
+    )
+    .child(
+      button(
+        "toggle",
+        if self.events is Some(_) {
+          "暂停方向监听"
+        } else {
+          "恢复方向监听"
+        },
+        false,
+        cx.listener((state, _, _, cx) => state.toggle(cx)),
+      ),
+    )
+    .child(
+      @ui.div()
+      .text_size(14.0)
+      .text_color(@scene.rgb(0x526479U))
+      .child(self.note),
+    )
+  let content = if compact && width >= 560.0 {
+    @ui.div()
+    .w_full()
+    .max_w(800.0)
+    .flex_none()
+    .flex_row()
+    .items_center()
+    .px(24.0)
+    .py(20.0)
+    .gap(24.0)
+    .child(
+      @ui.div()
+      .flex_none()
+      .w(208.0)
+      .flex_col()
+      .gap(20.0)
+      .child(heading)
+      .child(controls),
+    )
+    .child(card.flex_1().min_w(0.0))
+  } else {
+    @ui.div()
+    .w_full()
+    .max_w(520.0)
+    .flex_none()
+    .flex_col()
+    .px(if width < 360.0 { 14.0 } else { 24.0 })
+    .py(if compact { 12.0 } else { 38.0 })
+    .gap(22.0)
+    .child(heading)
+    .child(card.flex_none())
+    .child(controls)
+  }
+  @ui.div()
+  .size_full()
+  .flex_col()
+  .items_center()
+  .bg(@scene.rgb(0xF0F5F4U))
+  .text_color(@scene.rgb(0x152D2CU))
+  .text_size(if width < 360.0 { 14.0 } else { 16.0 })
+  .overflow_y_scroll(self.scroll)
+  .child(content)
+  .into_any()
+}
+
+///|
+fn main {
+  @ios.run(@ui.App::new(), background=@scene.rgb(0xF0F5F4U), (window, app) => {
+    window.set_root(app.new_entity(DeviceInfo::new))
+  })
+}

@@ -17,8 +17,8 @@ pub(all) struct TextStyle {
 }
 
 ///|
-/// 等宽字体的族名（macOS 上是 SF Mono，Windows 上是 Consolas，Linux 上是
-/// fontconfig 的 `monospace`），用作 `TextStyle` 的 `family`。
+/// 等宽字体的族名（macOS 上是 SF Mono，Windows 上是 Consolas，Linux 和移动端
+/// 上是系统的等宽字体），用作 `TextStyle` 的 `family`。
 pub let monospace : String = "monospace"
 
 ///|
@@ -374,6 +374,8 @@ struct TextSystem {
   mut font_system : @cosmic.FontSystem
   /// 系统默认字体族；没加载到系统字体时用通用无衬线族。
   mut default_family : @cosmic.Family
+  /// 等宽字体通常由排版器按固定字宽标记选择，系统未标记时可以指定族名。
+  mut mono_family : @cosmic.Family
   scaler : @cosmic.GlyphRasterizer
   /// 字体编号只在本系统内有效，图块坐标只在各自的图集内有效。
   glyph_owner : Ref[Unit]
@@ -395,8 +397,10 @@ struct TextSystem {
   coverage : @hashmap.HashMap[Int32, Bool]
   /// 已经加载的字体文件，同一个文件不重复加载
   loaded_files : @hashmap.HashMap[String, Bool]
-  /// 调用 `load_system_fonts` 后才启用 Linux 的 fontconfig 回退，记录查过的字符段。
+  /// 调用 `load_system_fonts` 后启用 Linux 和移动端的系统回退，记录查过的码点或字符段。
   mut fallback_probed : @hashmap.HashMap[Int32, Bool]?
+  /// iOS 上需要由 CoreText 光栅化的字体（`hvgl` 轮廓或 `sbix` 位图）。
+  coretext_fonts : @hashmap.HashMap[Int32, Bool]
 }
 
 ///|
@@ -406,6 +410,7 @@ pub fn TextSystem::new() -> TextSystem {
       host_fallback_profile(),
     ),
     default_family: SansSerif,
+    mono_family: Monospace,
     scaler: @cosmic.GlyphRasterizer::new(),
     glyph_owner: Ref(()),
     shapes: FrameCache::new(),
@@ -418,6 +423,7 @@ pub fn TextSystem::new() -> TextSystem {
     coverage: @hashmap.HashMap([]),
     loaded_files: @hashmap.HashMap([]),
     fallback_probed: None,
+    coretext_fonts: @hashmap.HashMap([]),
   }
 }
 
@@ -477,7 +483,7 @@ fn TextSystem::attrs(
   let family : @cosmic.Family = if style.family.is_empty() {
     self.default_family
   } else if style.family == monospace {
-    Monospace
+    self.mono_family
   } else {
     Name(style.family)
   }
@@ -696,7 +702,7 @@ fn TextSystem::shape(
 ///|
 /// 加载 `text` 用得到、还没加载的回退字体：字符在它的范围里，而且已加载的字体
 /// 都没有这个字形（`force` 的字体不看这一条）；U+FE0F 要求前一个字符按 emoji
-/// 显示，见到它就加载 emoji 字体。Linux 上其他文字的字体见 `load_fallback_fonts`。
+/// 显示，见到它就加载 emoji 字体。其他按需查询的字体见 `load_fallback_fonts`。
 fn TextSystem::load_pending_fonts(self : TextSystem, text : String) -> Unit {
   if self.pending_fonts.is_empty() && self.fallback_probed is None {
     return
@@ -972,6 +978,9 @@ fn TextSystem::rasterize_tile(
   atlas : @scene.Atlas,
   key : @cosmic.CacheKey,
 ) -> GlyphTile? {
+  if self.needs_coretext(key.font_id) {
+    return self.coretext_tile(atlas, key)
+  }
   match self.scaler.rasterize(self.font_system, key) {
     Some((placement, data, content, source)) => {
       let width = placement.width.reinterpret_as_int()
@@ -985,7 +994,7 @@ fn TextSystem::rasterize_tile(
       // sbix 位图的原点在左下角（originOffsetY 是位图底边相对基线的偏移），
       // moon_swash 直接把它当成了顶边，位图会整个画到基线下面；换算成顶边
       // 到基线的距离。只有 sbix（macOS 的 Apple Color Emoji）要换算：CBDT
-      // （Linux 的 Noto Color Emoji）给的 bearingY 本来就是顶边到基线的距离，
+      // （Linux、Android 的 Noto Color Emoji）给的 bearingY 本来就是顶边到基线的距离，
       // Windows 的 Segoe UI Emoji 是 COLR 彩色轮廓，不走位图
       let top = match source {
         ColorBitmap(_) if self.is_sbix_font(key.font_id) =>

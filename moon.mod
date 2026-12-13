@@ -1,6 +1,6 @@
 name = "xlz-star/gpui-mbt"
 
-version = "0.3.0"
+version = "0.4.0"
 
 readme = "README.md"
 
@@ -8,9 +8,20 @@ repository = "https://github.com/xlz-star/gpui-mbt"
 
 license = "Apache-2.0"
 
-keywords = [ "gui", "ui", "gpui", "wgpu", "macos", "windows", "linux" ]
+keywords = [
+  "gui",
+  "ui",
+  "gpu",
+  "wgpu",
+  "macos",
+  "windows",
+  "linux",
+  "ios",
+  "android",
+  "harmonyos",
+]
 
-description = "GPUI-style GPU-accelerated desktop UI framework for MoonBit (macOS, Windows, Linux)"
+description = "GPUI-style GPU-accelerated UI framework for MoonBit (macOS, Windows, Linux, iOS, Android, HarmonyOS NEXT)"
 
 preferred_target = "native"
 
@@ -32,7 +43,7 @@ import {
   "bobzhang/codemirror-lang@0.1.1",
 }
 
-// 桌面后端和原生库链接参数由 build.js 选择。
+// 平台后端和原生库链接参数由 build.js 选择。
 
 options(
   "--moonbit-unstable-prebuild": "build.js",

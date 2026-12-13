@@ -161,15 +161,22 @@ static HRESULT setup(Renderer *r) {
   return S_OK;
 }
 
-Renderer *gpui_native_new(HWND window) {
+// handle 是 HWND 的整数值，为 0 时用一张可读回的纹理走相同的绘制路径。
+Renderer *gpui_native_new(uint64_t handle) {
   Renderer *r = calloc(1, sizeof(*r));
   if (!r) return NULL;
-  r->window = window;
+  r->window = (HWND)(uintptr_t)handle;
   if (failed(setup(r), "create device and states")) {
     gpui_native_release(r);
     return NULL;
   }
   return r;
+}
+
+// 立即上下文按提交顺序执行，没有需要等待的帧。与 Metal 的原生接口保持一致。
+int32_t gpui_native_prepare(Renderer *r) {
+  (void)r;
+  return 1;
 }
 
 int32_t gpui_native_resize(Renderer *r, uint32_t width, uint32_t height) {

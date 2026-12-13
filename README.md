@@ -1,8 +1,8 @@
 # gpui-mbt
 
-gpui-mbt 是用 MoonBit 编写的 GPU 加速桌面 UI 框架，设计借鉴了 Zed 编辑器的 [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui)。支持 macOS、Windows 和 Linux。
+gpui-mbt 是用 MoonBit 编写的 GPU 加速 UI 框架，设计借鉴了 Zed 编辑器的 [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui)。支持 macOS、Windows、Linux 和实验性的 [Android](#android)、[HarmonyOS NEXT](#harmonyos-next)、[iOS](#ios) 后端。
 
-[快速开始](#快速开始) · [教程](#教程) · [性能优化](#性能优化) · [目录](#目录)
+[快速开始](#快速开始) · [教程](#教程) · [Android 原生互操作](#android-原生互操作) · [鸿蒙原生互操作](#鸿蒙原生互操作) · [iOS 原生互操作](#ios-原生互操作) · [移动端性能测评](#移动端性能测评) · [性能优化](#性能优化) · [目录](#目录)
 
 ## 与 GPUI 的性能对比
 
@@ -52,12 +52,64 @@ gpui-mbt 是用 MoonBit 编写的 GPU 加速桌面 UI 框架，设计借鉴了 Z
 
 **测试版本**　Windows 第一张表使用布局优化后的 gpui-mbt 和此前同机测得的 GPUI 数据，第二张表使用 D3D11 后端测试数据。macOS 和 Linux 的两张表均沿用布局优化前的同机对照结果。
 
+## 移动端性能测评
+
+三个应用都用 `moon 0.1.20261126` 按 Release 编译，运行同一份[基准](tools/mobile_bench/shared.mbt.in)。iOS 26.5（iPhone 17 Pro）和 Android 16（API 36）运行在同一台 Apple M5 的 ARM64 模拟器上。HarmonyOS 6.1.0（API 24）运行在华为 MatePad 11.5″S 灵动款真机上。硬件和运行环境不同，数据适合在同一环境下复测，不能据此比较系统快慢或推算实际帧率。
+
+### 待办页构建一帧场景
+
+使用[触屏待办视图](examples/showcase) `Todo::touch`，固定逻辑视口为 402 × 780，缩放 3 倍。每项连续预热 24 帧，再测 500 帧。P50 是中位数，P99 是第 99 百分位，耗时越低越好。
+
+| 操作 | iOS P50 (µs) | iOS P99 (µs) | Android P50 (µs) | Android P99 (µs) | 鸿蒙 P50 (µs) | 鸿蒙 P99 (µs) |
+|---|---:|---:|---:|---:|---:|---:|
+| 3 条待办，内容不变，强制整页重绘 | 29.791 | 35.292 | 37.833 | 474.167 | 110.938 | 192.187 |
+| 3 条待办，每帧切换第一项的勾选状态 | 62.583 | 79.458 | 87.125 | 1083.083 | 311.458 | 527.604 |
+| 200 条待办，每帧向下滚动 16 点，虚拟列表只构建可见行 | 76.041 | 150.959 | 113.084 | 1355.917 | 371.354 | 926.562 |
+
+只计 `window.render_root` 在 CPU 上重建元素树、布局、预绘制和生成场景的时间。状态修改和滚动事件分发在计时前完成。基准检查每帧确实重绘，不计应用启动、首次加载字体、等待刷新、GPU 提交和屏幕显示。桌面测评用的是另一套网格负载，两张表不能直接比较。
+
+### 移动端原生调用开销
+
+**同步调用**每项连续执行 100 万次，用总耗时除以次数，包含循环开销。前两项把上次结果传给下一次调用。第三项在计时前创建好缓冲区，只读取长度，没有复制或扫描 1 MiB 内容。
+
+| 操作 | iOS 平均耗时 (ns/次) | Android 平均耗时 (ns/次) | 鸿蒙平均耗时 (ns/次) |
+|---|---:|---:|---:|
+| Direct FFI 调 C，`Int32` 加一 | 0.475 | 0.517 | 1.298 |
+| Direct FFI 调 Swift 导出的 C 函数，`Int32` 加一 | 0.472 | 不适用 | 不适用 |
+| Native Buffer 借用 1 MiB 句柄并在 C 中读长度 | 0.940 | 0.996 | 2.563 |
+
+**异步消息**由 MoonBit 发给 Swift、Java 或 ArkTS，宿主原样返回。一次只发一条，每项预热 20 次。计时从发起调用到进入 MoonBit 回调，包含消息传递、调度、数据复制及适用的编解码，不含测试数据准备和结果校验。
+
+| 通道和单程载荷 | 往返次数 | iOS P50 (µs) | iOS P99 (µs) | Android P50 (µs) | Android P99 (µs) | 鸿蒙 P50 (µs) | 鸿蒙 P99 (µs) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `MethodChannel`，一个 `Int64` | 1,000 | 2.417 | 3.167 | 2.750 | 8.583 | 36.979 | 88.542 |
+| `send_binary`，8 B | 1,000 | 2.250 | 2.916 | 3.541 | 16.375 | 26.042 | 61.980 |
+| `send_binary`，4 KiB | 500 | 2.667 | 4.750 | 3.583 | 12.625 | 30.208 | 82.812 |
+| `send_binary`，1 MiB | 200 | 127.167 | 163.000 | 758.708 | 13784.459 | 830.729 | 1946.354 |
+
+这次 Android 模拟器上，1 MiB 消息往返的 P99 达到了 13.8 ms。若 MoonBit 和原生 C 代码只需共享同一块只读数据，可用 [Native Buffer](#native-buffer) 传句柄。需要在 MoonBit 中处理全部字节时，还要计入读取和处理内容的时间。
+
+### 复测移动端性能
+
+三个移动端共用[测量代码](tools/mobile_bench/shared.mbt.in)，包含同样的待办、C 函数、原生缓冲区和消息往返。Swift 调用仅在 iOS 上测量。按对应平台的环境要求连接设备或启动模拟器，在仓库根目录选择命令。
+
+鸿蒙基准通过 `GPUIBench` 标签输出 INFO 日志。若设备只记录警告及以上级别的日志，运行前用 `hdc shell hilog -b I -T GPUIBench` 临时开启该标签的 INFO 日志。测完后按原级别恢复，例如 `hdc shell hilog -b W -T GPUIBench`。连接多台设备时，给这两条 `hdc` 命令加上 `-t "$HDC_TARGET"`。
+
+```bash
+tools/mobile_bench/run.sh ios
+tools/mobile_bench/run.sh android
+tools/mobile_bench/run.sh ohos hap   # 构建鸿蒙基准应用
+OHOS_SIGNING_CONFIG=/path/to/signing.json BUNDLE_ID=com.example.gpuibench tools/mobile_bench/run.sh ohos run
+```
+
+同时启动多台模拟器时，iOS 用 `SIMULATOR_UDID`，Android 用 `ANDROID_SERIAL`，鸿蒙用 `HDC_TARGET` 选择设备。iOS 的[脚本](tools/ios_bench/run.sh)创建临时 Xcode 工程，运行 Release 应用并在退出时卸载。Android 和鸿蒙的[脚本](tools/mobile_bench/run.sh)生成独立应用，运行后将设备日志保存在 `_build/mobile_bench/<android 或 ohos>/results.log`。鸿蒙签名要求见[快速开始](#harmonyos-next)。输出时间单位为纳秒，末尾的 `GPUI BENCH OK` 表示各项均完成且结果校验通过。跨设备比较时请同时记录型号、系统版本和模拟器架构。
+
 ## 框架概览
 
 - 状态放在 `App` 管理的**实体**里；
 - 视图每次重画都重新生成一棵**元素树**；
 - 元素依次经过布局、预绘制、绘制三个阶段，写进**场景**；
-- 场景按图元种类合批，macOS 窗口使用 Metal，Windows 窗口使用 Direct3D 11，Linux 窗口和离屏导出使用 wgpu。
+- 场景按图元种类合批，macOS 和 iOS 窗口使用 Metal，Android 和鸿蒙使用 OpenGL ES，Windows 使用 Direct3D 11，Linux 窗口和桌面离屏导出使用 wgpu。
 
 下面的计数器用链式调用描述界面，点击按钮后通过 `cx.notify()` 请求重绘。
 
@@ -97,6 +149,7 @@ impl @ui.Render for Counter with fn render(self, _window, cx) {
 - **输入**：
   - 鼠标：命中测试分捕获和冒泡两个阶段，支持拖动和从访达拖入文件。
   - 键盘：动作加按上下文生效的按键绑定，配合焦点和 Tab 切换。
+  - Android、鸿蒙和 iOS 提供轻点、单指惯性滚动、系统键盘、输入法和文本剪贴板。
 - **文字**：
   - 排版：塑形，按 UAX #14 折行，富文本，单行截短，双向文字，彩色 emoji。
   - 输入框：单行和多行，支持中文输入法的预编辑、撤销重做和剪贴板。
@@ -108,17 +161,22 @@ impl @ui.Render for Counter with fn render(self, _window, cx) {
 - **系统集成**：
   - 子进程，输出在后台线程逐行读取，交回主线程处理。
   - 系统剪贴板（文字、图片、文件）、系统通知、Dock 角标。
+  - [iOS 原生互操作](#ios-原生互操作)支持异步调用 Swift、直接调用 C ABI 函数和共享只读缓冲区。
 - **组件库**：`kit` 包移植自 [gpui-kit](https://github.com/longbridge/gpui-kit) 的主题和组件，有浅色、深色两套主题（可以跟随系统），支持从右往左的布局。组件包括按钮、开关按钮、复选框、单选组、开关、滑块、标签栏、弹出框、提示气泡、对话框、菜单（下拉、右键、菜单栏）、下拉选择、组合框、列表、数据表格、折叠面板、提示条、角标、标签、进度条等，都支持键盘操作。
 - **可测试**：不开窗口也能完整地布局、绘制、分发事件，离屏渲染出像素。
 
-支持 macOS、Windows 和 Linux。Windows 和 Linux 后端处于实验阶段，使用同一套 `@platform.run` 接口。
+桌面端支持 macOS、Windows 和 Linux，使用同一套 `@platform.run` 接口。移动端使用 `@android.run`、`@ohos.run` 或 `@ios.run`。Windows、Linux 和移动端后端处于实验阶段。
 
 ## 目录
 
 - [与 GPUI 的性能对比](#与-gpui-的性能对比)
+- [移动端性能测评](#移动端性能测评)
 - [框架概览](#框架概览)
 - [特性](#特性)
 - [快速开始](#快速开始)
+  - [Android](#android)
+  - [HarmonyOS NEXT](#harmonyos-next)
+  - [iOS 与 Swift 宿主](#ios)
 - [核心概念](#核心概念)
 - [教程](#教程)
   1. [计数器：状态和事件](#1-计数器状态和事件)
@@ -136,6 +194,12 @@ impl @ui.Render for Counter with fn render(self, _window, cx) {
   13. [自定义元素](#13-自定义元素)
   14. [测试与离屏渲染](#14-测试与离屏渲染)
   15. [组件库：kit](#15-组件库kit)
+- [Android 原生互操作](#android-原生互操作)
+- [鸿蒙原生互操作](#鸿蒙原生互操作)
+- [iOS 原生互操作](#ios-原生互操作)
+  - [Platform Channel](#platform-channel)
+  - [Direct FFI](#direct-ffi)
+  - [Native Buffer](#native-buffer)
 - [性能优化](#性能优化)
 - [包一览](#包一览)
 - [示例](#示例)
@@ -147,7 +211,7 @@ impl @ui.Render for Counter with fn render(self, _window, cx) {
 
 ### 环境要求
 
-三个平台都需要新版 MoonBit native 工具链、Node.js 和系统 C 编译器。首次构建默认下载 wgpu-native v29.0.1.1。Windows 和 Linux 支持从 gpui-mbt 0.3.0 开始提供，目前处于实验阶段。
+桌面三个平台都需要新版 MoonBit native 工具链、Node.js 和系统 C 编译器。首次构建默认下载 wgpu-native v29.0.1.1。Windows 和 Linux 支持从 gpui-mbt 0.3.0 开始提供，目前处于实验阶段。
 
 | 平台 | 依赖 |
 |---|---|
@@ -181,6 +245,131 @@ moon run examples/counter --target native        # 计数器：鼠标、按键�
 moon run examples/todo --target native           # 待办：输入框（支持拼音输入法）和列表
 ```
 
+### Android
+
+使用 Android 10（API 29）及以上、支持 OpenGL ES 3.1 的设备或模拟器。构建脚本支持 macOS 和 Linux，需要 MoonBit native 工具链、Node.js、JDK 17、`rsync`、`zip` 和 Android SDK。用 Android Studio 的 SDK Manager 安装 Platform 36、Build Tools 36.0.0、Platform Tools 和 NDK r28，设置 `ANDROID_HOME` 指向 SDK 目录。
+
+在仓库根目录执行以下命令。`run` 使用 `adb` 安装并启动示例，同时连接多台设备时用 `ANDROID_SERIAL` 指定设备。
+
+```bash
+scripts/android.sh run                           # 启动触屏待办
+scripts/android.sh run examples/android_counter  # 启动计数器
+scripts/android.sh apk                           # 只打包待办 APK
+ANDROID_ABI=x86_64 scripts/android.sh run        # x86_64 模拟器
+```
+
+默认 ABI 是 `arm64-v8a`。APK 位于 `_build/android/<ABI>/<包名>.apk`，使用 Release 版 MoonBit 和本地调试签名。用 `ANDROID_NDK_HOME` 指定 NDK 目录，`ANDROID_BUILD_TOOLS` 指定 Build Tools 版本，`BUNDLE_ID` 覆盖应用 ID。
+
+#### 在自己的应用中使用
+
+以 [android_todo](examples/android_todo) 为例，可执行包在 `moon.pkg` 中导入 `xlz-star/gpui-mbt/android`、`xlz-star/gpui-mbt/ui`、`xlz-star/gpui-mbt/scene` 和 `xlz-star/gpui-mbt/examples/showcase`。把 `Todo::touch` 换成自己的根视图即可复用桌面或 iOS 的业务代码。
+
+```moonbit
+///|
+fn main {
+  let app = @ui.App::new()
+  @showcase.bind_todo_keys(app)
+  @android.run(app, background=@scene.rgb(0xF8FAFCU), (window, app) => {
+    window.set_root(app.new_entity(@showcase.Todo::touch))
+  })
+}
+```
+
+在独立 MoonBit 模块的 `moon.mod` 中依赖 `xlz-star/gpui-mbt`。假设模块目录是 `../my-app`、入口包是 `main`，在框架仓库根目录使用 `GPUI_APP_ROOT` 指向它。脚本会建立工作区，用当前框架源码参与编译。
+
+```bash
+GPUI_APP_ROOT=../my-app BUNDLE_ID=com.example.myapp scripts/android.sh run main
+GPUI_APP_ROOT=../my-app scripts/android.sh lib main
+```
+
+`lib` 只生成 `<应用目录>/_build/android/main/jniLibs/<ABI>/libgpui.so`。接入现有 Android Studio 工程时，将该 `jniLibs` 目录加入主源码集，复制 [Java 宿主](android/host/dev/gpui) 到 `src/main/java/dev/gpui/`，参照 [Manifest](android/host/AndroidManifest.xml) 配置设备要求、Activity、窗口和软键盘。保留 `dev.gpui.GPUIActivity` 类名及 JNI 方法名，发布签名和权限由应用工程管理。
+
+`GPUIActivity` 在主线程启动 MoonBit，首次绘制前载入系统字体。`window.viewport_size()` 的单位为 dp，已扣除系统栏和软键盘。`Choreographer` 按需调度，`SurfaceView` 的绘制表面销毁后释放 GPU 资源，同一进程内重建表面时保留实体状态。进程被系统回收后，需要应用自行恢复数据。
+
+Android 当前支持单窗口。使用共享的 `ui`、`scene` 等包，避免导入桌面 `platform`、`gpu`、`process`。业务代码可以通过[平台通道、Direct FFI 和原生缓冲区](#android-原生互操作)接入系统能力。
+
+### HarmonyOS NEXT
+
+目标为 HarmonyOS 6.0.1（API 21）起的手机和平板，要求 OpenGL ES 3.1。安装 MoonBit native、Node.js、`rsync` 和包含 Native SDK 的 DevEco Studio 或 HarmonyOS Command Line Tools。将 `DEVECO_SDK_HOME` 指向含 `default/` 的 SDK 目录，确保 `ohpm`、`hvigorw`、`hdc` 和 JDK 在 `PATH` 中。以下命令使用 macOS 或 Linux 的 shell。
+
+```bash
+scripts/ohos.sh hap                         # ARM64 触屏待办
+scripts/ohos.sh hap examples/ohos_counter   # ARM64 计数器
+OHOS_ABI=x86_64 scripts/ohos.sh hap         # x86_64 模拟器
+scripts/ohos.sh lib                         # 仅编译 libgpui.so
+```
+
+每个包的产物都在 `_build/ohos/<ABI>/<包目录名>/`。`project/` 是生成的 DevEco 工程，`libgpui.so` 是用鸿蒙 NDK 编译的原生库。`hap` 默认输出 `*-unsigned.hap`。需要签名时，用 DevEco 打开生成的工程配置签名，或将 `OHOS_SIGNING_CONFIG` 指向一个私有 JSON 文件，内容是 DevEco `signingConfigs` 数组中的一个完整对象，证书、Profile 和密钥库使用绝对路径。`BUNDLE_ID` 必须匹配 Profile。签名材料请放在工程之外。
+
+```bash
+hdc list targets
+OHOS_SIGNING_CONFIG=/path/to/signing.json BUNDLE_ID=com.example.todo scripts/ohos.sh run
+```
+
+`run` 会构建、通过 `hdc` 安装并启动 `EntryAbility`。多个连接用 `HDC_TARGET` 指定。模拟器的 ABI 要与 `OHOS_ABI` 一致。编译和打包只能验证接口及链接，部署后还需检查设备驱动、中文输入、旋转及前后台恢复。
+
+计数器和待办使用 API 21 SDK 构建，支持 ARM64 和 x86_64。在 HarmonyOS 6.1.0（API 24）的华为 MatePad 11.5″S 灵动款上，已验证横屏下的 XComponent 呈现、中文显示与输入法选词、触摸勾选、长列表滚动和前后台恢复。屏幕旋转和剪贴板授权尚未在真机上验证。
+
+#### 接入自己的鸿蒙应用
+
+沿用独立 MoonBit 模块，在 `main/moon.pkg` 中导入 `xlz-star/gpui-mbt/ohos`、`xlz-star/gpui-mbt/ui` 和业务包。参考[计数器](examples/ohos_counter/main.mbt)或[待办](examples/ohos_todo/main.mbt)，使用 `@ohos.run(app, (window, app) => { ... })` 设置根视图。
+
+```bash
+GPUI_APP_ROOT=../my-app BUNDLE_ID=com.example.myapp scripts/ohos.sh hap main
+GPUI_APP_ROOT=../my-app scripts/ohos.sh lib main
+```
+
+自行管理 DevEco 工程时，将 `libgpui.so` 放入 `entry/libs/<ABI>/`，将 [ArkTS 宿主](ohos/host)的 `.ets` 文件放入 `entry/src/main/ets/gpui/`，将 [types](ohos/host/types) 放入 `entry/src/main/cpp/types/libgpui/`。参照 [entry 模板](scripts/ohos-template/entry)配置本地依赖、能力、页面及所需权限。在自己的源码中保存定制，脚本会重新生成 `project/` 下的模板文件。
+
+当前每个进程使用一个窗口。ArkUI 按系统安全区和键盘实际高度调整 XComponent，`window.viewport_size()` 的单位是 vp。视图销毁时释放 EGL 和原生窗口，重建视图保留实体。静止页面停止请求帧，定时器、触摸或后台任务可唤醒。进程被回收时由应用保存和恢复数据。使用 `ui`、`scene` 和 `channel` 等共享包，避免引入桌面 `platform`、`gpu`、`process`。
+
+### iOS
+
+在 Apple Silicon Mac 上安装 MoonBit native 工具链、Node.js、完整 Xcode 和 iOS 模拟器。当前目标是 iOS 16 及以上的 arm64 iPhone 和 iPad。先在 Simulator 启动一台设备，然后在仓库根目录执行以下命令。
+
+```bash
+scripts/ios.sh run          # 构建、安装、启动待办示例
+scripts/ios.sh run examples/ios_counter  # 在 iOS 上运行桌面示例共用的计数器视图
+scripts/ios.sh simulator    # 只构建模拟器 .app
+scripts/ios.sh device       # 交叉编译真机 .app，安装前需要签名和描述文件
+```
+
+模拟器和真机产物分别放在 `_build/ios/iphonesimulator/` 和 `_build/ios/iphoneos/`。同时启动多台模拟器时，用 `SIMULATOR_UDID` 指定设备。`BUNDLE_ID` 可以覆盖默认的应用标识符。
+
+自己的应用可参照 `examples/ios_todo` 建立可执行包，运行 `scripts/ios.sh run examples/你的包名`。入口导入 `xlz-star/gpui-mbt/ios`，用 `@ios.run(app, (window, app) => window.set_root(...))` 挂载与桌面共享的视图。宿主负责载入系统字体。`window.viewport_size()` 返回扣除安全区和底部键盘后的宽高，单位为点。待办示例使用 `uniform_list` 只构建可见行，可用高度不足 300 点时隐藏标题，宽屏时将列表居中。
+
+iOS 使用单个 UIKit 场景和 Metal，支持轻点、单指惯性滚动、系统文本输入和文本剪贴板。双指手势、系统文本选择手柄和桌面子进程功能不在此后端的支持范围内。应用使用 `ui`、`scene` 等共享包，避免导入桌面 `platform`、`gpu`、`process` 及依赖它们的包。
+
+#### Swift 宿主与 Xcode 工程
+
+需要 Swift、Objective-C、第三方 SDK 或 App Extension 时，用 Xcode 16 及以上版本打开独立的应用工程。在框架仓库根目录运行以下命令。生成器保留已有文件，遇到同名的 `moon.mod`、`moon.work`、`main` 或 `ios` 会拒绝创建。
+
+```bash
+scripts/create-ios.sh ../my-ios-app --bundle-id com.example.myapp --min-ios 16.0
+open ../my-ios-app/ios/Runner.xcodeproj
+```
+
+选择 Runner 和一台 arm64 模拟器，按 ⌘R。示例用 MoonBit 绘制本机信息，Swift 读取设备信息和监听方向，点击“分享设备信息”会打开系统分享面板。应用自己的源文件、签名、最低系统版本和 Capabilities 都归应用工程管理。将 Swift、Objective-C 或 C 源文件加入 `ios/Runner/`，用 Xcode 添加 Swift Package 或独立扩展目标。真机运行需配置自己的 Bundle ID、Team 和所需权限。
+
+`ios/Config/App.xcconfig` 管理最低版本、Bundle ID 和 `MOON_PROFILE`（默认 `release`，调试 MoonBit 时可改为 `debug`）。应用可以提高最低版本。框架的最低目标为 iOS 16，支持 arm64。支持高刷新率的 iPhone 可由系统调度至 120 Hz，空闲时暂停显示链接。
+
+提交应用源码和 Xcode 工程时，保留生成器写入的忽略规则。`ios/Config/Local.xcconfig` 中的 `GPUI_ROOT` 是本机框架源码的绝对路径。换机器时重新配置这个文件，命令行单独传 `GPUI_ROOT` 不能让 Xcode 正确枚举 Swift 文件。命令行和编辑器还需要本机的 `moon.work`，内容为 `members = [".", "/path/to/gpui-mbt"]`。升级框架时更新这份源码和 `moon.mod` 依赖版本，应用的原生文件和签名配置继续留在自己的工程里。
+
+`main/` 是应用的 MoonBit 可执行包。Xcode 的 `Build MoonBit` 阶段把它和运行时编译成 `libgpui_moon.a`，再和 Swift 源码一起链接进 Runner。Swift 负责应用和场景入口，MoonBit 入口仍调用 `@ios.run`，根视图在第一次显示时初始化。每个进程启动一次 MoonBit，保留根视图状态，同一时间显示一个 GPUI 页面。原有 `scripts/ios.sh` 独立入口仍可用，调用 Swift 通道时会得到 `unavailable`。
+
+要和 UIKit 页面混用，可以在原生导航栈中打开 GPUI 页面。下面的 `registerNativeServices` 来自示例的 `ios/Runner/Native.swift`。
+
+```swift
+let engine = GPUIEngine.shared
+let page = engine.makeViewController()
+registerNativeServices(engine.messenger, root: page)
+navigationController?.pushViewController(page, animated: true)
+```
+
+#### 应用自己的原生接口
+
+示例工程用平台通道读取系统信息、监听方向和调起分享面板，用 Direct FFI 查询内存页大小，用 Native Buffer 读取硬件标识。接入自己的系统 API 或 SDK 时，可参照 [iOS 原生互操作](#ios-原生互操作)中的完整示例和[移动端性能测评](#移动端性能测评)。
+
 ### 新建自己的项目
 
 gpui-mbt 发布在 [mooncakes](https://mooncakes.io/docs/xlz-star/gpui-mbt) 上，模块名是 `xlz-star/gpui-mbt`。新项目的目录结构：
@@ -203,7 +392,7 @@ version = "0.1.0"
 preferred_target = "native"
 
 import {
-  "xlz-star/gpui-mbt@0.3.0",
+  "xlz-star/gpui-mbt@0.4.0",
 }
 ```
 
@@ -2116,6 +2305,265 @@ fn invoices() -> @ui.AnyElement {
 
 **按键**。`setup` 一次登记所有组件的按键绑定；列表、下拉选择、组合框、表格的绑定也可以单独取出（`list_bindings()`、`select_bindings()`、`combobox_bindings()`、`table_bindings()`，返回 `Array[@ui.KeyBinding]`），用来查看或自己登记。
 
+## Android 原生互操作
+
+Android 和 iOS 的 MoonBit 入口分别是 `@android` 和 `@ios`，共用同一套通道类型和二进制协议。绘制、触摸、键盘和光标同步直接调用 JNI。只有业务主动发送的消息才经过通道编码。
+
+### 调用 Java 或 Kotlin
+
+在[独立应用](#在自己的应用中使用)里，复制框架的 [AndroidManifest.xml](android/host/AndroidManifest.xml) 到 `android/app/src/main/AndroidManifest.xml`，给 `<application>` 加上 `android:name="demo.DeviceApp"`。新建 `android/app/src/main/java/demo/DeviceApp.java`。
+
+```java
+package demo;
+
+import android.app.Application;
+import android.os.Build;
+import dev.gpui.GPUIMessenger;
+import java.util.concurrent.CompletableFuture;
+
+public final class DeviceApp extends Application {
+    @Override public void onCreate() {
+        super.onCreate();
+        GPUIMessenger bus = GPUIMessenger.shared();
+        bus.setMethodHandler("system", (method, arguments) -> {
+            if (!method.equals("version")) {
+                throw new GPUIMessenger.ChannelError("not_implemented", method);
+            }
+            return CompletableFuture.completedFuture(Build.VERSION.RELEASE);
+        });
+    }
+}
+```
+
+在 MoonBit 入口包里定义以下函数，在 `@android.run` 的初始化回调中调用 `read_version()`。
+
+```moonbit
+///|
+fn read_version() -> Unit {
+  @android.MethodChannel("system").invoke("version", result => {
+    match result {
+      Ok(String(version)) => println("Android \{version}")
+      Err(error) => println(error.code)
+      _ => println("系统版本格式有误")
+    }
+  }) |> ignore
+}
+```
+
+`scripts/android.sh run` 会同时编译上述 Java 目录和框架宿主。脚本只处理 Java 17 和无需额外资源的 Manifest。使用 Kotlin、AndroidX 或自定义资源时，按[接入说明](#在自己的应用中使用)在 Android Studio 工程中引入 `libgpui.so` 和宿主源码，用 Gradle 构建。开启 R8 时保留两个 JNI 类及其成员，规则为 `-keep class dev.gpui.GPUIActivity { *; }` 和 `-keep class dev.gpui.GPUIMessenger { *; }`。
+
+| MoonBit 调用 | Java / Kotlin 对应接口 | 生命周期 |
+|---|---|---|
+| `MethodChannel::invoke` | `setMethodHandler` | 一次异步结果，`ChannelError` 保留错误码 |
+| `MessageChannel::send`、`set_handler` | `setMessageHandler`、`send` | 双向结构化消息 |
+| `send_binary`、`set_binary_handler` | `setBinaryHandler`、`sendBinary` | 双向原始字节，跨 JNI 时复制 |
+| `EventChannel::listen` | `setStreamHandler` | 用 `sink.emit` 发布，`end` 或 `error` 结束。监听函数返回解除监听的 `Runnable` |
+
+在主线程注册处理器，传 `null` 注销。处理器在主线程调用，耗时操作交给后台线程，返回 `CompletableFuture`。回复和事件回到主线程交付。`ChannelTask::cancel()` 丢弃迟到的结果。应用失活时释放正在监听的事件源，恢复后重新订阅。消息入口与进程同寿命，避免长期持有 Activity。
+
+`Value` 支持 `null`、布尔、64 位整数、双精度浮点、字符串、字节、列表和字符串键的映射。Java 收到的数字为 `Long` 和 `Double`，字节为 `byte[]`。提交给异步接口的容器和字节数组在交付前应保持不变。
+
+### 直接调用 NDK 和共享原生内存
+
+在入口包的 `moon.pkg` 加上 `options("native-stub": ["device.c"])`，在同目录创建 `device.c`。例如直接读取设备的内存页大小，并将一段只读数据交给 MoonBit。
+
+```c
+#include <unistd.h>
+#include <stdlib.h>
+#include "GPUIBufferMoonBit.h"
+
+int32_t device_page_size(void) { return (int32_t)sysconf(_SC_PAGESIZE); }
+
+gpui_buffer_object_t device_bytes(void) {
+    static const char data[] = "Android";
+    GPUIBuffer *buffer = gpui_buffer_create_external(data, sizeof(data) - 1, NULL, NULL);
+    if (!buffer) abort();
+    return gpui_buffer_wrap(buffer);
+}
+```
+
+```moonbit
+///|
+extern "C" fn page_size() -> Int32 = "device_page_size"
+
+///|
+extern "C" fn device_bytes() -> @android.Buffer = "device_bytes"
+```
+
+`page_size()` 同步执行。`device_bytes().slice(0L, 3L)` 共享底层数据，`to_bytes()` 才复制内容。本例的数据具有静态生命周期。接管动态分配的内存时要提供释放回调，引用和线程规则见 [Native Buffer](#native-buffer)。NDK 编译脚本已加入 [C 头文件](ios/buffer/GPUIBufferMoonBit.h)的搜索路径。
+
+## 鸿蒙原生互操作
+
+鸿蒙、Android 和 iOS 使用同一套 `@channel` 协议。绘制、触摸、IME 和快捷键直接进入宿主回调。业务代码可导入 `xlz-star/gpui-mbt/channel`，也可使用 `@ohos` 转出的同名类型。
+
+### 调用 ArkTS 系统能力
+
+[默认服务](scripts/ohos-template/entry/src/main/ets/Services.ets)注册了 `system` 通道的 `version` 方法。应用可在自己的 MoonBit 模块中提供 `ohos/Services.ets` 替换它。脚本将文件放到 `entry/src/main/ets/`，在页面创建前调用 `registerServices`。
+
+```ts
+import { deviceInfo } from '@kit.BasicServicesKit'
+import { ChannelError, GPUIMessenger } from './gpui/GPUIMessenger'
+import { ChannelValue } from './gpui/GPUICodec'
+
+export function registerServices(bus: GPUIMessenger): void {
+  bus.setMethodHandler('system', async (method: string, value: ChannelValue): Promise<ChannelValue> => {
+    if (method === 'version') return deviceInfo.osFullName
+    throw new ChannelError('not_implemented', method)
+  })
+}
+```
+
+在 `@ohos.run` 的初始化回调或界面事件中发起调用。需要取消时保留返回的 `ChannelTask` 并调用 `cancel()`。
+
+```moonbit
+@ohos.MethodChannel("system").invoke("version", result => {
+  match result {
+    Ok(String(version)) => println(version)
+    Ok(_) => println("系统版本类型不符")
+    Err(error) => println(error.message)
+  }
+}) |> ignore
+```
+
+`bigint` 对应 `Int64`，`number` 对应 `Double`。其余值包括 `null`、布尔值、字符串、`Uint8Array`、数组和字符串键的 `Map`。[GPUIMessenger](ohos/host/GPUIMessenger.ets) 的 `setMessageHandler`、`setBinaryHandler` 分别处理结构化值和字节。ArkTS 可用 `send`、`sendBinary` 主动调用 MoonBit 注册的处理器。`setStreamHandler` 对应 `EventChannel.listen`，处理器返回停止操作。退到后台停止生产，回前台恢复尚未取消的订阅。异步处理器可通过第三个参数 `Cancellation.onCancel` 停止底层工作。
+
+### 直接调用 C 和共享缓冲区
+
+入口包的 `native-stub` 可以直接链接鸿蒙 NDK。沿用[直接调用 NDK 和共享原生内存](#直接调用-ndk-和共享原生内存)的 C 接口，把 MoonBit 返回类型改成 `@ohos.Buffer`。`GPUIBufferMoonBit.h` 已加入搜索路径。只读切片共享内存，交给工作线程前用 `gpui_buffer_unwrap_retain` 保留原生引用，用完调用 `gpui_buffer_release`。ArkTS 的 `Uint8Array` 消息跨运行时复制，吞吐量测试见[移动端性能测评](#移动端性能测评)。
+
+### 输入与剪贴板
+
+自绘输入框通过 IME Kit 处理中文预编辑、选区和光标位置。跨应用读取剪贴板受系统限制，模板声明了 `ohos.permission.READ_PASTEBOARD`。正式应用须按[华为权限说明](https://developer.huawei.com/consumer/cn/doc/harmonyos-Guides/get-pastedata-permission-guidelines)配置 Profile。宿主仅在读取受阻时申请授权，拒绝授权时保持当前选区。
+
+## iOS 原生互操作
+
+在[生成的 Xcode 工程](#swift-宿主与-xcode-工程)里，MoonBit 负责视图和应用状态，Swift 负责 UIKit、系统 API 和第三方 SDK。平台通道和 Direct FFI 决定**怎样调用**原生代码。Native Buffer 决定**怎样共享数据**，可以作为 Direct FFI 的参数或返回值。
+
+| 需求 | 选择 | 调用和内存开销 |
+|---|---|---|
+| 请求权限、调起分享面板、订阅设备方向 | [Platform Channel](#platform-channel) | 异步回调或事件流。结构化消息要编解码，原始字节跨异步边界也要复制 |
+| 高频调用耗时很短的函数，如读取一个数值、执行小段计算 | [Direct FFI](#direct-ffi) | 同步调用 C ABI，基础类型直接传值。调用线程会等到函数返回 |
+| 让多个使用者读取同一份图片、文件映射或解码结果 | [Native Buffer](#native-buffer) | 通过 FFI 传只读句柄，切片共享存储。最后一份引用释放时才回收底层资源 |
+
+例如，图片选择器可以通过平台通道报告完成或取消。若图片已由原生端持有，应用可让完成消息只携带资源 ID，再通过 FFI 按 ID 取得 `@ios.Buffer`。资源 ID 与缓冲区的对应关系由应用管理。`@ios.Value` 里的 `Bytes` 会传输字节内容，不能直接装入原生句柄。
+
+**绘制和输入独立于业务通道。** UIKit 直接把触摸、滚动和文本编辑交给 MoonBit。窗口需要重绘时，`window.render_root` 生成场景，再由 Metal 绘制。普通帧不会逐个把控件发给 Swift。业务回调在主线程更新实体并调用 `cx.notify()`，由下一帧显示结果。各条路径的实测见[移动端性能测评](#移动端性能测评)。
+
+### Platform Channel
+
+下面给生成的应用增加一个读取系统版本的接口。在 `ios/Runner/Native.swift` 的 `registerNativeServices` 函数内注册方法。通道名 `system` 和方法名 `version` 需要与 MoonBit 一致。
+
+```swift
+messenger.setMethodHandler("system") { method, _ in
+    guard method == "version" else { throw GPUIChannelError("not_implemented", method) }
+    return .string(UIDevice.current.systemVersion)
+}
+```
+
+把下面的函数放进 `main/main.mbt`，在 `DeviceInfo::new` 中调用 `request_version() |> ignore` 就能在控制台看到结果。若要在页面退出时取消请求，保存返回的 `ChannelTask` 并调用 `cancel()`。
+
+```moonbit
+///|
+fn request_version() -> @ios.ChannelTask {
+  @ios.MethodChannel("system").invoke("version", result => {
+    match result {
+      Ok(String(version)) => println(version)
+      Err(error) => println(error.code)
+      _ => println("版本格式有误")
+    }
+  })
+}
+```
+
+Swift 处理函数在 `@MainActor` 上运行，支持 `await`。耗时计算应放在工作线程。取消后 MoonBit 丢弃迟到的结果，Swift 任务协作式取消。已经启动的系统操作需要由服务自行处理。更新视图时可仿照[模板中的 `DeviceInfo::new`](scripts/ios-template/main/main.mbt.in)，先用弱引用确认实体仍在，再调用 `update` 和 `cx.notify()`。
+
+| 用途 | MoonBit | Swift |
+|---|---|---|
+| 请求和异步响应 | `MethodChannel.invoke` | `setMethodHandler` |
+| 结构化双向消息 | `MessageChannel.send`、`set_handler` | `setMessageHandler`、`send` |
+| 原始字节消息 | `send_binary`、`set_binary_handler` | `setBinaryHandler`、`sendBinary` |
+| 持续事件 | `EventChannel.listen` | `setStreamHandler` |
+
+结构化消息用二进制编码，支持空值、布尔、64 位有符号整数、双精度浮点、字符串、字节、列表和字符串键字典。`MessageChannel` 与原始字节消息共享同一组消息名。Swift 主动发消息前，先启动引擎并在 MoonBit 侧登记处理函数。处理函数同步产生回复，传 `None` 注销。错误通过 `code` 和 `message` 传递，未注册的通道返回 `not_implemented`，未连接 Swift 宿主时返回 `unavailable`。
+
+页面失活时，Swift 停止事件源。重新激活时，仍有效的订阅会按原参数重建。[方向监听示例](scripts/ios-template/ios/Runner/Native.swift) 用 `onTermination` 移除观察者，在订阅开始时发送当前方向。`GPUIEvents.latest` 只保留排队中的最新值。要批量发送可使用 `.list`，按消费速度取值可使用 `GPUIEvents(unfolding:)`。
+
+### Direct FFI
+
+MoonBit 可以按符号名直接调用链接到 Runner 的 C 函数，也可以调用 Swift 导出的 C ABI 函数。下面是[基准工程](tools/ios_bench)里的两个整数运算。两端都使用有符号 32 位整数。
+
+在 `main/direct.mbt` 中声明外部符号。
+
+```moonbit
+///|
+extern "C" fn increment_c(value : Int32) -> Int32 = "bench_c_increment"
+
+///|
+extern "C" fn increment_swift(value : Int32) -> Int32 = "bench_swift_increment"
+```
+
+在 `ios/Runner/Direct.c` 中实现第一个符号。
+
+```c
+#include <stdint.h>
+
+int32_t bench_c_increment(int32_t value) {
+    return value + 1;
+}
+```
+
+在 `ios/Runner/Native.swift` 的文件顶层导出第二个符号。
+
+```swift
+@_cdecl("bench_swift_increment")
+public func benchSwiftIncrement(_ value: Int32) -> Int32 { value &+ 1 }
+```
+
+在 `DeviceInfo::new` 中调用 `println(increment_swift(increment_c(40)))` 会输出 `42`。两个函数都在调用线程同步执行，省去消息编码、方法查找和异步调度。实际应用可参考模板里读取系统页大小的 [`page_size()`](scripts/ios-template/main/direct.mbt.in)。若函数可能等待网络、磁盘或用户操作，使用异步接口，避免阻塞界面。
+
+### Native Buffer
+
+模板中的 [`app_machine`](scripts/ios-template/ios/Runner/Direct.c) 展示了如何让 MoonBit 只看到一段原生内存，同时保留整块分配的所有权。以下 C 函数和 `machine()` 声明已在生成的应用中，无需重复添加。
+
+```c
+#include "buffer/GPUIBufferMoonBit.h"
+#include <stdlib.h>
+#include <string.h>
+#include <sys/utsname.h>
+
+static void release_info(void *context, const void *bytes, size_t length) {
+    free(context);
+}
+
+gpui_buffer_object_t app_machine(void) {
+    struct utsname *info = malloc(sizeof(*info));
+    if (!info) abort();
+    size_t size = uname(info) == 0 ? strlen(info->machine) : 0;
+    GPUIBuffer *buffer = gpui_buffer_create_external(info->machine, size, release_info, info);
+    if (!buffer) abort();
+    return gpui_buffer_wrap(buffer);
+}
+```
+
+`info->machine` 是只读字节的起点，`info` 是释放时交还给 `free` 的原始地址。`gpui_buffer_create_external` 接管这块内存，创建失败也会调用释放回调。`gpui_buffer_wrap` 再把一份原生引用交给 MoonBit，C 端不要重复释放。
+
+下面在 `main/direct.mbt` 中增加 `machine_prefix()`。它先取前三个字节的共享视图，最后只复制这三个字节。系统查询失败时模板返回空缓冲区，长度不足时 `slice` 返回 `None`。
+
+```moonbit
+///|
+extern "C" fn machine() -> @ios.Buffer = "app_machine"
+
+///|
+fn machine_prefix() -> Bytes? {
+  guard machine().slice(0L, 3L) is Some(prefix) else { return None }
+  prefix.to_bytes()
+}
+```
+
+- **共享与复制**。`length()` 和 `slice(offset, length)` 不复制内容，偏移和长度用 `Int64` 表示。切片会保留原存储。`Buffer::from_bytes` 复制输入，`read_bytes` 复制指定范围，`to_bytes` 复制全部内容。超出 `Bytes` 长度上限时 `to_bytes` 返回 `None`。
+- **同步借用**。在 MoonBit 的 `extern "C"` 声明前写 `#borrow(source)`，C 函数在调用期间用 `gpui_buffer_unwrap(source)` 读取原生指针。不要释放或保存这个借来的指针。可对照[基准中的 `bench_length`](tools/ios_bench/ios/Runner/Direct.c)。
+- **跨线程持有**。在 MoonBit 所在线程调用 `gpui_buffer_unwrap_retain` 取得独立的 `GPUIBuffer *` 引用。工作线程只使用原生指针，完成后调用 `gpui_buffer_release`，或把这份引用交给 Swift 的 [`GPUINativeBuffer(adopting:)`](ios/swift/Buffer.swift) 管理。最后一份引用可能在任意线程释放，释放回调必须线程安全，不能访问 MoonBit 对象。
+
 ## 性能优化
 
 ### 按需重绘与视图缓存
@@ -2167,10 +2615,14 @@ fn invoices() -> @ui.AnyElement {
 | `process` | 子进程：后台写标准输入，按行读标准输出和标准错误 |
 | `gpu` | macOS 窗口使用 `MetalRenderer`，`Renderer` 在 Windows 使用 D3D11，其他平台使用 wgpu。`render_offscreen` 使用 wgpu。各后端共用图元编码、合批顺序和着色器源码 |
 | `platform` | AppKit 和 SDL3 事件循环，窗口、输入和输入法、候选窗定位、系统剪贴板、通知、按需重绘 |
+| `ios` | UIKit 场景、Metal 窗口、触控、系统键盘与输入法、安全区和键盘避让、[平台通道与原生缓冲区](#ios-原生互操作) |
+| `android` | Android Activity、OpenGL ES 3.1、触控、系统键盘与输入法、剪贴板、窗口避让、[平台通道与原生缓冲区](#android-原生互操作) |
+| `ohos` | HarmonyOS NEXT 的 ArkUI 宿主、XComponent、OpenGL ES 3.1、输入法、[ArkTS 通道与原生缓冲区](#鸿蒙原生互操作) |
+| `channel` | Android、鸿蒙和 iOS 共用的 `MethodChannel`、`MessageChannel`、`EventChannel`、二进制消息和取消操作。跨平台业务包可直接导入 `xlz-star/gpui-mbt/channel` |
 
 `vendor/` 下是带补丁的第三方库，见[内置的补丁版依赖](#内置的补丁版依赖)。
 
-修改 `gpu/shaders.mbt` 后，用 `cargo run --locked --manifest-path tools/metal_shaders/Cargo.toml` 从 WGSL 重新生成 `gpu/metal_shaders.h` 和 `gpu/d3d11.hlsl`。Windows 构建时用 SDK 的 `fxc.exe` 预编译着色器并嵌入程序。构建应用无需安装 Rust。
+修改 `gpu/shaders.mbt` 后，用 `cargo run --locked --manifest-path tools/metal_shaders/Cargo.toml` 从 WGSL 重新生成 `internal/native_gpu/` 中的 Metal 和 OpenGL ES 着色器头文件，以及 `gpu/d3d11.hlsl`。Windows 构建时用 SDK 的 `fxc.exe` 预编译着色器并嵌入程序。构建应用无需安装 Rust。
 
 ## 示例
 
@@ -2179,6 +2631,13 @@ fn invoices() -> @ui.AnyElement {
 | `hello_window` | 组件演示：侧栏、统计卡片、虚拟列表、混排文字、缓存视图 | `moon run examples/hello_window --target native` |
 | `counter` | 计数器：鼠标、按键绑定、Tab 切换焦点 | `moon run examples/counter --target native` |
 | `todo` | 待办：输入框（支持拼音输入法）、列表、按钮 | `moon run examples/todo --target native` |
+| `android_counter` | 与桌面和 iOS 共用的计数器 | `scripts/android.sh run examples/android_counter` |
+| `android_todo` | 触屏待办、系统输入法、勾选和虚拟列表 | `scripts/android.sh run` |
+| `ohos_counter` | 鸿蒙计数器、触摸和物理键盘 | `scripts/ohos.sh hap examples/ohos_counter` |
+| `ohos_todo` | 鸿蒙触屏待办、系统输入法和虚拟列表 | `scripts/ohos.sh hap` |
+| `ios_counter` | 与桌面计数器共享视图，轻点按钮加一、减一或清零 | `scripts/ios.sh run examples/ios_counter` |
+| `ios_todo` | iPhone、iPad 上的待办，轻点输入框唤起键盘，轻点空白处收起 | `scripts/ios.sh run` |
+| `ios_bench` | iOS 模拟器 Release 下的[待办场景构建与原生调用测评](#移动端性能测评) | `sh tools/ios_bench/run.sh` |
 | `platform_input` | 拖放文件、剪贴板图片、通知、Dock 角标、窗口前台状态 | `moon run examples/platform_input --target native` |
 | `motion_window` | 动画演示：弹簧、过渡、进出场、关键帧、依次播放、错开延迟、展开、变换 | `moon run examples/motion_window --target native` |
 | `kit_window` | 组件库展示页：八页演示，标题栏中间的标签栏切换，右上角切换浅色、深色主题 | `moon run examples/kit_window --target native` |

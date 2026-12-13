@@ -1,0 +1,49 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "xlz-star/gpui-mbt/ios/buffer/testkit"
+
+import {
+  "xlz-star/gpui-mbt/ios/buffer",
+}
+
+// Values
+pub fn address(@buffer.Buffer) -> Int64
+
+pub fn c_boundaries() -> Int32
+
+pub fn external(Int32, Int32) -> @buffer.Buffer
+
+pub fn external_empty() -> @buffer.Buffer
+
+pub fn huge(Int64, Int64) -> @buffer.Buffer
+
+pub fn last_address() -> Int64
+
+pub fn pass_through(@buffer.Buffer) -> @buffer.Buffer
+
+pub fn produce() -> @buffer.Buffer
+
+pub fn produce_in_thread(Int32) -> @buffer.Buffer
+
+pub fn reader_finish(Int64) -> Int64
+
+pub fn reader_start(@buffer.Buffer) -> Int64
+
+pub fn released() -> Int32
+
+pub fn released_elsewhere() -> Int32
+
+pub fn share(@buffer.Buffer) -> @buffer.Buffer
+
+pub fn static_data() -> @buffer.Buffer
+
+pub fn stress(@buffer.Buffer, Int32, Int32) -> Int32
+
+pub fn sum(@buffer.Buffer) -> Int64
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

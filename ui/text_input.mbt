@@ -145,7 +145,7 @@ fn text_input_bindings() -> Array[KeyBinding] {
     ("cmd-down", input_doc_end),
     ("escape", input_escape),
   ]
-  if !@host.MACOS {
+  if !@host.MACOS && !@host.IOS {
     keys.append([
       ("ctrl-a", input_select_all),
       ("ctrl-c", input_copy),
@@ -1353,21 +1353,35 @@ impl Element for TextInputElement with fn paint(self, bounds, window) {
     state.marked = None
   }
   state.was_focused = focused
-  window.handle_input(state.focus, {
-    replace_text: (range, text) => {
+  window.handle_input(
+    state.focus,
+    {
+      replace_text: (range, text) => {
+        input.update(app, (this, cx) => {
+          this.replace_text_in_range(range, text, cx)
+        })
+      },
+      replace_and_mark_text: (range, text, selected) => {
+        input.update(app, (this, cx) => {
+          this.replace_and_mark_text_in_range(range, text, selected, cx)
+        })
+      },
+      cursor_bounds: () => Some(input.read(app).cursor_bounds()),
+      text: () => input.read(app).content,
+      selected_range: () => input.read(app).selected,
+    },
+    set_selection=range => {
       input.update(app, (this, cx) => {
-        this.replace_text_in_range(range, text, cx)
+        let selection = this.clamp_range(range)
+        if selection != this.selected {
+          this.selected = selection
+          this.reversed = false
+          this.last_edit = None
+          this.changed(cx)
+        }
       })
     },
-    replace_and_mark_text: (range, text, selected) => {
-      input.update(app, (this, cx) => {
-        this.replace_and_mark_text_in_range(range, text, selected, cx)
-      })
-    },
-    cursor_bounds: () => Some(input.read(app).cursor_bounds()),
-    text: () => input.read(app).content,
-    selected_range: () => input.read(app).selected,
-  })
+  )
   guard self.hitbox is Some(hitbox) else { return }
   // 按下定位光标（按住 Shift 时扩选），拖动时扩选；松开结束拖动，不论鼠标在哪
   window.on_mouse_event((event, phase, window, app) => {

@@ -1344,6 +1344,7 @@ pub fn[T] WeakEntity::upgrade(Self[T]) -> Entity[T]?
 type Window
 pub fn Window::accepts_text_input(Self) -> Bool
 pub fn Window::active_focus_trap(Self) -> FocusHandle?
+pub fn Window::active_input_handler(Self) -> InputHandler?
 pub fn Window::advance_time(Self) -> Bool
 pub fn[T : Animatable] Window::animate_keyframes(Self, String, Keyframes[T], Timing) -> MotionValue[T]
 pub fn Window::app(Self) -> App
@@ -1362,6 +1363,7 @@ pub fn Window::dispatch_file_drop(Self, FileDropEvent) -> Unit
 pub fn Window::dispatch_ime_commit(Self, String) -> Unit
 pub fn Window::dispatch_ime_delete_surrounding(Self, Int32, Int32) -> Unit
 pub fn Window::dispatch_ime_preedit(Self, String, (Int32, Int32)?) -> Unit
+pub fn Window::dispatch_ime_selection(Self, (Int32, Int32)) -> Unit
 pub fn Window::dispatch_key_down(Self, KeyDownEvent) -> Bool
 pub fn Window::dispatch_mouse_event(Self, MouseEvent) -> Unit
 pub fn Window::draw(Self, AnyElement, Float, Float, Float) -> Unit
@@ -1372,7 +1374,7 @@ pub fn Window::focused_handle(Self) -> FocusHandle?
 pub fn Window::focused_id(Self) -> Int32?
 pub fn Window::frame_count(Self) -> Int32
 pub fn Window::global_element_id(Self) -> String
-pub fn Window::handle_input(Self, FocusHandle, InputHandler) -> Unit
+pub fn Window::handle_input(Self, FocusHandle, InputHandler, set_selection? : ((Int32, Int32)) -> Unit) -> Unit
 pub fn Window::image_error(Self, ImageSource) -> String?
 pub fn Window::image_size(Self, ImageSource) -> (Int32, Int32)?
 pub fn Window::ime_cursor_bounds(Self) -> @scene.Bounds?

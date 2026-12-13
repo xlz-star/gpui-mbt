@@ -1,5 +1,13 @@
 #ifdef __APPLE__
+#include <TargetConditionals.h>
+#if TARGET_OS_IPHONE
+// iOS、iPadOS 和模拟器：普通 UIView，Metal 图层作为其图层的子图层。
+#import <UIKit/UIKit.h>
+typedef UIView PlatformView;
+#else
 #import <AppKit/AppKit.h>
+typedef NSView PlatformView;
+#endif
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
 #include "moonbit.h"
@@ -22,7 +30,7 @@ typedef struct {
   id<MTLLibrary> library;
   id<MTLRenderPipelineState> pipelines[kKinds];
   id<MTLSamplerState> sampler;
-  NSView *view;
+  PlatformView *view;
   CAMetalLayer *layer;
   id<MTLTexture> offscreen;
   Frame frames[kFrames];
@@ -51,9 +59,32 @@ void gpui_native_release(Renderer *r) {
   free(r);
 }
 
-// view 为空时用一张可读回的纹理走相同的绘制路径，供像素对照测试使用。
-Renderer *gpui_native_new(NSView *view) {
+// 视图的缩放系数：图层的 contentsScale 要与调用方换算物理像素用的系数一致。
+static CGFloat view_scale(PlatformView *view) {
+#if TARGET_OS_IPHONE
+  // 视图不在窗口里时没有显示环境可参照，退回视图自身的系数，仍无效就按 1。
+  CGFloat scale = view.traitCollection.displayScale;
+  if (scale <= 0) scale = view.contentScaleFactor;
+  return scale > 0 ? scale : 1;
+#else
+  return [view convertSizeToBacking:NSMakeSize(1, 1)].width;
+#endif
+}
+
+// iOS 把图层放在最底下，UIKit 子视图（输入代理、覆盖层）始终显示在 GPU 画面之上。
+static void attach_layer(Renderer *r) {
+#if TARGET_OS_IPHONE
+  [r->view.layer insertSublayer:r->layer atIndex:0];
+#else
+  [r->view.layer addSublayer:r->layer];
+#endif
+}
+
+// handle 是 NSView* 或 UIView* 的整数值，为 0 时用一张可读回的纹理走相同的绘制路径，
+// 供像素对照测试使用。
+Renderer *gpui_native_new(uint64_t handle) {
   @autoreleasepool {
+    PlatformView *view = (PlatformView *)(uintptr_t)handle;
     if (view && ![NSThread isMainThread]) return NULL;
     Renderer *r = calloc(1, sizeof(*r));
     if (!r) return NULL;
@@ -62,12 +93,21 @@ Renderer *gpui_native_new(NSView *view) {
     NSError *error = nil;
     MTLCompileOptions *options = [[MTLCompileOptions alloc] init];
     // 与 wgpu-hal 的语言版本及顶点位置精度设置一致，避免边缘像素的舍入差异。
+#if TARGET_OS_IPHONE
+    if (@available(iOS 18.0, *)) options.languageVersion = MTLLanguageVersion3_2;
+    else if (@available(iOS 17.0, *)) options.languageVersion = MTLLanguageVersion3_1;
+    else if (@available(iOS 16.0, *)) options.languageVersion = MTLLanguageVersion3_0;
+    else if (@available(iOS 15.0, *)) options.languageVersion = MTLLanguageVersion2_4;
+    else if (@available(iOS 14.0, *)) options.languageVersion = MTLLanguageVersion2_3;
+    if (@available(iOS 13.0, *)) options.preserveInvariance = YES;
+#else
     if (@available(macOS 15.0, *)) options.languageVersion = MTLLanguageVersion3_2;
     else if (@available(macOS 14.0, *)) options.languageVersion = MTLLanguageVersion3_1;
     else if (@available(macOS 13.0, *)) options.languageVersion = MTLLanguageVersion3_0;
     else if (@available(macOS 12.0, *)) options.languageVersion = MTLLanguageVersion2_4;
     else if (@available(macOS 11.0, *)) options.languageVersion = MTLLanguageVersion2_3;
     if (@available(macOS 11.0, *)) options.preserveInvariance = YES;
+#endif
     r->library = [r->device newLibraryWithSource:[NSString stringWithUTF8String:gpui_msl]
                                        options:options error:&error];
     [options release];
@@ -77,7 +117,9 @@ Renderer *gpui_native_new(NSView *view) {
       return NULL;
     }
     if (view) {
+#if !TARGET_OS_IPHONE
       view.wantsLayer = YES;
+#endif
       if (!view.layer) {
         gpui_native_release(r);
         return NULL;
@@ -89,7 +131,7 @@ Renderer *gpui_native_new(NSView *view) {
       r->layer.opaque = YES;
       r->layer.framebufferOnly = YES;
       r->layer.maximumDrawableCount = kFrames;
-      [view.layer addSublayer:r->layer];
+      attach_layer(r);
     }
     return r;
   }
@@ -100,9 +142,9 @@ int32_t gpui_native_resize(Renderer *r, uint32_t width, uint32_t height) {
     if (r->layer) {
       [CATransaction begin];
       [CATransaction setDisableActions:YES];
-      if (r->layer.superlayer != r->view.layer) [r->view.layer addSublayer:r->layer];
+      if (r->layer.superlayer != r->view.layer) attach_layer(r);
       r->layer.frame = r->view.bounds;
-      r->layer.contentsScale = [r->view convertSizeToBacking:NSMakeSize(1, 1)].width;
+      r->layer.contentsScale = view_scale(r->view);
       r->layer.drawableSize = CGSizeMake(width, height);
       [CATransaction commit];
     } else {
@@ -151,6 +193,12 @@ int32_t gpui_native_prepare(Renderer *r) {
     if (frame->pending.status < MTLCommandBufferStatusCompleted)
       [frame->pending waitUntilCompleted];
     BOOL failed = frame->pending.status == MTLCommandBufferStatusError;
+#if TARGET_OS_IPHONE
+    // 应用进入后台后提交的命令缓冲会被系统拒绝。丢掉这一帧即可，回到前台后重绘。
+    if (failed && [frame->pending.error.domain isEqualToString:MTLCommandBufferErrorDomain] &&
+        frame->pending.error.code == MTLCommandBufferErrorNotPermitted)
+      failed = NO;
+#endif
     if (failed) NSLog(@"gpui-mbt Metal: %@", frame->pending.error);
     [frame->pending release];
     frame->pending = nil;

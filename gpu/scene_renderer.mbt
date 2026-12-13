@@ -1,4 +1,32 @@
 ///|
+/// 同 wgpu_mbt/c 的 queue_write_buffer。WebGPU 在调用返回前复制数据，
+/// 之后可以立即复用数组。offset 和 size 均以字节为单位。
+#borrow(data)
+extern "C" fn queue_write_floats(
+  queue : @wgpu_c.WGPUQueue,
+  buffer : @wgpu_c.WGPUBuffer,
+  offset : UInt64,
+  data : FixedArray[Float],
+  size : UInt64,
+) -> Unit = "wgpuQueueWriteBuffer"
+
+///|
+/// 把暂存区里已编码的部分写入 `buffer` 开头。
+fn write_instances(
+  queue : @wgpu.Queue,
+  buffer : @wgpu.Buffer,
+  data : @encode.InstanceData,
+) -> Unit {
+  queue_write_floats(
+    queue.raw_handle(),
+    buffer.raw_handle(),
+    0UL,
+    data.data,
+    data.pos.to_uint64() * 4UL,
+  )
+}
+
+///|
 /// 某一类图元的实例数据：一块 storage buffer 和引用它的绑定组。
 /// 容量不够时按 2 倍扩容并重建绑定组。
 priv struct InstanceBuffer {
@@ -97,7 +125,7 @@ fn InstanceBuffer::upload(
   device : @wgpu.Device,
   queue : @wgpu.Queue,
   globals : @wgpu.Buffer,
-  data : InstanceData,
+  data : @encode.InstanceData,
   count : Int32,
 ) -> Unit {
   if count > self.capacity {
@@ -118,7 +146,7 @@ fn InstanceBuffer::upload(
     self.buffer = buffer
     self.bind_group = bind_group
   }
-  data.upload(queue, self.buffer)
+  write_instances(queue, self.buffer, data)
 }
 
 ///|
@@ -236,7 +264,7 @@ priv struct SceneRenderer {
   /// 按图集里的图片编号；图集移除图片后在下一次同步时释放
   image_textures : @hashmap.HashMap[Int32, ImageTexture]
   /// 编码实例数据的暂存区，跨帧复用。
-  staging : InstanceData
+  staging : @encode.InstanceData
 }
 
 ///|
@@ -268,7 +296,7 @@ fn SceneRenderer::new(
     color_atlas_textures: [],
     image_sampler: None,
     image_textures: @hashmap.HashMap([]),
-    staging: { data: FixedArray::make(4, 0.0), pos: 0, },
+    staging: @encode.InstanceData::new(4),
   }
 }
 
@@ -281,14 +309,14 @@ fn SceneRenderer::set_viewport(
 ) -> Unit {
   let staging = self.staging
   staging.reset(1, 16)
-  write_vec4(
+  @encode.write_vec4(
     staging,
     Float::from_uint(width),
     Float::from_uint(height),
     0.0,
     0.0,
   )
-  staging.upload(self.queue, self.globals)
+  write_instances(self.queue, self.globals, staging)
 }
 
 ///|
@@ -453,10 +481,16 @@ fn SceneRenderer::upload(
   let staging = self.staging
   let quads = scene.quads()
   if !quads.is_empty() {
-    let buf = self.prepare(self.quads, "quad", 1U, QUAD_STRIDE, quads.length())
+    let buf = self.prepare(
+      self.quads,
+      "quad",
+      1U,
+      @encode.QUAD_STRIDE,
+      quads.length(),
+    )
     self.quads = Some(buf)
     staging.reset(quads.length(), buf.stride)
-    encode_quads(staging, quads)
+    @encode.encode_quads(staging, quads)
     buf.upload(self.device, self.queue, self.globals, staging, quads.length())
   }
   let shadows = scene.shadows()
@@ -465,12 +499,12 @@ fn SceneRenderer::upload(
       self.shadows,
       "shadow",
       2U,
-      SHADOW_STRIDE,
+      @encode.SHADOW_STRIDE,
       shadows.length(),
     )
     self.shadows = Some(buf)
     staging.reset(shadows.length(), buf.stride)
-    encode_shadows(staging, shadows)
+    @encode.encode_shadows(staging, shadows)
     buf.upload(self.device, self.queue, self.globals, staging, shadows.length())
   }
   let sprites = scene.sprites()
@@ -479,12 +513,12 @@ fn SceneRenderer::upload(
       self.sprites,
       "sprite",
       3U,
-      SPRITE_STRIDE,
+      @encode.SPRITE_STRIDE,
       sprites.length(),
     )
     self.sprites = Some(buf)
     staging.reset(sprites.length(), buf.stride)
-    encode_sprites(staging, sprites)
+    @encode.encode_sprites(staging, sprites)
     buf.upload(self.device, self.queue, self.globals, staging, sprites.length())
   }
   let paths = scene.path_sprites()
@@ -493,12 +527,12 @@ fn SceneRenderer::upload(
       self.path_sprites,
       "path_sprite",
       6U,
-      PATH_SPRITE_STRIDE,
+      @encode.PATH_SPRITE_STRIDE,
       paths.length(),
     )
     self.path_sprites = Some(buf)
     staging.reset(paths.length(), buf.stride)
-    encode_path_sprites(staging, paths)
+    @encode.encode_path_sprites(staging, paths)
     buf.upload(self.device, self.queue, self.globals, staging, paths.length())
   }
   let colors = scene.polychrome_sprites()
@@ -507,12 +541,12 @@ fn SceneRenderer::upload(
       self.poly_sprites,
       "poly_sprite",
       4U,
-      POLY_SPRITE_STRIDE,
+      @encode.POLY_SPRITE_STRIDE,
       colors.length(),
     )
     self.poly_sprites = Some(buf)
     staging.reset(colors.length(), buf.stride)
-    encode_poly_sprites(staging, colors)
+    @encode.encode_poly_sprites(staging, colors)
     buf.upload(self.device, self.queue, self.globals, staging, colors.length())
   }
   let images = scene.images()
@@ -521,12 +555,12 @@ fn SceneRenderer::upload(
       self.images,
       "image",
       5U,
-      IMAGE_STRIDE,
+      @encode.IMAGE_STRIDE,
       images.length(),
     )
     self.images = Some(buf)
     staging.reset(images.length(), buf.stride)
-    encode_images(staging, images)
+    @encode.encode_images(staging, images)
     buf.upload(self.device, self.queue, self.globals, staging, images.length())
   }
   self.sync_atlas(atlas)
@@ -545,102 +579,6 @@ fn InstanceBuffer::bind(self : InstanceBuffer, pass : @wgpu.RenderPass) -> Unit 
 let no_dynamic_offsets : Array[UInt32] = []
 
 ///|
-/// 矩形与同页精灵交替出现时，把后续矩形提前到精灵之前绘制。只跨过与
-/// 矩形完全分离的精灵，两类实例各自的顺序不变。遇到变换、交叠或换页
-/// 就停止。返回合并区间的右端（不含），不能合并时只消费起始矩形批。
-fn gather_disjoint_batches(
-  scene : @scene.Scene,
-  batches : ArrayView[@scene.PrimitiveBatch],
-  start : Int32,
-) -> Int32 {
-  guard start + 3 < batches.length() &&
-    batches[start + 1].kind is MonochromeSprite(page) else {
-    return start + 1
-  }
-  let sprites = scene.sprites()
-  let quads = scene.quads()
-  let first = sprites[batches[start + 1].start].bounds
-  let mut left = first.x
-  let mut top = first.y
-  let mut right = first.right()
-  let mut bottom = first.bottom()
-  // 换行后仅保留前面所有行的下边界。后来的矩形若向上跨过它，停止合批。
-  let mut previous_bottom : Float? = None
-  let mut end = start + 1
-  for i = start + 2; i + 1 < batches.length(); i = i + 2 {
-    let next = batches[i]
-    guard next.kind is Quad &&
-      batches[i + 1].kind is MonochromeSprite(p) &&
-      p == page else {
-      break
-    }
-    // 每批只扫描一次。包围盒可能偏大，只会少合并几批。
-    let previous = batches[i - 1]
-    let head = sprites[previous.start].bounds
-    if head.y >= bottom + 1.0 {
-      previous_bottom = Some(bottom)
-      left = head.x
-      top = head.y
-      right = head.right()
-      bottom = head.bottom()
-    }
-    for j in previous.start..<(previous.start + previous.len) {
-      let sprite = sprites[j]
-      guard sprite.transform.is_identity() else { return end }
-      let b = sprite.bounds
-      left = left.min(b.x)
-      top = top.min(b.y)
-      right = right.max(b.right())
-      bottom = bottom.max(b.bottom())
-    }
-    for j in next.start..<(next.start + next.len) {
-      let quad = quads[j]
-      guard quad.transform.is_identity() else { return end }
-      let b = quad.bounds
-      if previous_bottom is Some(y) && b.y < y + 1.0 {
-        return end
-      }
-      // 留一个设备像素的间隔，避免边界取整改变混合结果。
-      guard b.x >= right + 1.0 ||
-        b.y >= bottom + 1.0 ||
-        b.right() + 1.0 <= left ||
-        b.bottom() + 1.0 <= top else {
-        return end
-      }
-    }
-    end = i + 2
-  }
-  end
-}
-
-///|
-/// 同一套遮挡判断和批次顺序同时供窗口和离屏渲染使用。
-fn draw_batches(
-  scene : @scene.Scene,
-  draw : (@scene.PrimitiveKind, Int32, Int32) -> Unit,
-) -> Unit {
-  let batches = scene.batches()
-  let mut i = 0
-  while i < batches.length() {
-    let batch = batches[i]
-    i += 1
-    if batch.kind is Quad {
-      let end = gather_disjoint_batches(scene, batches, i - 1)
-      if end > i {
-        let last = batches[end - 2]
-        draw(Quad, batch.start, last.start + last.len - batch.start)
-        let first = batches[i]
-        let last = batches[end - 1]
-        draw(first.kind, first.start, last.start + last.len - first.start)
-        i = end
-        continue
-      }
-    }
-    draw(batch.kind, batch.start, batch.len)
-  }
-}
-
-///|
 fn SceneRenderer::encode(
   self : SceneRenderer,
   encoder : @wgpu.CommandEncoder,
@@ -655,7 +593,7 @@ fn SceneRenderer::encode(
     background.b,
     background.a,
   )
-  draw_batches(scene, (kind, start, count) => {
+  @encode.draw_batches(scene, (kind, start, count) => {
     match kind {
       Quad => self.quads.unwrap().bind(pass)
       Shadow => self.shadows.unwrap().bind(pass)

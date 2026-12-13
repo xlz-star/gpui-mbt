@@ -1,0 +1,10 @@
+import {
+  "xlz-star/gpui-mbt/examples/showcase",
+  "xlz-star/gpui-mbt/ohos",
+  "xlz-star/gpui-mbt/scene",
+  "xlz-star/gpui-mbt/ui",
+}
+
+supported_targets = "native"
+
+pkgtype(kind: "executable")

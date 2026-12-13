@@ -1,7 +1,7 @@
 ///|
 /// 使用 CAMetalLayer 的 AppKit 窗口渲染器。
 struct MetalRenderer {
-  native : NativeRenderer
+  native : @native_gpu.Renderer
 }
 
 ///|
@@ -17,7 +17,7 @@ pub fn[W : @windowing.HasWindowHandle + @windowing.HasDisplayHandle] MetalRender
   guard handle.as_raw() is AppKit(view) && display.as_raw() is AppKit(_) else {
     raise @windowing.Unavailable
   }
-  { native: NativeRenderer::create(view.ns_view(), width, height), }
+  { native: @native_gpu.Renderer::new(view.ns_view(), width, height), }
 }
 
 ///|
@@ -38,7 +38,7 @@ pub fn MetalRenderer::draw(
   atlas : @scene.Atlas,
   background : @scene.Rgba,
 ) -> Unit raise {
-  self.native.draw(scene, atlas, background)
+  draw_native(self.native, scene, atlas, background)
 }
 
 ///|

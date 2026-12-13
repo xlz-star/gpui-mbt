@@ -1,0 +1,20 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "xlz-star/gpui-mbt/ios/buffer"
+
+// Values
+
+// Errors
+
+// Types and methods
+type Buffer
+pub fn Buffer::empty() -> Self
+pub fn Buffer::from_bytes(Bytes) -> Self
+pub fn Buffer::is_empty(Self) -> Bool
+pub fn Buffer::length(Self) -> Int64
+pub fn Buffer::read_bytes(Self, Int64, Int32) -> Bytes?
+pub fn Buffer::slice(Self, Int64, Int64) -> Self?
+pub fn Buffer::to_bytes(Self) -> Bytes?
+
+// Type aliases
+
+// Traits

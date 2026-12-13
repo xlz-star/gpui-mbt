@@ -1,0 +1,30 @@
+///|
+extern "C" fn increment_swift(value : Int32) -> Int32 = "bench_swift_increment"
+
+///|
+extern "C" fn finish() -> Unit = "bench_finish"
+
+///|
+fn log_line(line : String) -> Unit {
+  println(line)
+}
+
+///|
+fn main {
+  @mobile.run(@ui.App::new(), (window, app) => {
+    measure_ui(window, app)
+    measure_direct()
+    let mut value = 0
+    let start = now()
+    for _ in 0..<1000000 {
+      value = increment_swift(value)
+    }
+    let elapsed = now() - start
+    guard value == 1000000 else { abort("Swift result mismatch") }
+    println("Swift mean=\{elapsed.to_double() / 1000000.0} ns")
+    measure_channels(() => {
+      println("GPUI BENCH OK")
+      finish()
+    })
+  })
+}

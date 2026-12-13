@@ -3,38 +3,45 @@
 
 ///|
 /// 单个 Quad 实例在 storage buffer 中的字节数：13 个 vec4<f32>。
-const QUAD_STRIDE : Int32 = 208
+pub const QUAD_STRIDE : Int32 = 208
 
 ///|
 /// 单个 Shadow 实例在 storage buffer 中的字节数：10 个 vec4<f32>。
-const SHADOW_STRIDE : Int32 = 160
+pub const SHADOW_STRIDE : Int32 = 160
 
 ///|
 /// 单个精灵实例在 storage buffer 中的字节数：9 个 vec4<f32>。
-const SPRITE_STRIDE : Int32 = 144
+pub const SPRITE_STRIDE : Int32 = 144
 
 ///|
 /// 单个路径精灵实例在 storage buffer 中的字节数：12 个 vec4<f32>。
-const PATH_SPRITE_STRIDE : Int32 = 192
+pub const PATH_SPRITE_STRIDE : Int32 = 192
 
 ///|
 /// 单个彩色精灵实例在 storage buffer 中的字节数：9 个 vec4<f32>。
-const POLY_SPRITE_STRIDE : Int32 = 144
+pub const POLY_SPRITE_STRIDE : Int32 = 144
 
 ///|
 /// 单个图片实例在 storage buffer 中的字节数：8 个 vec4<f32>。
-const IMAGE_STRIDE : Int32 = 128
+pub const IMAGE_STRIDE : Int32 = 128
 
 ///|
 /// WGSL 的实例数据由连续的 vec4<f32> 组成。在原生小端平台上直接填浮点数组，
 /// 每类图元只在开始时检查一次容量，上传时借用已经写好的部分。
-priv struct InstanceData {
+pub struct InstanceData {
   mut data : FixedArray[Float]
   mut pos : Int32
 }
 
 ///|
-fn InstanceData::reset(
+/// 创建可容纳 `capacity` 个浮点数的暂存区。
+pub fn InstanceData::new(capacity : Int32) -> InstanceData {
+  { data: FixedArray::make(capacity, 0.0), pos: 0, }
+}
+
+///|
+/// 为 `count` 个每个 `stride` 字节的实例腾出空间并把写入位置归零。
+pub fn InstanceData::reset(
   self : InstanceData,
   count : Int32,
   stride : Int32,
@@ -47,34 +54,7 @@ fn InstanceData::reset(
 }
 
 ///|
-/// 同 wgpu_mbt/c 的 queue_write_buffer。WebGPU 在调用返回前复制数据，
-/// 之后可以立即复用数组。offset 和 size 均以字节为单位。
-#borrow(data)
-extern "C" fn queue_write_floats(
-  queue : @wgpu_c.WGPUQueue,
-  buffer : @wgpu_c.WGPUBuffer,
-  offset : UInt64,
-  data : FixedArray[Float],
-  size : UInt64,
-) -> Unit = "wgpuQueueWriteBuffer"
-
-///|
-fn InstanceData::upload(
-  self : InstanceData,
-  queue : @wgpu.Queue,
-  buffer : @wgpu.Buffer,
-) -> Unit {
-  queue_write_floats(
-    queue.raw_handle(),
-    buffer.raw_handle(),
-    0UL,
-    self.data,
-    self.pos.to_uint64() * 4UL,
-  )
-}
-
-///|
-fn write_vec4(
+pub fn write_vec4(
   out : InstanceData,
   x : Float,
   y : Float,
@@ -159,7 +139,7 @@ fn write_background(out : InstanceData, background : @scene.Background) -> Unit 
 
 ///|
 /// 按 `shaders.mbt` 中 `struct Quad` 的布局写入。
-fn encode_quads(out : InstanceData, quads : ArrayView[@scene.Quad]) -> Unit {
+pub fn encode_quads(out : InstanceData, quads : ArrayView[@scene.Quad]) -> Unit {
   for quad in quads {
     write_bounds(out, quad.bounds)
     write_mask(out, quad.content_mask)
@@ -174,7 +154,7 @@ fn encode_quads(out : InstanceData, quads : ArrayView[@scene.Quad]) -> Unit {
 
 ///|
 /// 按 `shaders.mbt` 中 `struct Shadow` 的布局写入。
-fn encode_shadows(
+pub fn encode_shadows(
   out : InstanceData,
   shadows : ArrayView[@scene.Shadow],
 ) -> Unit {
@@ -190,7 +170,7 @@ fn encode_shadows(
 
 ///|
 /// 按 `shaders.mbt` 中 `struct Sprite` 的布局写入。
-fn encode_sprites(
+pub fn encode_sprites(
   out : InstanceData,
   sprites : ArrayView[@scene.MonochromeSprite],
 ) -> Unit {
@@ -205,7 +185,7 @@ fn encode_sprites(
 
 ///|
 /// 按 `shaders.mbt` 中 `struct PathSprite` 的布局写入。
-fn encode_path_sprites(
+pub fn encode_path_sprites(
   out : InstanceData,
   sprites : ArrayView[@scene.PathSprite],
 ) -> Unit {
@@ -221,7 +201,7 @@ fn encode_path_sprites(
 
 ///|
 /// 按 `shaders.mbt` 中 `struct PolySprite` 的布局写入。
-fn encode_poly_sprites(
+pub fn encode_poly_sprites(
   out : InstanceData,
   sprites : ArrayView[@scene.PolychromeSprite],
 ) -> Unit {
@@ -236,7 +216,7 @@ fn encode_poly_sprites(
 
 ///|
 /// 按 `shaders.mbt` 中 `struct ImageSprite` 的布局写入。
-fn encode_images(
+pub fn encode_images(
   out : InstanceData,
   images : ArrayView[@scene.ImageSprite],
 ) -> Unit {

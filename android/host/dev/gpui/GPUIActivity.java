@@ -1,0 +1,580 @@
+package dev.gpui;
+
+import android.animation.ValueAnimator;
+import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.graphics.Insets;
+import android.graphics.Matrix;
+import android.os.Build;
+import android.os.Bundle;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.Selection;
+import android.text.SpannableStringBuilder;
+import android.text.method.TextKeyListener;
+import android.view.Choreographer;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.Surface;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
+import android.view.VelocityTracker;
+import android.view.View;
+import android.view.ViewConfiguration;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.inputmethod.BaseInputConnection;
+import android.view.inputmethod.CursorAnchorInfo;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.ExtractedText;
+import android.view.inputmethod.ExtractedTextRequest;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.FrameLayout;
+import android.widget.OverScroller;
+
+/** 单窗口宿主。所有框架回调与 Surface 的创建和销毁都在主线程执行。 */
+public final class GPUIActivity extends Activity implements SurfaceHolder.Callback2,
+        Choreographer.FrameCallback {
+    static { System.loadLibrary("gpui"); }
+
+    private static native int nativeStart(GPUIMessenger messenger);
+    private native void nativeAttach(Surface surface);
+    private native void nativeDetach();
+    private static native double nativeFrame(int width, int height, float scale, int traits);
+    private static native void nativeEvent(int kind, float x, float y, float dx, float dy);
+    private static native void nativeEdit(String text, int start, int end, int markStart, int markEnd);
+    private static native boolean nativeKey(String name, int flags);
+
+    // 与移动端 event 对应。Disconnect (2) 由 nativeDetach 在释放窗口前发出。
+    private static final int ACTIVE = 0, INACTIVE = 1, TAP = 3, SCROLL_START = 4,
+            SCROLL_MOVE = 5, SCROLL_END = 6, MEMORY_WARNING = 7;
+    private static GPUIActivity current;
+    private final Choreographer choreographer = Choreographer.getInstance();
+    private long scheduled = -1;
+    private SurfaceView view;
+    private int width, height;
+    private float scale;
+    private boolean resumed, active;
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        int background = nativeStart(GPUIMessenger.shared());
+        GPUIMessenger.shared().started();
+        ime = getSystemService(InputMethodManager.class);
+        configureGestures();
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(background);
+        view = new SurfaceView(this) {
+            @Override public boolean onCheckIsTextEditor() { return text != null; }
+
+            @Override public InputConnection onCreateInputConnection(EditorInfo info) {
+                if (text == null) return null;
+                info.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE;
+                info.imeOptions = EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_FULLSCREEN
+                        | EditorInfo.IME_FLAG_NO_EXTRACT_UI;
+                info.initialSelStart = Selection.getSelectionStart(text);
+                info.initialSelEnd = Selection.getSelectionEnd(text);
+                if (Build.VERSION.SDK_INT >= 30) info.setInitialSurroundingText(text);
+                connection = new Connection();
+                return connection;
+            }
+
+            @Override public boolean onTouchEvent(MotionEvent event) {
+                return touch(event);
+            }
+        };
+        view.getHolder().addCallback(this);
+        view.setFocusableInTouchMode(true);
+        root.addView(view);
+        setContentView(root);
+        view.requestFocus();
+        configureInsets(root, background);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void configureInsets(FrameLayout root, int color) {
+        Window window = getWindow();
+        boolean light = 299 * Color.red(color) + 587 * Color.green(color) + 114 * Color.blue(color) > 127500;
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setDecorFitsSystemWindows(false);
+            window.setStatusBarColor(Color.TRANSPARENT);
+            window.setNavigationBarColor(Color.TRANSPARENT);
+            int flags = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            window.getInsetsController().setSystemBarsAppearance(light ? flags : 0, flags);
+            root.setOnApplyWindowInsetsListener((v, insets) -> {
+                // 底部系统栏与键盘重叠，只取各边最大的遮挡宽度。
+                Insets safe = insets.getInsets(WindowInsets.Type.systemBars()
+                        | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                v.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+                return WindowInsets.CONSUMED;
+            });
+        } else {
+            // Android 10 由 DecorView 和 adjustResize 扣除安全区和键盘。
+            window.setStatusBarColor(color);
+            window.setNavigationBarColor(color);
+            window.getDecorView().setSystemUiVisibility(light
+                    ? View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0);
+        }
+    }
+
+    @Override public void onConfigurationChanged(Configuration config) {
+        super.onConfigurationChanged(config);
+        cancelGesture();
+        configureGestures();
+        view.requestApplyInsets();
+        wake();
+    }
+
+    @Override public void surfaceCreated(SurfaceHolder holder) {
+        // 后台重建时键盘或系统栏可能已变动。首帧等 surfaceChanged 给出实际像素尺寸。
+        view.requestApplyInsets();
+    }
+
+    @Override public void surfaceChanged(SurfaceHolder holder, int format, int w, int h) {
+        if (width != w || height != h) cancelGesture();
+        width = w;
+        height = h;
+        updateActive();
+        wake();
+    }
+
+    @Override public void surfaceRedrawNeeded(SurfaceHolder holder) {
+        // 首次显示时焦点可能晚于 Surface。系统在此回调返回后就会展示缓冲区。
+        if (!resumed || width == 0 || height == 0) return;
+        attach();
+        if (scheduled >= 0) {
+            choreographer.removeFrameCallback(this);
+            scheduled = -1;
+        }
+        drawFrame();
+    }
+
+    @Override public void surfaceDestroyed(SurfaceHolder holder) {
+        width = height = 0;
+        disconnect();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        resumed = true;
+        updateActive();
+    }
+
+    @Override protected void onPause() {
+        resumed = false;
+        deactivate();
+        super.onPause();
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        updateActive();
+    }
+
+    @Override protected void onDestroy() {
+        disconnect();
+        super.onDestroy();
+    }
+
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (current == this && !active) nativeEvent(MEMORY_WARNING, 0, 0, 0, 0);
+    }
+
+    private void attach() {
+        if (current == this) return;
+        if (current != null) current.disconnect();
+        nativeAttach(view.getHolder().getSurface());
+        current = this;
+    }
+
+    private void updateActive() {
+        if (!resumed || !hasWindowFocus() || width == 0 || height == 0) {
+            deactivate();
+            return;
+        }
+        if (active) return;
+        attach();
+        active = true;
+        nativeEvent(ACTIVE, 0, 0, 0, 0);
+        GPUIMessenger.shared().setActive(true);
+        wake();
+    }
+
+    private void deactivate() {
+        if (!active) return;
+        active = false;
+        flushEdits();
+        cancelGesture();
+        choreographer.removeFrameCallback(this);
+        scheduled = -1;
+        nativeEvent(INACTIVE, 0, 0, 0, 0);
+        GPUIMessenger.shared().setActive(false);
+    }
+
+    private void disconnect() {
+        if (current != this) return;
+        deactivate();
+        finishComposition();
+        flushEdits();
+        if (text != null) closeEditor();
+        nativeDetach();
+        current = null;
+    }
+
+    // 帧回调返回毫秒，零表示下一帧，负数表示休眠。输入和后台结果能抢先唤醒定时帧。
+    private void wake() { schedule(0); }
+
+    private void schedule(long delay) {
+        if (!active || (scheduled >= 0 && scheduled <= delay)) return;
+        if (scheduled >= 0) choreographer.removeFrameCallback(this);
+        scheduled = delay;
+        choreographer.postFrameCallbackDelayed(this, delay);
+    }
+
+    @Override public void doFrame(long frameTimeNanos) {
+        scheduled = -1;
+        if (active) drawFrame();
+    }
+
+    private void drawFrame() {
+        flushEdits();
+        if (!fling.isFinished()) {
+            fling.computeScrollOffset();
+            moveScroll(fling.getCurrX(), fling.getCurrY());
+            if (fling.isFinished()) cancelGesture();
+        }
+        Configuration config = getResources().getConfiguration();
+        int traits = (config.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES ? 1 : 0;
+        if (!ValueAnimator.areAnimatorsEnabled()) traits |= 2;
+        if (config.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL) traits |= 4;
+        double delay = nativeFrame(width, height, scale, traits);
+        if (active) showOnTap = false;
+        if (!fling.isFinished() || delay == 0) wake();
+        else if (delay > 0) schedule((long)Math.ceil(delay));
+    }
+
+    private ViewConfiguration gestures;
+    private OverScroller fling;
+    private VelocityTracker tracker;
+    private boolean scrolling, suppressTap;
+    private float anchorX, anchorY, lastX, lastY;
+
+    private void configureGestures() {
+        scale = getResources().getDisplayMetrics().density;
+        gestures = ViewConfiguration.get(this);
+        fling = new OverScroller(this);
+    }
+
+    // 手势锚点固定在按下处，惯性阶段沿用同一组 Started / Moved / Ended。
+    private boolean touch(MotionEvent event) {
+        if (!active) return false;
+        int action = event.getActionMasked();
+        float x = event.getX(), y = event.getY();
+        if (action == MotionEvent.ACTION_DOWN) {
+            suppressTap = scrolling;
+            cancelGesture();
+            tracker = VelocityTracker.obtain();
+            anchorX = x / scale;
+            anchorY = y / scale;
+            lastX = x;
+            lastY = y;
+        } else if (action == MotionEvent.ACTION_CANCEL || event.getPointerCount() != 1) {
+            cancelGesture();
+            return true;
+        }
+        if (tracker == null) return true;
+        tracker.addMovement(event);
+        if (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP) {
+            if (!scrolling && Math.hypot(x - lastX, y - lastY) > gestures.getScaledTouchSlop()) {
+                scrolling = true;
+                nativeEvent(SCROLL_START, anchorX, anchorY, 0, 0);
+            }
+            if (scrolling) moveScroll(x, y);
+        }
+        if (action == MotionEvent.ACTION_UP) {
+            if (!scrolling && !suppressTap) {
+                flushEdits();
+                showOnTap = true;
+                nativeEvent(TAP, x / scale, y / scale, 0, 0);
+                view.performClick();
+            } else if (scrolling) {
+                tracker.computeCurrentVelocity(1000, gestures.getScaledMaximumFlingVelocity());
+                int vx = Math.round(tracker.getXVelocity()), vy = Math.round(tracker.getYVelocity());
+                if (Math.hypot(vx, vy) >= gestures.getScaledMinimumFlingVelocity()) {
+                    lastX = lastY = 0;
+                    fling.fling(0, 0, vx, vy, Integer.MIN_VALUE, Integer.MAX_VALUE,
+                            Integer.MIN_VALUE, Integer.MAX_VALUE);
+                }
+            }
+            tracker.recycle();
+            tracker = null;
+            if (fling.isFinished()) cancelGesture();
+        }
+        wake();
+        return true;
+    }
+
+    private void moveScroll(float x, float y) {
+        if (x != lastX || y != lastY) {
+            nativeEvent(SCROLL_MOVE, anchorX, anchorY, (x - lastX) / scale, (y - lastY) / scale);
+            lastX = x;
+            lastY = y;
+        }
+    }
+
+    private void cancelGesture() {
+        if (tracker != null) {
+            tracker.recycle();
+            tracker = null;
+        }
+        if (scrolling) {
+            scrolling = false;
+            fling.forceFinished(true);
+            nativeEvent(SCROLL_END, anchorX, anchorY, 0, 0);
+            wake();
+        }
+    }
+
+    private InputMethodManager ime;
+    private final TextKeyListener keys = TextKeyListener.getInstance(false, TextKeyListener.Capitalize.NONE);
+    private Editable text;
+    private Connection connection;
+    private int focus = -1;
+    private boolean dirty, showOnTap;
+    private float caretX, caretY, caretHeight;
+
+    // 框架写回时直接更新 Editable，只有输入法和物理键盘的编辑才置 dirty，避免回调重入。
+    private void syncEditor(int id, String value, int start, int end, boolean reset,
+                            float x, float y, float height) {
+        if (id < 0) {
+            closeEditor();
+            return;
+        }
+        boolean show = id != focus || showOnTap;
+        focus = id;
+        boolean restart = reset || value != null;
+        if (restart) {
+            connection = null;
+            if (value != null) text = new SpannableStringBuilder(value);
+            else BaseInputConnection.removeComposingSpans(text);
+        }
+        int a = Selection.getSelectionStart(text), b = Selection.getSelectionEnd(text);
+        boolean moved = Math.min(a, b) != start || Math.max(a, b) != end;
+        if (moved) Selection.setSelection(text, start, end);
+        boolean caretMoved = x != caretX || y != caretY || height != caretHeight;
+        caretX = x;
+        caretY = y;
+        caretHeight = height;
+        if (restart) ime.restartInput(view);
+        else if (moved) updateSelection();
+        else if (caretMoved && connection != null && connection.monitorCursor) connection.updateCursor();
+        if (show) {
+            if (active) ime.showSoftInput(view, 0);
+            else showOnTap = true;
+        }
+    }
+
+    private void closeEditor() {
+        focus = -1;
+        connection = null;
+        text = null;
+        dirty = false;
+        ime.hideSoftInputFromWindow(view.getWindowToken(), 0);
+        ime.restartInput(view);
+    }
+
+    private void updateSelection() {
+        ime.updateSelection(view, Selection.getSelectionStart(text), Selection.getSelectionEnd(text),
+                BaseInputConnection.getComposingSpanStart(text), BaseInputConnection.getComposingSpanEnd(text));
+        if (connection != null) {
+            if (connection.monitorCursor) connection.updateCursor();
+            if (connection.extract != null) ime.updateExtractedText(view, connection.extract.token,
+                    connection.getExtractedText(connection.extract, 0));
+        }
+    }
+
+    private void finishComposition() {
+        if (text != null && BaseInputConnection.getComposingSpanStart(text) >= 0) {
+            BaseInputConnection.removeComposingSpans(text);
+            dirty = true;
+        }
+    }
+
+    private void flushEdits() {
+        if (!dirty) return;
+        dirty = false;
+        int a = Selection.getSelectionStart(text), b = Selection.getSelectionEnd(text);
+        nativeEdit(text.toString(), Math.min(a, b), Math.max(a, b),
+                BaseInputConnection.getComposingSpanStart(text), BaseInputConnection.getComposingSpanEnd(text));
+        updateSelection();
+    }
+
+    // BaseInputConnection 负责处理代理对、选区和组字区的替换。整批操作结束后再交给框架，
+    // 即使只是结束拼音组字、文字本身没变，也要同步新的 composing 范围。
+    private final class Connection extends BaseInputConnection {
+        private int batch;
+        private boolean monitorCursor;
+        private ExtractedTextRequest extract;
+
+        Connection() { super(view, true); }
+        // 系统重连时，旧连接的 closeConnection 可能晚于新一轮组字，不能再修改选区或组字区。
+        @Override public Editable getEditable() { return connection == this ? text : null; }
+        @Override public boolean beginBatchEdit() { batch++; return true; }
+        @Override public boolean endBatchEdit() {
+            if (batch > 0) batch--;
+            changed();
+            return batch > 0;
+        }
+
+        private void changed() {
+            if (connection == this) {
+                // 同一批里可能先提交候选词再发送 Enter，按键必须能立即取到已提交的文字。
+                dirty = true;
+                if (batch == 0) wake();
+            }
+        }
+
+        @Override public boolean setSelection(int start, int end) {
+            boolean result = super.setSelection(start, end);
+            if (result) changed();
+            return result;
+        }
+
+        @Override public boolean deleteSurroundingText(int before, int after) {
+            if (connection != this) return false;
+            // 空输入框的退格仍可由外层处理，例如返回上一级命令面板。
+            if (before == 1 && after == 0 && text.length() == 0) return press("backspace", 0);
+            return super.deleteSurroundingText(before, after);
+        }
+
+        @Override public boolean commitText(CharSequence value, int cursor) {
+            if (connection != this) return false;
+            if ("\n".contentEquals(value)) {
+                finishComposition();
+                if (press("enter", 0)) return true;
+            }
+            return super.commitText(value, cursor);
+        }
+
+        @Override public boolean performEditorAction(int action) { return commitText("\n", 1); }
+
+        @Override public boolean performContextMenuAction(int id) {
+            if (connection != this) return false;
+            return switch (id) {
+                case android.R.id.copy -> press("c", 1);
+                case android.R.id.cut -> press("x", 1);
+                case android.R.id.paste, android.R.id.pasteAsPlainText -> press("v", 1);
+                case android.R.id.selectAll -> press("a", 1);
+                case android.R.id.undo -> press("z", 1);
+                case android.R.id.redo -> press("y", 1);
+                default -> false;
+            };
+        }
+
+        @Override public ExtractedText getExtractedText(ExtractedTextRequest request, int flags) {
+            if (connection != this) return null;
+            if ((flags & GET_EXTRACTED_TEXT_MONITOR) != 0) extract = request;
+            ExtractedText result = new ExtractedText();
+            result.text = text.toString();
+            result.partialStartOffset = result.partialEndOffset = -1;
+            result.selectionStart = Selection.getSelectionStart(text);
+            result.selectionEnd = Selection.getSelectionEnd(text);
+            return result;
+        }
+
+        @Override public boolean requestCursorUpdates(int mode) {
+            if (connection != this) return false;
+            monitorCursor = (mode & CURSOR_UPDATE_MONITOR) != 0;
+            if ((mode & CURSOR_UPDATE_IMMEDIATE) != 0) updateCursor();
+            return true;
+        }
+
+        private void updateCursor() {
+            int[] position = new int[2];
+            view.getLocationOnScreen(position);
+            Matrix matrix = new Matrix();
+            matrix.setTranslate(position[0], position[1]);
+            float bottom = (caretY + caretHeight) * scale;
+            CursorAnchorInfo.Builder info = new CursorAnchorInfo.Builder().setMatrix(matrix)
+                    .setSelectionRange(Selection.getSelectionStart(text), Selection.getSelectionEnd(text))
+                    .setInsertionMarkerLocation(caretX * scale, caretY * scale, bottom, bottom,
+                            CursorAnchorInfo.FLAG_HAS_VISIBLE_REGION);
+            int lo = getComposingSpanStart(text), hi = getComposingSpanEnd(text);
+            if (lo >= 0) info.setComposingText(lo, text.subSequence(lo, hi));
+            ime.updateCursorAnchorInfo(view, info.build());
+        }
+    }
+
+    private boolean press(String name, int flags) {
+        flushEdits();
+        boolean handled = nativeKey(name, flags);
+        wake();
+        return handled;
+    }
+
+    private static String keyName(KeyEvent event) {
+        return switch (event.getKeyCode()) {
+            case KeyEvent.KEYCODE_DPAD_LEFT -> "left";
+            case KeyEvent.KEYCODE_DPAD_RIGHT -> "right";
+            case KeyEvent.KEYCODE_DPAD_UP -> "up";
+            case KeyEvent.KEYCODE_DPAD_DOWN -> "down";
+            case KeyEvent.KEYCODE_MOVE_HOME -> "home";
+            case KeyEvent.KEYCODE_MOVE_END -> "end";
+            case KeyEvent.KEYCODE_PAGE_UP -> "pageup";
+            case KeyEvent.KEYCODE_PAGE_DOWN -> "pagedown";
+            case KeyEvent.KEYCODE_ESCAPE -> "escape";
+            case KeyEvent.KEYCODE_TAB -> "tab";
+            case KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> "enter";
+            case KeyEvent.KEYCODE_DEL -> "backspace";
+            case KeyEvent.KEYCODE_FORWARD_DEL -> "delete";
+            case KeyEvent.KEYCODE_SPACE -> "space";
+            default -> {
+                int c = event.getUnicodeChar(0);
+                yield c > 0 ? new String(Character.toChars(Character.toLowerCase(c))) : null;
+            }
+        };
+    }
+
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (!active) return super.dispatchKeyEvent(event);
+        int code = event.getKeyCode();
+        if (event.getAction() == KeyEvent.ACTION_DOWN) {
+            String name = keyName(event);
+            if (name != null) {
+                int flags = (event.isCtrlPressed() ? 1 : 0) | (event.isAltPressed() ? 2 : 0)
+                        | (event.isShiftPressed() ? 4 : 0) | (event.isMetaPressed() ? 8 : 0);
+                if (press(name, flags)) return true;
+            }
+        }
+        // 未被框架快捷键消费的文字交给系统处理，包括组合音标和硬件键盘布局。
+        if (text != null) {
+            if (event.getAction() == KeyEvent.ACTION_UP) {
+                if (keys.onKeyUp(view, text, code, event)) return true;
+            } else if (event.getAction() == KeyEvent.ACTION_DOWN
+                    ? keys.onKeyDown(view, text, code, event) : keys.onKeyOther(view, text, event)) {
+                dirty = true;
+                wake();
+                return true;
+            }
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    private String clipboardText() {
+        ClipData data = getSystemService(ClipboardManager.class).getPrimaryClip();
+        if (data == null || data.getItemCount() == 0) return null;
+        CharSequence value = data.getItemAt(0).getText();
+        return value == null ? null : value.toString();
+    }
+
+    private void setClipboardText(String value) {
+        getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("", value));
+    }
+}

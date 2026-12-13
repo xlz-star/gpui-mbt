@@ -1,0 +1,50 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "xlz-star/gpui-mbt/channel"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn send_binary(String, Bytes, (Result[Bytes, ChannelError]) -> Unit) -> ChannelTask
+
+pub fn set_binary_handler(String, ((Bytes) -> Result[Bytes, ChannelError])?) -> Unit
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct ChannelError {
+  code : String
+  message : String
+}
+
+type ChannelTask
+pub fn ChannelTask::cancel(Self) -> Unit
+pub fn ChannelTask::is_pending(Self) -> Bool
+
+pub(all) struct EventChannel(String)
+pub fn EventChannel::listen(Self, arguments? : Value, on_end? : () -> Unit, (Result[Value, ChannelError]) -> Unit) -> ChannelTask
+
+pub(all) struct MessageChannel(String)
+pub fn MessageChannel::send(Self, Value, (Result[Value, ChannelError]) -> Unit) -> ChannelTask
+pub fn MessageChannel::set_handler(Self, ((Value) -> Result[Value, ChannelError])?) -> Unit
+
+pub(all) struct MethodChannel(String)
+pub fn MethodChannel::invoke(Self, String, arguments? : Value, (Result[Value, ChannelError]) -> Unit) -> ChannelTask
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Value {
+  Null
+  Bool(Bool)
+  Int(Int64)
+  Double(Double)
+  String(String)
+  Bytes(Bytes)
+  List(Array[Value])
+  Map(Map[String, Value])
+}
+
+// Type aliases
+
+// Traits

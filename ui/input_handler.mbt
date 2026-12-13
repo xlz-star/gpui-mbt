@@ -18,11 +18,19 @@ pub(all) struct InputHandler {
 }
 
 ///|
+priv struct RegisteredInput {
+  focus : Int32
+  handler : InputHandler
+  set_selection : (((Int32, Int32)) -> Unit)?
+}
+
+///|
 /// 在绘制阶段登记输入处理器：`focus` 获得焦点时，后续的键入字符和输入法事件交给它。
 pub fn Window::handle_input(
   self : Window,
   focus : FocusHandle,
   handler : InputHandler,
+  set_selection? : ((Int32, Int32)) -> Unit,
 ) -> Unit {
   if focus.is_focused(self) {
     let handler = if self.transform.is_identity() {
@@ -37,16 +45,29 @@ pub fn Window::handle_input(
         },
       }
     }
-    self.next_input_handler = Some((focus.id, handler))
+    self.next_input_handler = Some({ focus: focus.id, handler, set_selection, })
   }
 }
 
 ///|
 /// 上一帧登记的输入处理器；登记它的元素之后失去焦点时不再生效。
-fn Window::active_input_handler(self : Window) -> InputHandler? {
+pub fn Window::active_input_handler(self : Window) -> InputHandler? {
   match self.input_handler {
-    Some((id, handler)) if self.focused == Some(id) => Some(handler)
+    Some(input) if self.focused == Some(input.focus) => Some(input.handler)
     _ => None
+  }
+}
+
+///|
+/// 系统输入法移动光标或改变选区，范围为绝对 UTF-16 偏移。
+pub fn Window::dispatch_ime_selection(
+  self : Window,
+  range : (Int32, Int32),
+) -> Unit {
+  if self.input_handler is Some(input) &&
+    self.focused == Some(input.focus) &&
+    input.set_selection is Some(set_selection) {
+    self.app.update(() => set_selection(range))
   }
 }
 

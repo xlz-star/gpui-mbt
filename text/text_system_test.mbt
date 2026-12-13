@@ -236,6 +236,23 @@ test "彩色 emoji：字体在第一次遇到 emoji 时才加载，emoji 画成�
   assert_eq(scene.polychrome_sprites().length(), 1)
   assert_eq(atlas.page_count(), 1)
   assert_eq(atlas.color_page_count(), 1)
+  // 有些系统的彩色字体只有压缩位图。确认图集里确实有彩色像素，排除空白或单色遮罩。
+  let tile = scene.polychrome_sprites()[0].tile
+  let pixels = atlas.color_page_pixels(tile.page)
+  let mut has_color = false
+  for y in tile.y..<(tile.y + tile.height) {
+    for x in tile.x..<(tile.x + tile.width) {
+      let i = (y * atlas.page_size() + x) * 4
+      if pixels[i + 3] != 0 && pixels[i] != pixels[i + 2] {
+        has_color = true
+        break
+      }
+    }
+    if has_color {
+      break
+    }
+  }
+  assert_true(has_color)
   // emoji 和汉字差不多高，按设备像素光栅化
   let emoji = scene.polychrome_sprites()[0].bounds
   assert_true(emoji.height >= 30.0 && emoji.height <= 50.0)

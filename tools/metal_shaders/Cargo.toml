@@ -5,6 +5,6 @@ edition = "2021"
 publish = false
 
 [dependencies]
-naga = { version = "=29.0.1", features = ["wgsl-in", "msl-out", "hlsl-out"] }
+naga = { version = "=29.0.1", features = ["wgsl-in", "msl-out", "hlsl-out", "glsl-out"] }
 
 [workspace]

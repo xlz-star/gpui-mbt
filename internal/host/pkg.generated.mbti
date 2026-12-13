@@ -2,7 +2,13 @@
 package "xlz-star/gpui-mbt/internal/host"
 
 // Values
+pub const ANDROID : Bool = false
+
+pub const IOS : Bool = false
+
 pub const MACOS : Bool = true
+
+pub const OHOS : Bool = false
 
 pub const WINDOWS : Bool = false
 

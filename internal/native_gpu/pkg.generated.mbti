@@ -1,0 +1,29 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "xlz-star/gpui-mbt/internal/native_gpu"
+
+import {
+  "moonbitlang/core/debug",
+  "xlz-star/gpui-mbt/scene",
+}
+
+// Values
+
+// Errors
+#derive(@debug.Debug)
+pub suberror NativeError {
+  AcquireFailed
+  PresentFailed(UInt32)
+}
+
+// Types and methods
+type Renderer
+pub fn Renderer::draw(Self, @scene.Scene, @scene.Atlas, @scene.Rgba) -> Unit raise
+pub fn Renderer::new(UInt64, UInt32, UInt32) -> Self raise
+pub fn Renderer::offscreen(UInt32, UInt32) -> Self raise
+pub fn Renderer::read_pixels(Self) -> Bytes
+pub fn Renderer::release(Self) -> Unit
+pub fn Renderer::resize(Self, UInt32, UInt32) -> Unit raise
+
+// Type aliases
+
+// Traits

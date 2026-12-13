@@ -1,0 +1,140 @@
+///|
+extern "C" fn now() -> Int64 = "bench_now"
+
+///|
+extern "C" fn increment_c(value : Int32) -> Int32 = "bench_c_increment"
+
+///|
+#borrow(source)
+extern "C" fn native_length(source : @mobile.Buffer) -> Int64 = "bench_length"
+
+///|
+fn report(name : String, samples : Array[Int64]) -> Unit {
+  samples.sort()
+  let n = samples.length()
+  let p50 = samples[(n - 1) / 2]
+  let p99 = samples[(n * 99 - 1) / 100]
+  log_line("\{name} n=\{n} p50=\{p50} p99=\{p99} ns")
+}
+
+///|
+// 使用三个移动端共用的触屏视图。计时只包住 CPU 构建场景的部分。
+fn measure_ui(window : @ui.Window, app : @ui.App) -> Unit {
+  let todo = app.new_entity(@showcase.Todo::touch)
+  window.set_root(todo)
+  fn render() -> Bool {
+    window.render_root(402.0, 780.0, 3.0)
+  }
+  guard render() && !window.scene().sprites().is_empty() else {
+    abort("missing initial todo scene")
+  }
+  fn measure(name : String, prepare : () -> Unit) -> Unit {
+    let samples : Array[Int64] = Array(capacity=500)
+    for i in -24..<500 {
+      prepare()
+      let start = now()
+      let drawn = render()
+      let elapsed = now() - start
+      guard drawn else { abort("skipped frame: \{name}") }
+      if i >= 0 {
+        samples.push(elapsed)
+      }
+    }
+    report(name, samples)
+  }
+  measure("Todo refresh", () => window.refresh())
+  measure("Todo toggle", () => {
+    todo.update(app, (state, cx) => state.toggle(0, cx))
+  })
+  let input = todo.read(app).input()
+  for i in todo.read(app).items().length()..<200 {
+    input.update(app, (field, cx) => field.set_text("待办事项 \{i}", cx))
+    todo.update(app, (state, cx) => state.add(cx))
+  }
+  // 先布局并注册列表命中区。524 帧共滚动 8384 点，未到 200 行的末尾。
+  guard render() else { abort("missing long list") }
+  let scroll : @ui.MouseEvent = ScrollWheel({
+    position: { x: 200.0, y: 400.0, },
+    delta_x: 0.0,
+    delta_y: -16.0,
+    modifiers: @ui.Modifiers::none(),
+    precise: true,
+    touch_phase: Moved,
+  })
+  measure("Todo scroll 200", () => window.dispatch_mouse_event(scroll))
+}
+
+///|
+fn measure_direct() -> Unit {
+  let mut value = 0
+  let start = now()
+  for _ in 0..<1000000 {
+    value = increment_c(value)
+  }
+  let end = now()
+  guard value == 1000000 else { abort("FFI result mismatch") }
+  let source = @mobile.Buffer::from_bytes(Bytes::make(1048576, b'\x08'))
+  let mut total = 0L
+  let begin = now()
+  for _ in 0..<1000000 {
+    total += native_length(source)
+  }
+  let elapsed = now() - begin
+  guard total == 1048576000000L else { abort("buffer length mismatch") }
+  log_line("C mean=\{(end - start).to_double() / 1000000.0} ns")
+  log_line("Borrow 1 MiB buffer and read length mean=\{elapsed.to_double() / 1000000.0} ns")
+}
+
+///|
+// 无并发，每次完成后才发下一条。计时包括调度和编解码，不含结果校验。
+fn measure_roundtrip(size : Int32?, n : Int32, next : () -> Unit) -> Unit {
+  let samples : Array[Int64] = Array(capacity=n)
+  let payload = size.map(bytes => Bytes::make(bytes, b'\x08'))
+  let echo = @mobile.MethodChannel("bench")
+  fn step(index : Int32) -> Unit {
+    if index == n {
+      let name = match size {
+        None => "MethodChannel Int64"
+        Some(bytes) => "Binary \{bytes} B"
+      }
+      report(name, samples)
+      next()
+      return
+    }
+    fn complete(duration : Int64) -> Unit {
+      if index >= 0 {
+        samples.push(duration)
+      }
+      step(index + 1)
+    }
+    let t = now()
+    match payload {
+      Some(bytes) =>
+        @mobile.send_binary("echo", bytes, result => {
+          let elapsed = now() - t
+          guard result is Ok(data) && data == bytes else { abort("binary echo mismatch") }
+          complete(elapsed)
+        })
+        |> ignore
+      None =>
+        echo.invoke("echo", arguments=Int(index.to_int64()), result => {
+          let elapsed = now() - t
+          guard result is Ok(Int(x)) && x == index.to_int64() else { abort("method echo mismatch") }
+          complete(elapsed)
+        })
+        |> ignore
+    }
+  }
+  step(-20)
+}
+
+///|
+fn measure_channels(done : () -> Unit) -> Unit {
+  measure_roundtrip(None, 1000, () => {
+    measure_roundtrip(Some(8), 1000, () => {
+      measure_roundtrip(Some(4096), 500, () => {
+        measure_roundtrip(Some(1048576), 200, done)
+      })
+    })
+  })
+}

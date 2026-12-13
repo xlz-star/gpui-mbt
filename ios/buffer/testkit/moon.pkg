@@ -1,0 +1,12 @@
+import {
+  "xlz-star/gpui-mbt/ios/buffer",
+}
+
+supported_targets = "native"
+
+pkgtype(kind: "library")
+
+options(
+  "native-stub": [ "testkit.c" ],
+  link: { "native": { "stub-cc-flags": "${build.NATIVE_FLAGS}" } },
+)

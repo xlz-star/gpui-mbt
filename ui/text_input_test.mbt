@@ -501,3 +501,19 @@ test "输入框：外观可定制，背景、焦点描边、内边距、文字�
   )
   assert_eq(input.read(app).style(), style)
 }
+
+///|
+test "系统选区按 UTF-16 替换，组字期间可移动，失焦后不再接收编辑" {
+  let (app, window, input) = input_window()
+  window.dispatch_ime_commit("甲𠮷乙")
+  window.dispatch_ime_selection((1, 3))
+  window.dispatch_ime_preedit("pin", None)
+  assert_eq(input.read(app).text(), "甲pin乙")
+  window.dispatch_ime_selection((2, 2))
+  assert_eq(input.read(app).marked_range(), Some((1, 4)))
+  window.dispatch_ime_commit("拼")
+  assert_eq(input.read(app).text(), "甲拼乙")
+  window.blur()
+  window.dispatch_ime_selection((0, 3))
+  assert_eq(input.read(app).selected_range(), (2, 2))
+}

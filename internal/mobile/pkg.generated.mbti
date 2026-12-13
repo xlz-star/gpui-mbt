@@ -1,0 +1,30 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "xlz-star/gpui-mbt/internal/mobile"
+
+import {
+  "xlz-star/gpui-mbt/scene",
+  "xlz-star/gpui-mbt/ui",
+}
+
+// Values
+pub fn defer_reply(() -> Unit) -> Unit
+
+pub fn edit(String, Int32, Int32, Int32, Int32) -> Unit
+
+pub fn event(Int32, Float, Float, Float, Float) -> Unit
+
+pub fn frame(UInt64, UInt32, UInt32, Float, Int32) -> Double
+
+pub fn key(String, Int32) -> Bool
+
+pub fn start(@ui.App, (@ui.Window, @ui.App) -> Unit, @scene.Rgba) -> Unit
+
+pub fn stop() -> Unit
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

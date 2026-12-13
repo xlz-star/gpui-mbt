@@ -3,12 +3,21 @@
 /// 系统而异；平台常量由 `build.js` 生成（见 `internal/host`）。
 priv enum HostOs {
   Apple
+  Ios
+  Android
+  Ohos
   Win32
   Linux
 }
 
 ///|
-let current_os : HostOs = if @host.MACOS {
+let current_os : HostOs = if @host.IOS {
+  Ios
+} else if @host.ANDROID {
+  Android
+} else if @host.OHOS {
+  Ohos
+} else if @host.MACOS {
   Apple
 } else if @host.WINDOWS {
   Win32
@@ -20,9 +29,9 @@ let current_os : HostOs = if @host.MACOS {
 /// moon_cosmic 回退字体时按系统挑候选族名（见它的 `FallbackProfile`）。
 fn host_fallback_profile() -> @cosmic.FallbackProfile {
   match current_os {
-    Apple => MacOS
+    Apple | Ios => MacOS
     Win32 => Windows
-    Linux => Unix
+    Android | Ohos | Linux => Unix
   }
 }
 
@@ -51,16 +60,16 @@ let mac_cjk_fallbacks : Array[String] = [
 ]
 
 ///|
-/// 向 fontconfig 查询字体（Linux）。
+/// 向系统查询字体：Linux 问 fontconfig，Android 问 AFontMatcher，鸿蒙用系统字体描述符，iOS 问 CoreText。
 priv struct FontQuery {
   /// 族名或 `sans-serif`、`monospace`、`emoji` 这样的通用族；空串不限
   family : String
-  /// `zh-cn` 这样的语言标签；空串不限
+  /// 语言标签，空串不限。fontconfig 用 `zh-cn`，移动端用 `zh-Hans`。
   lang : String
-  /// CSS 字重，600 起算粗体
+  /// CSS 字重，400 为常规，700 为粗体
   weight : Int32
   italic : Bool
-  /// 要求字体里有这个码点的字形，按 fontconfig 的偏好顺序取第一个；0 表示不要求
+  /// 按这个码点选择回退字体，0 表示只查询字体族和样式
   code : Int32
 }
 
@@ -95,8 +104,51 @@ extern "C" fn find_font_ffi(
 ) -> Bytes = "gpui_text_find_font"
 
 ///|
-/// fontconfig 给出的字体文件路径；找不到、不是能加载的字体格式时为 `None`。
-fn FontQuery::resolve(self : FontQuery) -> String? {
+/// 向 CoreText 要字体数据（iOS）：读不了字体文件时，把这一个字体的各张表拼成一份
+/// 字体数据。
+#borrow(family, lang)
+extern "C" fn font_data_ffi(
+  family : Bytes,
+  lang : Bytes,
+  weight : Int32,
+  italic : Int32,
+  code : Int32,
+) -> Bytes = "gpui_text_font_data"
+
+///|
+/// 查询找到的字体。
+priv struct FoundFont {
+  /// 字体文件的路径（iOS 上字体没有文件时是 `coretext:` 加字体名）
+  path : String
+  /// 非空表示这份字体读不了文件（iOS 的应用沙盒不让读），内容是字体的指纹，要改用
+  /// `FontQuery::table_data` 取字体数据，指纹用来识别同一个字体；读得了文件时为空
+  face : String
+  /// 鸿蒙会在查询时检查 cmap，直接沿用命中字体的映射和实际族名。
+  ohos : OhosFace?
+}
+
+///|
+/// 解析原生层给的查询结果：`路径`，或者 `路径\n指纹`。
+fn FoundFont::parse(text : String) -> FoundFont {
+  match text.find("\n") {
+    Some(at) =>
+      {
+        path: text[:at].to_owned(),
+        face: text[at + 1:].to_owned(),
+        ohos: None,
+      }
+    None => { path: text, face: "", ohos: None, }
+  }
+}
+
+///|
+/// 向系统查询字体；找不到、不是能加载的字体格式时为 `None`。
+fn FontQuery::lookup(self : FontQuery) -> FoundFont? {
+  if current_os is Ohos {
+    return ohos_fonts()
+      .lookup(self)
+      .map(font => { path: font.path, face: "", ohos: Some(font), })
+  }
   let found = find_font_ffi(
     c_string(self.family),
     c_string(self.lang),
@@ -111,7 +163,28 @@ fn FontQuery::resolve(self : FontQuery) -> String? {
   if found.length() == 0 {
     return None
   }
-  Some(@utf8.decode_lossy(found))
+  Some(FoundFont::parse(@utf8.decode_lossy(found)))
+}
+
+///|
+/// 向 CoreText 要这个查询对应的字体数据，失败为 `None`。
+fn FontQuery::table_data(self : FontQuery) -> Bytes? {
+  let data = font_data_ffi(
+    c_string(self.family),
+    c_string(self.lang),
+    self.weight,
+    if self.italic {
+      1
+    } else {
+      0
+    },
+    self.code,
+  )
+  if data.length() == 0 {
+    None
+  } else {
+    Some(data)
+  }
 }
 
 ///|
@@ -119,7 +192,7 @@ fn FontQuery::resolve(self : FontQuery) -> String? {
 priv enum FontSource {
   /// 候选路径，取第一个存在的
   Files(Array[String])
-  /// 加载时才向 fontconfig 查询（Linux），启动时不为用不到的字体付出查询的代价
+  /// 加载时才向系统查询，启动时不为用不到的字体付出查询的代价
   Query(FontQuery)
 }
 
@@ -134,7 +207,11 @@ fn FontSource::resolve(self : FontSource) -> String? {
       }
       None
     }
-    Query(query) => query.resolve()
+    Query(query) =>
+      match query.lookup() {
+        Some(found) => Some(found.path)
+        None => None
+      }
   }
 }
 
@@ -441,13 +518,52 @@ fn TextSystem::load_font_file(self : TextSystem, path : String) -> Bool {
 }
 
 ///|
-/// 加载 `source` 指的字体。成功时返回新增的第一个字体的族名；没找到、已经加载过
-/// 或者读不出字体时返回 `None`。
+/// 加载查询找到的字体。能读文件就整个文件加载（TTC 里的各个字体一起进来）；读不了
+/// 文件（iOS 的应用沙盒不让读系统字体目录）时，改让 CoreText 把这一个字体的各张表
+/// 拼成字体数据，同一个字体（常规体、粗体是同一份可变字体）按指纹只加载一次。
+fn TextSystem::load_found_font(
+  self : TextSystem,
+  query : FontQuery,
+  found : FoundFont,
+) -> Bool {
+  if self.loaded_files.get(found.path) is Some(_) {
+    return false
+  }
+  if found.ohos is Some(font) {
+    self.load_font(font.charmap.data)
+    self.loaded_files.set(found.path, true)
+    return true
+  }
+  if found.face.is_empty() {
+    return self.load_font_file(found.path)
+  }
+  let key = found.path + "#" + found.face
+  if self.loaded_files.get(key) is Some(_) {
+    return false
+  }
+  guard query.table_data() is Some(data) else { return false }
+  self.load_font(data)
+  self.loaded_files.set(key, true)
+  true
+}
+
+///|
+/// 加载 `source` 指的字体。成功时返回匹配的族名，只有路径时取文件里第一个族名；
+/// 没找到、已经加载过或者读不出字体时返回 `None`。
 fn TextSystem::load_source(self : TextSystem, source : FontSource) -> String? {
-  guard source.resolve() is Some(path) else { return None }
   let before = self.font_count()
-  guard self.load_font_file(path) && self.font_count() > before else {
-    return None
+  let mut matched = None
+  let loaded = match source {
+    Files(_) => source.resolve() is Some(path) && self.load_font_file(path)
+    Query(query) => {
+      guard query.lookup() is Some(found) else { return None }
+      matched = found.ohos
+      self.load_found_font(query, found)
+    }
+  }
+  guard loaded && self.font_count() > before else { return None }
+  if matched is Some(font) && !font.family.is_empty() {
+    return Some(font.family)
   }
   Some(self.font_system.fonts()[before].family_name())
 }
@@ -461,17 +577,25 @@ fn TextSystem::load_source(self : TextSystem, source : FontSource) -> String? {
 ///   UI Symbol（符号），各自的粗体一并加载。
 /// - Linux：fontconfig 里的 `sans-serif`（拉丁文字）、`monospace`（等宽）和中文
 ///   字体，各自的粗体一并加载；默认字体已经有汉字时不再另加中文字体。
+/// - Android：AFontMatcher 按族名和样式匹配系统无衬线、等宽字体，用简体中文的
+///   语言标签匹配汉字。可变字体的各个字重共用一份文件。
+/// - 鸿蒙：从系统字体描述符中选择 HarmonyOS Sans、等宽字体和简体中文字体。
+///   按文件加载可变字体与 TTC，码点覆盖以排版器实际读取的字符映射为准。
+/// - iOS：CoreText 给出的系统 UI 字体（SF）、等宽字体（Menlo）和中文字体（苹方），
+///   不猜路径，系统说在哪就读哪；应用沙盒读不了文件时，改让 CoreText 交出字体的
+///   各张表。系统 UI 字体是可变字体，常规体和粗体是同一份。苹方的轮廓是 Apple
+///   的 `hvgl`，moon_skrifa 画不了，字形改由 CoreText 光栅化，见 `coretext_tile`。
 ///
 /// 加到 UI 字体时把它设为默认字体。斜体和 emoji 等回退字体只记下来源，第一次
 /// 用到时再加载（不计入返回值）：macOS 还有希伯来文和阿拉伯文，Windows 还有
-/// 韩文、泰文和印度系文字，Linux 上其他文字的字体在文本里出现已加载字体没有
-/// 的字符时问 fontconfig 要。macOS 的字体文件都是映射进来的，只有读到的部分
-/// 才占内存。
+/// 韩文、泰文和印度系文字。遇到已加载字体没有的字符时，Linux 和移动端
+/// 向系统查询回退字体。能读取的字体文件优先采用内存映射。
 pub fn TextSystem::load_system_fonts(self : TextSystem) -> Int32 {
   match current_os {
     Apple => self.load_mac_fonts()
+    Ios | Android | Ohos => self.load_query_fonts("zh-Hans")
     Win32 => self.load_windows_fonts()
-    Linux => self.load_linux_fonts()
+    Linux => self.load_query_fonts("zh-cn")
   }
 }
 
@@ -567,26 +691,39 @@ fn TextSystem::load_windows_fonts(self : TextSystem) -> Int32 {
 let han_probe : Int32 = 0x4E2D
 
 ///|
-fn TextSystem::load_linux_fonts(self : TextSystem) -> Int32 {
+/// 向系统查询并加载字体：UI 字体、等宽字体各自的常规体和粗体，默认字体没有
+/// 汉字时再加中文字体。`cjk_lang` 是中文字体查询用的语言标签。iOS 的系统 UI 字体
+/// 带 `trak` 表（UIKit 和 CoreText 按字号加字距），照 macOS 的做法读出来交给塑形。
+fn TextSystem::load_query_fonts(self : TextSystem, cjk_lang : String) -> Int32 {
   self.fallback_probed = Some(@hashmap.HashMap([]))
   let mut loaded = 0
   let sans = FontQuery::new("sans-serif")
+  let before = self.font_count()
   if self.load_source(Query(sans)) is Some(family) {
     loaded += 1
     self.default_family = Name(family)
+    if current_os is Ios {
+      self.tracking = Tracking::parse(
+        self.font_system.fonts()[before].source_data(),
+      )
+    }
   }
   if self.load_source(Query({ ..sans, weight: 700, })) is Some(_) {
     loaded += 1
   }
   let mono = FontQuery::new("monospace")
-  if self.load_source(Query(mono)) is Some(_) {
+  if self.load_source(Query(mono)) is Some(family) {
+    // 鸿蒙的可变 Noto Sans Mono 没有设置 post.isFixedPitch，按实际族名选它。
+    if current_os is Ohos {
+      self.mono_family = Name(family)
+    }
     loaded += 1
   }
   if self.load_source(Query({ ..mono, weight: 700, })) is Some(_) {
     loaded += 1
   }
   if !self.has_glyph(han_probe) {
-    let cjk = FontQuery::new("sans-serif", lang="zh-cn", code=han_probe)
+    let cjk = FontQuery::new("sans-serif", lang=cjk_lang, code=han_probe)
     if self.load_source(Query(cjk)) is Some(_) {
       loaded += 1
     }
@@ -597,12 +734,29 @@ fn TextSystem::load_linux_fonts(self : TextSystem) -> Int32 {
   self.pending_italic.push(Query({ ..sans, italic: true, }))
   self.pending_italic.push(Query({ ..sans, italic: true, weight: 700, }))
   self.pending_italic.push(Query({ ..mono, italic: true, }))
+  if current_os is Ohos {
+    self.pending_italic.push(Query({ ..mono, italic: true, weight: 700, }))
+    // HMOS Color Emoji Flags 独立于常规表情，区域指示符也可能有单色字形。
+    self.pending_fonts.push({
+      source: Query(FontQuery::new("emoji", code=0x1F1E6)),
+      covers: is_regional_indicator,
+      force: true,
+    })
+  }
   self.pending_fonts.push({
     source: Query(FontQuery::new("emoji", code=0x1F600)),
-    covers: is_color_emoji,
+    covers: code => {
+      is_color_emoji(code) &&
+      !(current_os is Ohos && is_regional_indicator(code))
+    },
     force: true,
   })
   loaded
+}
+
+///|
+fn is_regional_indicator(code : Int32) -> Bool {
+  code >= 0x1F1E6 && code <= 0x1F1FF
 }
 
 ///|
@@ -634,9 +788,9 @@ fn fallback_block(code : Int32) -> Int32 {
 }
 
 ///|
-/// Linux：文本里有已加载的字体都没有字形的字符时，问 fontconfig 要一份有它的字体
-/// （按 fontconfig 的偏好顺序）。同一个查询单位（见 `fallback_block`）只问一次，
-/// 不管有没有找到；`start` 之前都是 ASCII。
+/// Linux 和移动端：文本里有已加载的字体都没有字形的字符时，向系统查询回退字体。
+/// 鸿蒙在本地查询缓存的字符映射，同一段里的不同码点可由不同字体负责；其他系统
+/// 每个查询单位（见 `fallback_block`）只调用一次系统匹配器。`start` 之前都是 ASCII。
 fn TextSystem::load_fallback_fonts(
   self : TextSystem,
   text : String,
@@ -648,11 +802,21 @@ fn TextSystem::load_fallback_fonts(
     if !needs_fallback_font(code) {
       continue
     }
-    let block = fallback_block(code)
+    let block = if current_os is Ohos { code } else { fallback_block(code) }
     if probed.contains(block) || self.has_glyph(code) {
       continue
     }
     probed.set(block, true)
-    self.load_source(Query(FontQuery::new("sans-serif", code~))) |> ignore
+    let family = if current_os is Ohos && is_color_emoji(code) {
+      "emoji"
+    } else {
+      "sans-serif"
+    }
+    let query = FontQuery::new(family, code~)
+    if self.load_source(Query(query)) is Some(_) &&
+      (current_os is Android || current_os is Ohos) {
+      // 部分系统把同一文字的常规体和粗体分成两个文件。
+      self.load_source(Query({ ..query, weight: 700, })) |> ignore
+    }
   }
 }

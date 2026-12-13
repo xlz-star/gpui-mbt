@@ -1,10 +1,7 @@
 ///|
-extern "C" fn native_read(ctx : @wgpu_c.OpaquePtr) -> Bytes = "gpui_native_read"
-
-///|
 test "原生渲染与 wgpu 一致：多批次、图集同版换页、图片移除和零尺寸恢复" {
   guard @host.MACOS || @host.WINDOWS else { return }
-  let renderer = NativeRenderer::create(0UL, 32U, 16U)
+  let renderer = @native_gpu.Renderer::offscreen(32U, 16U)
   defer renderer.release()
   let bg = @scene.rgb(0x102030U)
   let scene = @scene.Scene::new()
@@ -12,7 +9,7 @@ test "原生渲染与 wgpu 一致：多批次、图集同版换页、图片移�
   let blue = @scene.rgb(0x0000ffU)
   let check = (atlas : @scene.Atlas, width : UInt32) => {
     renderer.draw(scene, atlas, bg)
-    let actual = native_read(renderer.ctx)
+    let actual = renderer.read_pixels()
     let expected = render_offscreen(scene, atlas, bg, width, 16U)
     assert_eq(actual.length(), expected.length())
     for i in 0..<expected.length() {
@@ -86,7 +83,7 @@ test "原生渲染与 wgpu 一致：多批次、图集同版换页、图片移�
 ///|
 test "原生渲染跨批次使用正确的起始实例，下一帧从零重新绘制" {
   guard @host.MACOS || @host.WINDOWS else { return }
-  let renderer = NativeRenderer::create(0UL, 8U, 4U)
+  let renderer = @native_gpu.Renderer::offscreen(8U, 4U)
   defer renderer.release()
   let scene = @scene.Scene::new()
   let atlas = @scene.Atlas::new(page_size=16)
@@ -108,7 +105,7 @@ test "原生渲染跨批次使用正确的起始实例，下一帧从零重新�
     @scene.Quad::new(right, background=Solid(@scene.rgb(0x00ff00U))),
   )
   renderer.draw(scene, atlas, bg)
-  let first = native_read(renderer.ctx)
+  let first = renderer.read_pixels()
   assert_eq(first[0:4], b"\xFF\x00\x00\xFF"[:])
   assert_eq(first[16:20], b"\x00\xFF\x00\xFF"[:])
   scene.clear()
@@ -116,7 +113,7 @@ test "原生渲染跨批次使用正确的起始实例，下一帧从零重新�
     @scene.Quad::new(left, background=Solid(@scene.rgb(0x0000ffU))),
   )
   renderer.draw(scene, atlas, bg)
-  let next = native_read(renderer.ctx)
+  let next = renderer.read_pixels()
   assert_eq(next[0:4], b"\x00\x00\xFF\xFF"[:])
   assert_eq(next[16:20], b"\x00\x00\x00\xFF"[:])
 }

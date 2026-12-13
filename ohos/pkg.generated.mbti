@@ -1,0 +1,37 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "xlz-star/gpui-mbt/ohos"
+
+import {
+  "xlz-star/gpui-mbt/channel",
+  "xlz-star/gpui-mbt/ios/buffer",
+  "xlz-star/gpui-mbt/scene",
+  "xlz-star/gpui-mbt/ui",
+}
+
+// Values
+pub fn run(@ui.App, (@ui.Window, @ui.App) -> Unit, background? : @scene.Rgba) -> Unit
+
+pub fn send_binary(String, Bytes, (Result[Bytes, @channel.ChannelError]) -> Unit) -> @channel.ChannelTask
+
+pub fn set_binary_handler(String, ((Bytes) -> Result[Bytes, @channel.ChannelError])?) -> Unit
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+pub using @buffer {type Buffer}
+
+pub using @channel {type ChannelError}
+
+pub using @channel {type ChannelTask}
+
+pub using @channel {type EventChannel}
+
+pub using @channel {type MessageChannel}
+
+pub using @channel {type MethodChannel}
+
+pub using @channel {type Value}
+
+// Traits

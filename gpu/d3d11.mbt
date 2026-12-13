@@ -3,7 +3,7 @@
 #cfg(platform="windows")
 struct Renderer {
   _window_handle : @windowing.WindowHandle
-  native : NativeRenderer
+  native : @native_gpu.Renderer
 }
 
 ///|
@@ -22,7 +22,7 @@ pub fn[W : @windowing.HasWindowHandle + @windowing.HasDisplayHandle] Renderer::n
   }
   {
     _window_handle: window_handle,
-    native: NativeRenderer::create(handle.hwnd(), width, height),
+    native: @native_gpu.Renderer::new(handle.hwnd(), width, height),
   }
 }
 
@@ -50,7 +50,7 @@ pub fn Renderer::draw(
   atlas : @scene.Atlas,
   background : @scene.Rgba,
 ) -> Unit raise {
-  self.native.draw(scene, atlas, background)
+  draw_native(self.native, scene, atlas, background)
 }
 
 ///|
