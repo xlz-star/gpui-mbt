@@ -392,7 +392,7 @@ version = "0.1.0"
 preferred_target = "native"
 
 import {
-  "xlz-star/gpui-mbt@0.4.0",
+  "xlz-star/gpui-mbt@0.4.1",
 }
 ```
 
@@ -671,8 +671,8 @@ fn member_card(
 | 尺寸 | `w`、`h`、`size`、`w_full`、`h_full`、`size_full`、`w_relative` / `h_relative`（父元素的比例），`min_w`、`min_h`、`max_w`、`max_h` |
 | 间距 | `p`、`px`、`py`、`pt`、`pr`、`pb`、`pl`，`m`、`mx`、`my`、`mt`、`mb`、`ml_auto`、`mx_auto`，`gap`、`gap_x`、`gap_y` |
 | 定位 | `absolute()` 加上 `top`、`right`、`bottom`、`left`、`left_relative` / `right_relative`、`top_full` / `bottom_full`，相对父元素定位 |
-| 外观 | `bg`，`border`、`border_t` / `border_r` / `border_b` / `border_l`，`border_color`，`rounded`、`corner_radii`（超过短边一半时按一半画，给很大的值得到胶囊或正圆），`shadow_sm` / `shadow_md` / `shadow_lg`、`shadow`，`opacity` |
-| 文字（子元素继承） | `text_size`、`text_color`、`font_weight`、`font_family`、`line_height`、`italic`、`underline`、`line_through`、`truncate` |
+| 外观 | `bg`，`backdrop_blur`，`border`、`border_t` / `border_r` / `border_b` / `border_l`，`border_color`，`rounded`、`corner_radii`（超过短边一半时按一半画，给很大的值得到胶囊或正圆），`shadow_sm` / `shadow_md` / `shadow_lg`、`shadow`，`opacity` |
+| 文字（子元素继承） | `text_size`、`text_color`、`font_weight`、`font_family`、`line_height`、`letter_spacing`、`italic`、`underline`、`line_through`、`truncate` |
 | 溢出 | `overflow_hidden`、`overflow_y_scroll(scroll)` |
 | 交互状态 | `hover`、`active`、`focus`、`drag_over`：可以改 `bg`、`border_color` 和 `text_color`（文字颜色传给里面没自己设颜色的文字和图标）；`group(名字)` 加 `group_hover` / `group_active`，鼠标在组里任何位置都算；`on_hover` 在鼠标进出时回调 |
 | 光标 | `cursor_pointer`、`cursor(...)` |
@@ -680,6 +680,8 @@ fn member_card(
 几个容易踩的地方：
 
 - **边框颜色默认透明。** 只写 `border(1.0)` 什么也画不出来，要同时写 `border_color`。
+- **背景模糊需要透出底色。** 例如 `@ui.div().rounded(30.0).backdrop_blur(22.0).bg(@scene.rgba(0xffffffb3U))`。模糊从当前帧已画出的内容取样，结果只写入圆角和祖先裁剪的交集，之后再画填充、边框和子元素。若还要裁剪子元素，加上 `overflow_hidden()`。
+- `backdrop_blur(sigma)` 和 `shadow(..., blur=sigma)` 都使用逻辑像素表示的高斯标准差。前者传非正值时关闭。迁移 Flutter 的 `ImageFilter.blur` 可直接使用 sigma，`BoxShadow.blurRadius` 的正值需先换算成 `radius * 0.57735 + 0.5`。
 - **flex 子项的最小尺寸默认是内容的尺寸。** 想让中间一列能缩窄、让文字截短，或者让一个子项在内部滚动，要给它加 `min_w(0.0)` 或 `min_h(0.0)`。
 - **文字在 flex 行里不会自己变窄。** 文字只在宽度已知或确定时折行，它的最小内容宽度就是排成一行的完整宽度。直接放在 `flex_row()` 里的文字、或者装着文字的容器，放不下时会伸到外面。想让它折行，给装它的容器加 `min_w(0.0)`（外层的 flex 子项也要能缩窄）。想截短成省略号用 `truncate()`，它带裁剪，所以能缩窄。纵向容器里的文字会被拉伸到容器宽度，照常按容器宽度折行。
 - **块级容器里的子元素会占满整行。** 按钮想按内容定宽时，把它放进 `flex_row()` 的容器里。
@@ -1294,7 +1296,7 @@ fn sparkline(values : Array[Float], color : @scene.Rgba) -> @ui.Canvas {
 
 **画布**：`@ui.canvas` 在布局给定的 `bounds` 里自己画，可以用 `window` 上的这些方法：
 
-- `paint_quad`（矩形，可带边框和圆角）、`paint_shadow`；
+- `paint_quad`（矩形，可带边框和圆角）、`paint_shadow`、`paint_backdrop_blur(bounds, sigma, corner_radii=...)`；
 - `paint_path`（填充或描边；填充色可以是纯色或渐变，渐变相对路径的包围盒）、`paint_svg`、`paint_image`；
 - `paint_text`、`paint_underline`（可以画波浪线）；
 - `with_content_mask`（裁剪）、`with_opacity`（不透明度）。
@@ -2604,7 +2606,7 @@ fn machine_prefix() -> Bytes? {
 |---|---|
 | `ui` | `App`、实体、上下文和效果队列；元素（`div`、`text`、`styled_text`、`svg`、`canvas`、`img`、`view`、`component`、`deferred`、`cached_view`、`motion_reveal`）；样式（含渐变背景、横向滚动、文字对齐和不折行）和变换、组悬停、动画（过渡、弹簧、关键帧、进出场、减少动态效果）、虚拟列表、定时器；输入事件、带类型的拖放、焦点（含 `:focus-visible`、焦点事件、焦点陷阱）、按 id 跨帧保存的状态、动作和按键绑定（上下文谓词、`NoAction`、向外传递）；弹层定位 `Positioner`；全局布局方向和逻辑样式；系统外观；`TextInput`；`Window` |
 | `kit` | 组件库：gpui-kit 的主题（配色令牌、浅色和深色、跟随系统）和组件，见[教程第 15 节](#15-组件库kit) |
-| `scene` | 几何、颜色、仿射变换、图元（矩形、阴影、单色和彩色精灵、图片）、按绘制顺序合批、字形图集和图片登记 |
+| `scene` | 几何、颜色、仿射变换、图元（矩形、阴影、背景模糊、单色和彩色精灵、图片）、按绘制顺序合批、字形图集和图片登记 |
 | `text` | 字体加载、塑形、富文本、折行、排版缓存、光标和偏移的换算、区间范围、下划线和删除线、字形光栅化 |
 | `markdown` | 可追加的 Markdown 文档（用 `moonbitstack/moonmd` 解析），渲染成元素树 |
 | `highlight` | 121 种语言的语法高亮（用 `bobzhang/codemirror-lang`），语言识别、深浅两套配色、惰性的 `Highlighter` |
@@ -2681,6 +2683,8 @@ moon info && moon fmt                               # 更新 .mbti 接口文件�
 
 - Windows 和 Linux 使用 SDL3 的文本输入和预编辑事件，候选窗由系统输入法负责。角标显示在窗口标题里。Linux 剪贴板图片使用 `image/png`，文件使用 `text/uri-list`。Windows 还支持系统位图和资源管理器复制的文件。
 - Windows 关闭 TrueType 指令微调，避免同一段中文在不同窗口中出现字形尺寸变化。仍然支持水平子像素定位。
+- `letter_spacing` 指定逻辑像素字距，支持负值。未指定时沿用字体的自动字距，设为 0 可取消自动字距。可变字体按选定的字重和光学字号绘制。
+- 窗口默认按逻辑像素取整。高密度屏幕上如需保留文字宽度、小数行高或绘制单个设备像素的分隔线，可调用 `window.set_layout_rounding(false)`，再用 `1.0 / window.scale()` 设置线高。字形横向保留四分之一像素精度，纵向按最终基线和字形偏移就近对齐到设备像素。
 - 暂不做多窗口、系统菜单栏、托盘、无障碍（AccessKit 的平台适配）、Web 后端，也不做完整的代码编辑器。
 - 后台线程只能运行 C 代码，要等 MoonBit 官方的多线程方案。
 - `vendor/` 下带着四个库的补丁版，上游发新版本时要重新比对补丁，见[内置的补丁版依赖](#内置的补丁版依赖)。

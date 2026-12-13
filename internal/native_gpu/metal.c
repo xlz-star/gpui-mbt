@@ -13,10 +13,10 @@ typedef NSView PlatformView;
 #include "moonbit.h"
 #include "metal_shaders.h"
 
-// 顺序与 WGSL 里六个 storage buffer 的绑定号一致，从 1 开始。
-enum { kFrames = 3, kKinds = 6 };
+// 顺序与 WGSL 里 storage buffer 的绑定号一致，从 1 开始。
+enum { kFrames = 3, kKinds = 7 };
 static NSString *const names[kKinds] = {
-    @"quad", @"shadow", @"sprite", @"poly_sprite", @"image", @"path_sprite"};
+    @"quad", @"shadow", @"sprite", @"poly_sprite", @"image", @"path_sprite", @"backdrop"};
 
 typedef struct {
   id<MTLCommandBuffer> pending;
@@ -33,6 +33,7 @@ typedef struct {
   PlatformView *view;
   CAMetalLayer *layer;
   id<MTLTexture> offscreen;
+  id<MTLTexture> blur[3];
   Frame frames[kFrames];
   unsigned current;
   // 仅在 begin 到 end 之间使用，自动释放池包含 drawable 和编码器。
@@ -46,6 +47,7 @@ void gpui_native_release(Renderer *r) {
   [r->layer release];
   [r->view release];
   [r->offscreen release];
+  for (int i = 0; i < 3; i++) [r->blur[i] release];
   for (int i = 0; i < kFrames; i++) {
     // 已提交的命令缓冲会自行保留 GPU 使用中的资源。
     [r->frames[i].pending release];
@@ -214,7 +216,7 @@ int32_t gpui_native_instances(Renderer *r, int32_t binding, const float *data, i
     r->pipelines[index] = pipeline(r, index);
     if (!r->pipelines[index]) return 0;
   }
-  if (binding == 5 && !r->sampler) {
+  if ((binding == 5 || binding == 7) && !r->sampler) {
     MTLSamplerDescriptor *desc = [[MTLSamplerDescriptor alloc] init];
     desc.minFilter = desc.magFilter = MTLSamplerMinMagFilterLinear;
     desc.mipFilter = MTLSamplerMipFilterLinear;
@@ -262,16 +264,42 @@ int32_t gpui_native_write(Renderer *r, id<MTLTexture> texture, int32_t level, mo
 
 void gpui_native_drop_texture(id<MTLTexture> texture) { [texture release]; }
 
-int32_t gpui_native_begin(Renderer *r, float red, float green, float blue, float alpha) {
+static BOOL prepare_attachment(Renderer *r, int i, MTLPixelFormat format, NSUInteger w, NSUInteger h) {
+  id<MTLTexture> old = r->blur[i];
+  if (i ? old.width >= w && old.height >= h : old.width == w && old.height == h) return YES;
+  MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format
+      width:w height:h mipmapped:NO];
+  desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+  desc.storageMode = MTLStorageModePrivate;
+  id<MTLTexture> next = [r->device newTextureWithDescriptor:desc];
+  if (!next) return NO;
+  [old release];
+  r->blur[i] = next;
+  return YES;
+}
+
+static void bind_frame(Renderer *r, NSUInteger width, NSUInteger height) {
+  Frame *frame = &r->frames[r->current];
+  float viewport[4] = {width, height, 0, 0};
+  [r->encoder setVertexBytes:viewport length:sizeof(viewport) atIndex:0];
+  [r->encoder setVertexBytes:frame->sizes length:sizeof(frame->sizes) atIndex:2];
+  [r->encoder setFragmentBytes:frame->sizes length:sizeof(frame->sizes) atIndex:2];
+  if (r->sampler) [r->encoder setFragmentSamplerState:r->sampler atIndex:0];
+}
+
+int32_t gpui_native_begin(Renderer *r, float red, float green, float blue, float alpha,
+                          int32_t bw, int32_t bh) {
   r->pool = [[NSAutoreleasePool alloc] init];
   r->drawable = [r->layer nextDrawable];
   id<MTLTexture> target = r->layer ? r->drawable.texture : r->offscreen;
-  if (!target) {
+  if (!target || (bw && (!prepare_attachment(r, 0, target.pixelFormat, target.width, target.height) ||
+                         !prepare_attachment(r, 1, target.pixelFormat, bw, bh) ||
+                         !prepare_attachment(r, 2, target.pixelFormat, bw, bh)))) {
     [r->pool drain];
     return 0;
   }
   MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
-  pass.colorAttachments[0].texture = target;
+  pass.colorAttachments[0].texture = bw ? r->blur[0] : target;
   pass.colorAttachments[0].loadAction = MTLLoadActionClear;
   pass.colorAttachments[0].clearColor = MTLClearColorMake(red, green, blue, alpha);
   pass.colorAttachments[0].storeAction = MTLStoreActionStore;
@@ -283,11 +311,7 @@ int32_t gpui_native_begin(Renderer *r, float red, float green, float blue, float
     return 0;
   }
   frame->pending = [commands retain];
-  float viewport[4] = {target.width, target.height, 0, 0};
-  [r->encoder setVertexBytes:viewport length:sizeof(viewport) atIndex:0];
-  [r->encoder setVertexBytes:frame->sizes length:sizeof(frame->sizes) atIndex:2];
-  [r->encoder setFragmentBytes:frame->sizes length:sizeof(frame->sizes) atIndex:2];
-  if (r->sampler) [r->encoder setFragmentSamplerState:r->sampler atIndex:0];
+  bind_frame(r, target.width, target.height);
   return 1;
 }
 
@@ -300,6 +324,19 @@ void gpui_native_draw(Renderer *r, int32_t binding, id<MTLTexture> texture, int3
   if (texture) [r->encoder setFragmentTexture:texture atIndex:0];
   [r->encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4
               instanceCount:count baseInstance:start];
+}
+
+void gpui_native_filter(Renderer *r, int32_t src, int32_t dst, int32_t w, int32_t h, int32_t index) {
+  [r->encoder endEncoding];
+  MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+  pass.colorAttachments[0].texture = dst < 0 ? (r->layer ? r->drawable.texture : r->offscreen) : r->blur[dst];
+  pass.colorAttachments[0].loadAction = dst == 0 ? MTLLoadActionLoad : MTLLoadActionClear;
+  pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
+  pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+  r->encoder = [r->frames[r->current].pending renderCommandEncoderWithDescriptor:pass];
+  [r->encoder setViewport:(MTLViewport){0, 0, w, h, 0, 1}];
+  bind_frame(r, r->blur[0].width, r->blur[0].height);
+  gpui_native_draw(r, 7, r->blur[src], index, 1);
 }
 
 uint32_t gpui_native_end(Renderer *r) {

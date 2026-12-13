@@ -73,6 +73,8 @@ extern "C" fn native_begin(
   g : Float,
   b : Float,
   a : Float,
+  blur_width : Int32,
+  blur_height : Int32,
 ) -> Bool = "gpui_native_begin"
 
 ///|
@@ -83,6 +85,16 @@ extern "C" fn native_draw(
   start : Int32,
   count : Int32,
 ) = "gpui_native_draw"
+
+///|
+extern "C" fn native_filter(
+  ctx : Context,
+  source : Int32,
+  target : Int32,
+  width : Int32,
+  height : Int32,
+  index : Int32,
+) = "gpui_native_filter"
 
 ///|
 extern "C" fn native_end(ctx : Context) -> UInt32 = "gpui_native_end"
@@ -115,6 +127,7 @@ struct Renderer {
   mut width : UInt32
   mut height : UInt32
   staging : @encode.InstanceData
+  blur : @encode.BlurPlan
   mut atlas : @scene.Atlas?
   pages : Array[NativePage]
   colors : Array[NativePage]
@@ -134,6 +147,7 @@ fn Renderer::create(
     width: 0U,
     height: 0U,
     staging: @encode.InstanceData::new(0),
+    blur: @encode.BlurPlan::new(),
     atlas: None,
     pages: [],
     colors: [],
@@ -366,6 +380,16 @@ pub fn Renderer::draw(
     scene.path_sprites(),
     @encode.encode_path_sprites,
   )
+  let blur = self.blur
+  blur.prepare(scene.backdrops(), self.width, self.height)
+  if !blur.passes.is_empty() {
+    self.upload_instances(
+      7,
+      @encode.BACKDROP_STRIDE,
+      blur.passes[:],
+      @encode.encode_backdrops,
+    )
+  }
   if !(self.atlas is Some(prev) && physical_equal(prev, atlas)) {
     self.clear_textures()
     self.atlas = Some(atlas)
@@ -379,6 +403,8 @@ pub fn Renderer::draw(
     background.g,
     background.b,
     background.a,
+    blur.width,
+    blur.height,
   ) else {
     raise AcquireFailed
   }
@@ -387,6 +413,11 @@ pub fn Renderer::draw(
     match kind {
       Quad => native_draw(ctx, 1, none, start, count)
       Shadow => native_draw(ctx, 2, none, start, count)
+      BackdropBlur =>
+        for i in blur.offsets[start]..<blur.offsets[start + count] {
+          let p = blur.passes[i]
+          native_filter(ctx, p.source, p.target, p.width, p.height, i)
+        }
       MonochromeSprite(page) =>
         native_draw(ctx, 3, self.pages[page].texture, start, count)
       PolychromeSprite(page) =>
@@ -399,6 +430,16 @@ pub fn Renderer::draw(
         native_draw(ctx, 6, self.pages[page].texture, start, count)
     }
   })
+  if blur.passes.last() is Some(p) {
+    native_filter(
+      ctx,
+      p.source,
+      p.target,
+      p.width,
+      p.height,
+      blur.passes.length() - 1,
+    )
+  }
   let status = native_end(ctx)
   guard status == 0U else { raise PresentFailed(status) }
 }

@@ -103,6 +103,99 @@ fn assert_same_as_fresh(
 }
 
 ///|
+test "保留布局树：切换取整模式时更新小数行高和单像素分隔线" {
+  let window = @ui.Window::new(fonts())
+  let scale = 2.625F
+  let render = () => {
+    window.draw(
+      @ui.div()
+      .flex_col()
+      .line_height(19.25)
+      .child(block(1).child("一行"))
+      .child(block(2).h(1.0 / scale))
+      .child(block(3).child(@ui.styled_text("下一行")))
+      .into_any(),
+      200.0,
+      100.0,
+      scale,
+    )
+  }
+  render()
+  assert_eq(bounds_of(window, tag(1)).height, 20.0 * scale)
+  window.set_layout_rounding(false)
+  for _ in 0..<2 {
+    render()
+    assert_eq(bounds_of(window, tag(1)).height, 19.25 * scale)
+    assert_true((bounds_of(window, tag(2)).height - 1.0).abs() < 0.001)
+    assert_eq(bounds_of(window, tag(3)).height, 19.25 * scale)
+  }
+  window.set_layout_rounding(true)
+  render()
+  assert_eq(bounds_of(window, tag(3)).height, 20.0 * scale)
+}
+
+///|
+test "保留布局树：只改变继承的字距也要更新普通文字和富文本宽度" {
+  let window = @ui.Window::new(fonts())
+  let render = (spacing : Float) => {
+    window.draw(
+      @ui.div()
+      .flex_row()
+      .letter_spacing(spacing)
+      .child(block(1).child("ABCD"))
+      .child(block(2).child(@ui.styled_text("ABCD")))
+      .into_any(),
+      400.0,
+      100.0,
+      1.0,
+    )
+    (bounds_of(window, tag(1)).width, bounds_of(window, tag(2)).width)
+  }
+  let (plain, styled) = render(0.0)
+  assert_eq(render(2.0), (plain + 8.0, styled + 8.0))
+  assert_eq(render(0.0), (plain, styled))
+}
+
+///|
+test "关闭取整时混排标签的宽度不逐项进位，重新启用时恢复默认" {
+  let window = @ui.Window::new(fonts())
+  let style = {
+    ..@ui.default_text.style,
+    letter_spacing: Some(-0.41),
+    line_height: 24.6,
+  }
+  let label = "设备 DNS 12"
+  let layout = window.text_system().layout(label, style)
+  for rounded in [true, false, false, true] {
+    window.set_layout_rounding(rounded)
+    let row = @ui.div()
+      .flex_row()
+      .items_start()
+      .letter_spacing(-0.41)
+      .line_height(24.6)
+    for i in 0..<8 {
+      let cell = block(i.reinterpret_as_uint())
+      if i % 2 == 0 {
+        cell.child(label) |> ignore
+      } else {
+        cell.child(@ui.styled_text(label)) |> ignore
+      }
+      row.child(cell) |> ignore
+    }
+    window.draw(row.into_any(), 1600.0, 100.0, 3.0)
+    let last = bounds_of(window, tag(7))
+    let w = if rounded { layout.width().ceil() } else { layout.width() }
+    assert_true(
+      (last.right() - w * 8.0 * 3.0).abs() < 0.002,
+      msg="\{last.right()} vs \{w * 24.0}",
+    )
+    assert_true(
+      (last.height - (if rounded { 25.0F } else { 24.6F }) * 3.0).abs() < 0.001,
+    )
+  }
+}
+
+///|
 test "保留布局树：连续几帧结构变化后，布局和新窗口一致" {
   let window = @ui.Window::new(fonts())
   for n in [0, 1, 2, 3, 4, 2, 0, 1] {

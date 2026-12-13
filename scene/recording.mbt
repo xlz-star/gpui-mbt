@@ -5,6 +5,7 @@
 struct SceneMark {
   quads : Int32
   shadows : Int32
+  backdrops : Int32
   sprites : Int32
   path_sprites : Int32
   polychrome_sprites : Int32
@@ -20,6 +21,7 @@ pub fn Scene::mark(self : Scene) -> SceneMark {
   {
     quads: self.quads.length(),
     shadows: self.shadows.length(),
+    backdrops: self.backdrops.length(),
     sprites: self.sprites.length(),
     path_sprites: self.path_sprites.length(),
     polychrome_sprites: self.polychrome_sprites.length(),
@@ -37,6 +39,7 @@ pub fn Scene::mark(self : Scene) -> SceneMark {
 struct SceneRecording {
   quads : Array[Quad]
   shadows : Array[Shadow]
+  backdrops : Array[BackdropBlur]
   sprites : Array[MonochromeSprite]
   path_sprites : Array[PathSprite]
   polychrome_sprites : Array[PolychromeSprite]
@@ -63,6 +66,7 @@ pub fn Scene::record_since(self : Scene, mark : SceneMark) -> SceneRecording {
   {
     quads: self.quads[mark.quads:].to_owned(),
     shadows: self.shadows[mark.shadows:].to_owned(),
+    backdrops: self.backdrops[mark.backdrops:].to_owned(),
     sprites: self.sprites[mark.sprites:].to_owned(),
     path_sprites: self.path_sprites[mark.path_sprites:].to_owned(),
     polychrome_sprites: self.polychrome_sprites[mark.polychrome_sprites:].to_owned(),
@@ -78,6 +82,7 @@ pub fn Scene::record_since(self : Scene, mark : SceneMark) -> SceneRecording {
 pub fn Scene::replay(self : Scene, recording : SceneRecording) -> Unit {
   let mut quad = 0
   let mut shadow = 0
+  let mut backdrop = 0
   let mut sprite = 0
   let mut path = 0
   let mut polychrome = 0
@@ -98,6 +103,13 @@ pub fn Scene::replay(self : Scene, recording : SceneRecording) -> Unit {
           self.shadows.push(recording.shadows[i])
         }
         shadow += n
+      }
+      BackdropBlur => {
+        self.push_run(kind, self.backdrops.length(), n)
+        for i in backdrop..<(backdrop + n) {
+          self.backdrops.push(recording.backdrops[i])
+        }
+        backdrop += n
       }
       MonochromeSprite(_) => {
         self.push_run(kind, self.sprites.length(), n)

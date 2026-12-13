@@ -112,12 +112,30 @@ let shaders_wgsl : String =
   #|  clip_radii: vec4<f32>,
   #|}
   #|
+  #|struct Backdrop {
+  #|  region: vec4<f32>,
+  #|  // xy 是有效源区域的右下角，zw 是卷积方向
+  #|  limits: vec4<f32>,
+  #|  // x 是缩小后的 sigma，y 是合成不透明度（负值表示中间步骤或呈现）
+  #|  // z 为 1 时把完整帧逐像素呈现到同尺寸的目标
+  #|  params: vec4<f32>,
+  #|  bounds: vec4<f32>,
+  #|  corner_radii: vec4<f32>,
+  #|  content_mask: vec4<f32>,
+  #|  mask_radii: vec4<f32>,
+  #|  transform: vec4<f32>,
+  #|  translation: vec4<f32>,
+  #|  clip: vec4<f32>,
+  #|  clip_radii: vec4<f32>,
+  #|}
+  #|
   #|@group(0) @binding(1) var<storage, read> b_quads: array<Quad>;
   #|@group(0) @binding(2) var<storage, read> b_shadows: array<Shadow>;
   #|@group(0) @binding(3) var<storage, read> b_sprites: array<Sprite>;
   #|@group(0) @binding(4) var<storage, read> b_poly_sprites: array<PolySprite>;
   #|@group(0) @binding(5) var<storage, read> b_images: array<ImageSprite>;
   #|@group(0) @binding(6) var<storage, read> b_path_sprites: array<PathSprite>;
+  #|@group(0) @binding(7) var<storage, read> b_backdrops: array<Backdrop>;
   #|
   #|// 精灵的图集页：单色精灵用单通道覆盖率纹理，彩色精灵用 RGBA 纹理（sRGB 编码、
   #|// 非预乘）。精灵与纹素 1:1 对齐，用 textureLoad 直接取值；有变换时双线性采样。
@@ -336,8 +354,9 @@ let shaders_wgsl : String =
   #|fn vs_quad(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) instance_id: u32) -> QuadVarying {
   #|  let unit = unit_vertex(vertex_id);
   #|  let quad = b_quads[instance_id];
-  #|  // 有变换时外扩 1 个局部像素：变换后边缘的抗锯齿带要落在光栅化范围里
-  #|  let margin = edge_margin(quad.transform, quad.translation);
+  #|  // 圆角和边框的覆盖率在几何边界外还有半像素。普通直角填充保留像素中心规则。
+  #|  let has_edge = any(quad.corner_radii > vec4<f32>(0.0)) || any(quad.border_widths > vec4<f32>(0.0));
+  #|  let margin = max(edge_margin(quad.transform, quad.translation), select(0.0, 0.5, has_edge));
   #|  let bounds = vec4<f32>(quad.bounds.xy - vec2<f32>(margin), quad.bounds.zw + vec2<f32>(2.0 * margin));
   #|  let local = bounds.xy + unit * bounds.zw;
   #|  let kind = u32(quad.gradient.w);
@@ -409,10 +428,7 @@ let shaders_wgsl : String =
   #|  @location(1) local: vec2<f32>,
   #|}
   #|
-  #|fn gaussian(x: f32, sigma: f32) -> f32 {
-  #|  return exp(-(x * x) / (2.0 * sigma * sigma)) / (sqrt(2.0 * PI) * sigma);
-  #|}
-  #|
+  #|// 阴影在直边处用高斯累积分布精确积分，圆角处再细分。
   #|// 误差函数的多项式近似。
   #|fn erf(v: vec2<f32>) -> vec2<f32> {
   #|  let s = sign(v);
@@ -423,11 +439,17 @@ let shaders_wgsl : String =
   #|}
   #|
   #|// 圆角矩形在第 y 行沿 x 方向的高斯模糊积分。
-  #|fn blur_along_x(x: f32, y: f32, sigma: f32, corner: f32, half_size: vec2<f32>) -> f32 {
-  #|  let delta = min(half_size.y - corner - abs(y), 0.0);
-  #|  let curved = half_size.x - corner + sqrt(max(0.0, corner * corner - delta * delta));
-  #|  let integral = 0.5 + 0.5 * erf((x + vec2<f32>(-curved, curved)) * (sqrt(0.5) / sigma));
-  #|  return integral.y - integral.x;
+  #|fn inset_at_y(y: f32, half_height: f32, radius: f32) -> f32 {
+  #|  let delta = max(abs(y) - (half_height - radius), 0.0);
+  #|  return radius - sqrt(max(0.0, radius * radius - delta * delta));
+  #|}
+  #|
+  #|fn blur_along_x(x: f32, y: f32, k: f32, radii: vec4<f32>, half_size: vec2<f32>) -> f32 {
+  #|  let corners = select(radii.xy, radii.wz, y >= 0.0);
+  #|  let left = inset_at_y(y, half_size.y, corners.x) - half_size.x;
+  #|  let right = half_size.x - inset_at_y(y, half_size.y, corners.y);
+  #|  let integral = erf((vec2<f32>(left, right) - vec2<f32>(x)) * k);
+  #|  return 0.5 * (integral.y - integral.x);
   #|}
   #|
   #|@vertex
@@ -435,7 +457,7 @@ let shaders_wgsl : String =
   #|  let unit = unit_vertex(vertex_id);
   #|  let shadow = b_shadows[instance_id];
   #|  // 模糊在 3 sigma 外可以忽略，绘制范围向外扩 3 sigma；有变换时再多扩 1 个像素
-  #|  let margin = 3.0 * shadow.params.x + edge_margin(shadow.transform, shadow.translation);
+  #|  let margin = max(0.5, 3.0 * shadow.params.x) + edge_margin(shadow.transform, shadow.translation);
   #|  let bounds = vec4<f32>(shadow.bounds.xy - vec2<f32>(margin), shadow.bounds.zw + vec2<f32>(2.0 * margin));
   #|  let local = bounds.xy + unit * bounds.zw;
   #|  var out: ShadowVarying;
@@ -459,7 +481,6 @@ let shaders_wgsl : String =
   #|  let half_size = shadow.bounds.zw * 0.5;
   #|  let center = shadow.bounds.xy + half_size;
   #|  let center_to_point = point - center;
-  #|  let corner_radius = pick_corner_radius(center_to_point, shadow.corner_radii);
   #|
   #|  // 不模糊时退化为实心圆角矩形。
   #|  if (sigma <= 0.0) {
@@ -467,18 +488,22 @@ let shaders_wgsl : String =
   #|    return shadow.color * vec4<f32>(1.0, 1.0, 1.0, saturate(0.5 - distance * aa) * mask);
   #|  }
   #|
-  #|  // 只在信号非零的范围内沿 y 取 4 个样本做数值积分。
+  #|  let k = sqrt(0.5) / sigma;
   #|  let low = center_to_point.y - half_size.y;
   #|  let high = center_to_point.y + half_size.y;
   #|  let start = clamp(-3.0 * sigma, low, high);
   #|  let end = clamp(3.0 * sigma, low, high);
-  #|  let step = (end - start) / 4.0;
-  #|  var y = start + step * 0.5;
+  #|  let r = shadow.corner_radii;
+  #|  let straight = center_to_point.y - end >= max(r.x, r.y) - half_size.y
+  #|              && center_to_point.y - start <= half_size.y - max(r.z, r.w);
+  #|  let n = select(8, 1, straight);
+  #|  let step = (end - start) / f32(n);
   #|  var alpha = 0.0;
-  #|  for (var i = 0; i < 4; i += 1) {
-  #|    let blur = blur_along_x(center_to_point.x, center_to_point.y - y, sigma, corner_radius, half_size);
-  #|    alpha += blur * gaussian(y, sigma) * step;
-  #|    y += step;
+  #|  for (var i = 0; i < n; i += 1) {
+  #|    let y = start + step * f32(i);
+  #|    let weight = erf(vec2<f32>(y, y + step) * k);
+  #|    let blur = blur_along_x(center_to_point.x, center_to_point.y - y - step * 0.5, k, r, half_size);
+  #|    alpha += blur * 0.5 * (weight.y - weight.x);
   #|  }
   #|  return shadow.color * vec4<f32>(1.0, 1.0, 1.0, alpha * mask);
   #|}
@@ -659,4 +684,80 @@ let shaders_wgsl : String =
   #|  }
   #|  // 纹理是预乘的，混合方式按非预乘设置：还原颜色再输出
   #|  return vec4<f32>(color.rgb / color.a, color.a * mask * image.params.x);
+  #|}
+  #|
+  #|// ---- Backdrop ----
+  #|const FLIP_BACKDROP: bool = false;
+  #|
+  #|struct BackdropVarying {
+  #|  @builtin(position) position: vec4<f32>,
+  #|  @location(0) @interpolate(flat) id: u32,
+  #|  @location(1) texel: vec2<f32>,
+  #|  @location(2) local: vec2<f32>,
+  #|}
+  #|
+  #|@vertex
+  #|fn vs_backdrop(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) instance_id: u32) -> BackdropVarying {
+  #|  let unit = unit_vertex(vertex_id);
+  #|  let b = b_backdrops[instance_id];
+  #|  var out: BackdropVarying;
+  #|  out.id = instance_id;
+  #|  if (b.params.y < 0.0) {
+  #|    out.position = vec4<f32>(unit * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0), 0.0, 1.0);
+  #|    out.texel = b.region.xy + unit * b.region.zw;
+  #|    out.local = unit;
+  #|  } else {
+  #|    let margin = max(0.5, edge_margin(b.transform, b.translation));
+  #|    let local = b.bounds.xy + unit * b.bounds.zw + (unit * 2.0 - vec2<f32>(1.0)) * margin;
+  #|    let screen = transform_point(local, b.transform, b.translation);
+  #|    out.position = to_ndc(screen);
+  #|    out.texel = (screen - b.region.xy) * b.region.zw;
+  #|    out.local = local;
+  #|  }
+  #|  return out;
+  #|}
+  #|
+  #|fn backdrop_sample(p: vec2<f32>, limit: vec2<f32>, inv: vec2<f32>) -> vec4<f32> {
+  #|  var uv = clamp(p, vec2<f32>(0.5), limit - vec2<f32>(0.5)) * inv;
+  #|  if (FLIP_BACKDROP) { uv.y = 1.0 - uv.y; }
+  #|  return textureSampleLevel(t_atlas, s_image, uv, 0.0);
+  #|}
+  #|
+  #|@fragment
+  #|fn fs_backdrop(input: BackdropVarying) -> @location(0) vec4<f32> {
+  #|  let b = b_backdrops[input.id];
+  #|  let aa = pixels_per_local(input.local);
+  #|  if (b.params.z > 0.0) {
+  #|    // 屏幕和整帧附件的原点相同，包括 GLES。直接读纹素，避免线性采样改变字形边缘。
+  #|    let pixel = vec2<i32>(i32(input.position.x), i32(input.position.y));
+  #|    let frame = textureLoad(t_atlas, pixel, 0);
+  #|    return vec4<f32>(frame.rgb / max(frame.a, 1.0e-7), frame.a);
+  #|  }
+  #|  var alpha = 1.0;
+  #|  if (b.params.y >= 0.0) {
+  #|    let mask = coverage(input.local, b.content_mask, b.mask_radii, aa, input.position.xy, b.clip, b.clip_radii);
+  #|    alpha = b.params.y * mask * mask_coverage(input.local, b.bounds, b.corner_radii, aa);
+  #|    if (alpha <= 0.0) { return vec4<f32>(0.0); }
+  #|  }
+  #|  let inv = vec2<f32>(1.0) / vec2<f32>(textureDimensions(t_atlas, 0));
+  #|  let limit = b.limits.xy;
+  #|  var color = backdrop_sample(input.texel, limit, inv);
+  #|  let sigma = b.params.x;
+  #|  if (sigma > 0.0) {
+  #|    // 合并相邻两个权重为一次双线性采样。降采样后半径最多 12 个纹素。
+  #|    let k = -0.5 / (sigma * sigma);
+  #|    var total = 1.0;
+  #|    for (var i = 1.0; i <= ceil(3.0 * sigma); i += 2.0) {
+  #|      let pair = vec2<f32>(i, i + 1.0);
+  #|      let weight = exp(pair * pair * k);
+  #|      let sum = weight.x + weight.y;
+  #|      let delta = b.limits.zw * (i + weight.y / max(sum, 1.0e-20));
+  #|      color += sum * (backdrop_sample(input.texel - delta, limit, inv)
+  #|                    + backdrop_sample(input.texel + delta, limit, inv));
+  #|      total += 2.0 * sum;
+  #|    }
+  #|    color /= total;
+  #|  }
+  #|  // 颜色附件已预乘，管线混合时会再乘源 alpha。
+  #|  return vec4<f32>(color.rgb / max(color.a, 1.0e-7), color.a * alpha);
   #|}

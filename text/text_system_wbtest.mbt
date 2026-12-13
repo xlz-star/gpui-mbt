@@ -111,6 +111,44 @@ test "鸿蒙：同一 TTC 的不同族只加载一次，中文匹配保留实际
 }
 
 ///|
+test "Android：中文粗体回退也能生成可见字形" {
+  guard current_os is Android else { return }
+  let text = loaded_system_text()
+  for weight in [400, 600, 700, 800] {
+    let style = TextStyle::new(font_size=17.0, weight~)
+    let glyph = text.layout("中", style).lines[0].glyphs[0]
+    let key = glyph.physical((0.0, 0.0), 2.625).cache_key
+    let (_, pixels, _, _) = text.scaler
+      .rasterize(text.font_system, key)
+      .unwrap()
+    assert_true(pixels.iter().any(p => p > 0))
+  }
+}
+
+///|
+test "可变字体：同一字形的粗体轮廓比常规体覆盖更多像素" {
+  guard current_os is Apple || current_os is Ios else { return }
+  let text = loaded_system_text()
+  let ink = (weight : Int32) => {
+    let style = TextStyle::new(font_size=34.0, weight~)
+    let glyph = text.layout("A", style).lines[0].glyphs[0]
+    let key = glyph.physical((0.0, 0.0), 3.0).cache_key
+    let (_, pixels, _, _) = text.scaler
+      .rasterize(text.font_system, key)
+      .unwrap()
+    let mut total = 0
+    for pixel in pixels {
+      total += pixel.to_int()
+    }
+    total
+  }
+  let regular = ink(400)
+  let bold = ink(800)
+  assert_true(bold > regular * 5 / 4)
+  assert_eq(ink(400), regular)
+}
+
+///|
 test "小字号按 opsz 和 trak 排版：宽度与 CoreText 一致" {
   guard current_os is Apple else { return }
   let text = loaded_system_text()

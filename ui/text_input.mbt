@@ -1204,6 +1204,7 @@ impl Element for TextInputElement with fn request_layout(self, window) {
     state.content
   }
   let max_lines = state.max_lines
+  let rounding = window.layout_state.rounding
   window.request_measured_layout(
     { ..Style::new(), width: Fraction(1.0), },
     (known_width, _, available_width, _) => {
@@ -1217,7 +1218,7 @@ impl Element for TextInputElement with fn request_layout(self, window) {
       )
       let lines = layout.line_count().clamp(min=1, max=max_lines)
       (
-        wrap.unwrap_or(layout.width().ceil() + cursor_width),
+        wrap.unwrap_or(text_extent(layout.width(), rounding) + cursor_width),
         Float::from_int(lines) * style.line_height,
       )
     },

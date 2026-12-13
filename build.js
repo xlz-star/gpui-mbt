@@ -20,7 +20,7 @@ function d3d11Shaders() {
   const root = process.env.MOON_BUILD_DIR || path.join(__dirname, "_build");
   const dir = path.join(root, `dxbc-${hash.slice(0, 16)}`);
   fs.mkdirSync(dir, { recursive: true });
-  for (const kind of ["quad", "shadow", "sprite", "poly_sprite", "image", "path_sprite"]) {
+  for (const kind of ["quad", "shadow", "sprite", "poly_sprite", "image", "path_sprite", "backdrop"]) {
     for (const stage of ["vs", "ps"]) {
       const entry = `${stage === "vs" ? "vs" : "fs"}_${kind}`;
       const output = path.join(dir, `${entry}.h`);

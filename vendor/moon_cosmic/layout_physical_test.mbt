@@ -18,8 +18,10 @@ test "LayoutGlyph::physical computes CacheKey subpixel bins" {
     0, 1, 10.0F, 7, 400, 42, 1.125F, 2.75F, 0.0F, 0,
   )
   let p = g.physical((0.0F, 0.0F), 1.0F)
-  debug_inspect((p.x, p.y), content="(1, 2)")
-  // 1.125 -> (1, One); 2.0 (truncated from 2.75) -> (2, Zero)
+  assert_eq((p.x, p.y), (1, 3))
+  assert_eq(g.physical((0.0, -5.5), 1.0).y, -3)
+  assert_eq(g.physical((0.0, -0.5), 1.0).y, 2)
+  // X 保留四分之一像素分箱，Y 取最近的设备像素。
   debug_inspect(
     (p.cache_key.x_bin(), p.cache_key.y_bin()),
     content="(One, Zero)",

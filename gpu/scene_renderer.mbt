@@ -253,6 +253,13 @@ priv struct SceneRenderer {
   // 图元第一次出现时才创建对应的管线、布局和实例缓冲。
   mut quads : InstanceBuffer?
   mut shadows : InstanceBuffer?
+  mut backdrops : InstanceBuffer?
+  blur : @encode.BlurPlan
+  targets : Array[ImageTexture]
+  mut width : UInt32
+  mut height : UInt32
+  mut work_width : Int32
+  mut work_height : Int32
   mut sprites : InstanceBuffer?
   mut path_sprites : InstanceBuffer?
   mut poly_sprites : InstanceBuffer?
@@ -288,6 +295,13 @@ fn SceneRenderer::new(
     format,
     quads: None,
     shadows: None,
+    backdrops: None,
+    blur: @encode.BlurPlan::new(),
+    targets: [],
+    width: 0U,
+    height: 0U,
+    work_width: 0,
+    work_height: 0,
     sprites: None,
     path_sprites: None,
     poly_sprites: None,
@@ -307,6 +321,11 @@ fn SceneRenderer::set_viewport(
   width : UInt32,
   height : UInt32,
 ) -> Unit {
+  if self.width != width || self.height != height {
+    self.release_targets()
+    self.width = width
+    self.height = height
+  }
   let staging = self.staging
   staging.reset(1, 16)
   @encode.write_vec4(
@@ -439,14 +458,7 @@ fn SceneRenderer::sync_images(
       )
     }
     let view = texture.create_view()
-    let sampler = match self.image_sampler {
-      Some(sampler) => sampler
-      None => {
-        let sampler = self.device.create_sampler_linear_clamp()
-        self.image_sampler = Some(sampler)
-        sampler
-      }
-    }
+    let sampler = self.sampler()
     let builder = @wgpu.BindGroupBuilder::new(max_entries=2UL)
     builder.add_texture_view(0U, view) |> ignore
     builder.add_sampler(1U, sampler) |> ignore
@@ -467,6 +479,82 @@ fn SceneRenderer::sync_images(
       }
       self.image_textures.remove(id)
     }
+  }
+}
+
+///|
+fn SceneRenderer::sampler(self : SceneRenderer) -> @wgpu.Sampler {
+  if self.image_sampler is Some(sampler) {
+    return sampler
+  }
+  let sampler = self.device.create_sampler_linear_clamp()
+  self.image_sampler = Some(sampler)
+  sampler
+}
+
+///|
+fn SceneRenderer::release_targets(self : SceneRenderer) -> Unit {
+  for texture in self.targets {
+    texture.release()
+  }
+  self.targets.clear()
+}
+
+///|
+/// 交换链只保证支持渲染附件。有模糊时才将帧画进可采样纹理。
+fn SceneRenderer::prepare_blur(
+  self : SceneRenderer,
+  scene : @scene.Scene,
+) -> Unit raise {
+  let blur = self.blur
+  blur.prepare(scene.backdrops(), self.width, self.height)
+  let n = blur.passes.length()
+  guard n > 0 else { return }
+  let buf = self.prepare(
+    self.backdrops,
+    "backdrop",
+    7U,
+    @encode.BACKDROP_STRIDE,
+    n,
+  )
+  self.backdrops = Some(buf)
+  self.staging.reset(n, buf.stride)
+  @encode.encode_backdrops(self.staging, blur.passes[:])
+  buf.upload(self.device, self.queue, self.globals, self.staging, n)
+  if !self.targets.is_empty() &&
+    self.work_width >= blur.width &&
+    self.work_height >= blur.height {
+    return
+  }
+  self.release_targets()
+  self.work_width = blur.width
+  self.work_height = blur.height
+  for i in 0..<3 {
+    let texture = self.device.create_texture_u32(
+      if i == 0 {
+        self.width
+      } else {
+        blur.width.reinterpret_as_uint()
+      },
+      if i == 0 {
+        self.height
+      } else {
+        blur.height.reinterpret_as_uint()
+      },
+      1U,
+      @wgpu.TextureUsage::from_u64(
+        @wgpu.TEXTURE_USAGE_TEXTURE_BINDING |
+        @wgpu.TEXTURE_USAGE_RENDER_ATTACHMENT,
+      ),
+      @wgpu.TextureDimension::from_u32(@wgpu.TEXTURE_DIMENSION_2D),
+      self.format,
+    )
+    let view = texture.create_view()
+    let builder = @wgpu.BindGroupBuilder::new(max_entries=2UL)
+    builder.add_texture_view(0U, view) |> ignore
+    builder.add_sampler(1U, self.sampler()) |> ignore
+    let bind_group = builder.finish(self.device, buf.texture_layout())
+    self.targets.push({ texture, view, bind_group, })
   }
 }
 
@@ -563,6 +651,7 @@ fn SceneRenderer::upload(
     @encode.encode_images(staging, images)
     buf.upload(self.device, self.queue, self.globals, staging, images.length())
   }
+  self.prepare_blur(scene)
   self.sync_atlas(atlas)
   if !images.is_empty() || self.image_textures.length() > 0 {
     self.sync_images(atlas)
@@ -579,6 +668,34 @@ fn InstanceBuffer::bind(self : InstanceBuffer, pass : @wgpu.RenderPass) -> Unit 
 let no_dynamic_offsets : Array[UInt32] = []
 
 ///|
+fn SceneRenderer::filter_pass(
+  self : SceneRenderer,
+  encoder : @wgpu.CommandEncoder,
+  target : @wgpu.TextureView,
+  index : Int32,
+) -> @wgpu.RenderPass {
+  let p = self.blur.passes[index]
+  let dest = if p.target < 0 { target } else { self.targets[p.target].view }
+  let pass = if p.target == 0 {
+    encoder.begin_render_pass_color_load(dest)
+  } else {
+    encoder.begin_render_pass_color_clear(dest, 0.0, 0.0, 0.0, 0.0)
+  }
+  pass.set_viewport(
+    0.0,
+    0.0,
+    Float::from_int(p.width),
+    Float::from_int(p.height),
+    0.0,
+    1.0,
+  )
+  self.backdrops.unwrap().bind(pass)
+  pass.set_bind_group(1U, self.targets[p.source].bind_group, no_dynamic_offsets)
+  draw_instances(pass, index, 1)
+  pass
+}
+
+///|
 fn SceneRenderer::encode(
   self : SceneRenderer,
   encoder : @wgpu.CommandEncoder,
@@ -586,8 +703,14 @@ fn SceneRenderer::encode(
   scene : @scene.Scene,
   background : @scene.Rgba,
 ) -> Unit {
-  let pass = encoder.begin_render_pass_color_clear(
-    target,
+  let blur = self.blur
+  let active = !blur.passes.is_empty()
+  let mut pass = encoder.begin_render_pass_color_clear(
+    if active {
+      self.targets[0].view
+    } else {
+      target
+    },
     background.r,
     background.g,
     background.b,
@@ -597,6 +720,14 @@ fn SceneRenderer::encode(
     match kind {
       Quad => self.quads.unwrap().bind(pass)
       Shadow => self.shadows.unwrap().bind(pass)
+      BackdropBlur => {
+        for i in blur.offsets[start]..<blur.offsets[start + count] {
+          pass.end()
+          pass.release()
+          pass = self.filter_pass(encoder, target, i)
+        }
+        return
+      }
       MonochromeSprite(page) => self.bind_sprite(pass, page)
       PathSprite(page) => {
         let buf = self.path_sprites.unwrap()
@@ -626,6 +757,11 @@ fn SceneRenderer::encode(
   })
   pass.end()
   pass.release()
+  if active {
+    let present = self.filter_pass(encoder, target, blur.passes.length() - 1)
+    present.end()
+    present.release()
+  }
 }
 
 ///|
@@ -654,6 +790,7 @@ fn draw_instances(
 
 ///|
 fn SceneRenderer::release(self : SceneRenderer) -> Unit {
+  self.release_targets()
   for texture in self.atlas_textures {
     texture.release()
   }
@@ -670,6 +807,7 @@ fn SceneRenderer::release(self : SceneRenderer) -> Unit {
     buf in [
       self.quads,
       self.shadows,
+      self.backdrops,
       self.sprites,
       self.path_sprites,
       self.poly_sprites,

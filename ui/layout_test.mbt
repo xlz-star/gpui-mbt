@@ -267,6 +267,35 @@ test "盒阴影：先按偏移平移，再按扩散量外扩，模糊半径随�
 }
 
 ///|
+test "背景模糊使用设备像素，交互与普通元素都先画阴影再取样，子元素保持清晰" {
+  for interactive in [true, false] {
+    let glass = @ui.div()
+      .size(80.0)
+      .rounded(24.0)
+      .shadow(color(1), blur=4.0)
+      .backdrop_blur(22.0)
+      .bg(color(2).opacity(0.6))
+      .child(@ui.div().size(10.0).bg(color(3)))
+    if interactive {
+      glass.occlude() |> ignore
+    }
+    let scene = draw(
+      @ui.div().size(60.0).overflow_hidden().child(glass),
+      scale=3.0,
+    ).scene()
+    let blur = scene.backdrops()[0]
+    assert_eq(blur.sigma, 66.0)
+    assert_eq(blur.corner_radii, @scene.Corners::all(72.0))
+    assert_eq(blur.content_mask.bounds.width, 180.0)
+    assert_eq(scene.batches().iter().map(b => b.kind).to_array(), [
+      Shadow,
+      BackdropBlur,
+      Quad,
+    ])
+  }
+}
+
+///|
 test "overflow_hidden：子元素的裁剪区域是父元素边框以内" {
   let window = draw(
     @ui.div()

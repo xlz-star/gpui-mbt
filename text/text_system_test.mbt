@@ -83,6 +83,55 @@ test "斜体字体在第一次排斜体文字时才加载" {
 }
 
 ///|
+test "显式字距按逻辑像素改变混排的光标位置和换行" {
+  let text = system_text()
+  let normal = @text.TextStyle::new(font_size=20.0, letter_spacing=0.0)
+  let tight = { ..normal, letter_spacing: Some(-1.0), }
+  let content = "中文AB"
+  let full = text.layout(content, normal)
+  let compact = text.layout(content, tight)
+  assert_true((full.width() - compact.width() - 4.0).abs() < 0.01)
+  let shift = full.position_for_index(2).0 - compact.position_for_index(2).0
+  assert_true((shift - 2.0).abs() < 0.01)
+  let limit = compact.width() + 1.0
+  assert_eq(text.layout(content, tight, wrap_width=limit).line_count(), 1)
+  assert_true(text.layout(content, normal, wrap_width=limit).line_count() > 1)
+}
+
+///|
+test "显式字距在每行开头分半，富文本换段不重复偏移，光标仍贴行首" {
+  let text = system_text()
+  let normal = @text.TextStyle::new(font_size=20.0, letter_spacing=0.0)
+  let tight = { ..normal, letter_spacing: Some(-1.0), }
+  let loose = { ..normal, letter_spacing: Some(2.0), }
+  let paint = (layout : @text.TextLayout) => {
+    let scene = @scene.Scene::new()
+    text.paint(
+      layout,
+      scene,
+      @scene.Atlas::new(),
+      16.0,
+      0.0,
+      2.0,
+      @scene.rgb(0U),
+    )
+    scene.sprites().iter().map(s => s.bounds.x).to_array()
+  }
+  let plain = text.layout("AA\nA", normal)
+  let rich = text.layout("AA\nA", loose, runs=[
+    { len: 1, style: tight, },
+    { len: 2, style: normal, },
+  ])
+  let positions = paint(plain)
+  let spaced = paint(rich)
+  assert_eq(spaced[0], positions[0] - 1.0)
+  assert_eq(spaced[1], positions[1] - 3.0)
+  assert_eq(spaced[2], positions[2] + 2.0)
+  assert_eq(rich.position_for_index(0), plain.position_for_index(0))
+  assert_eq(rich.position_for_index(3), plain.position_for_index(3))
+}
+
+///|
 test "按宽度自动换行，行高决定总高度" {
   let text = system_text()
   let style = @text.TextStyle::new(font_size=14.0, line_height=20.0)

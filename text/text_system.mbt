@@ -4,6 +4,9 @@
 pub(all) struct TextStyle {
   font_size : Float
   line_height : Float
+  /// 字距（逻辑像素）。不指定时使用系统字体的字距，指定 0 时关闭自动字距。
+  /// 左对齐的横排行首留半个显式字距，光标和选区仍按完整的前进宽度计算。
+  letter_spacing : Float?
   /// 字体族名；空字符串表示系统默认字体，`monospace` 表示等宽字体。
   family : String
   /// 字重，400 为常规，700 为粗体。
@@ -26,6 +29,7 @@ pub let monospace : String = "monospace"
 pub fn TextStyle::new(
   font_size~ : Float = 14.0,
   line_height? : Float,
+  letter_spacing? : Float,
   family~ : String = "",
   weight~ : Int32 = 400,
   italic~ : Bool = false,
@@ -35,6 +39,7 @@ pub fn TextStyle::new(
   {
     font_size,
     line_height: line_height.unwrap_or(font_size * 1.4),
+    letter_spacing,
     family,
     weight,
     italic,
@@ -45,7 +50,7 @@ pub fn TextStyle::new(
 
 ///|
 /// 一段文字里的一部分及其样式（富文本）：从上一段的末尾开始，长 `len`
-/// （UTF-16）。`style` 里只有字体族、字重、斜体、下划线和删除线生效，字号和
+/// （UTF-16）。`style` 里的字距、字体族、字重、斜体、下划线和删除线生效，字号和
 /// 行高取整段文字的样式。
 #derive(Eq, Hash, Debug)
 pub(all) struct TextRun {
@@ -81,6 +86,8 @@ priv struct LaidLine {
   /// 绘制时字形 x 要减去的量：从左到右的行贴左边缘，从右到左的行贴右边缘
   /// （有折行宽度时取折行宽度，即容器宽度；否则取最宽一行）。
   x : Float
+  /// 左对齐时的字形起点修正，不改变行宽或光标位置。
+  first_letter_inset : Float
   /// 所在段落从右到左（段落方向由第一个强方向字符决定）。
   rtl : Bool
   /// 本行的可见宽度（行尾空格不算），对齐用。
@@ -501,8 +508,10 @@ fn TextSystem::attrs(
   let attrs = if style.italic { attrs.style(Italic) } else { attrs }
   let attrs = if style.underline { attrs.underline(Single) } else { attrs }
   let attrs = if style.strikethrough { attrs.strikethrough() } else { attrs }
-  let attrs = match self.tracking {
-    Some(tracking) if style.family.is_empty() =>
+  let attrs = match (style.letter_spacing, self.tracking) {
+    (Some(px), _) if style.font_size > 0.0 =>
+      attrs.letter_spacing(px / style.font_size)
+    (None, Some(tracking)) if style.family.is_empty() =>
       attrs.letter_spacing(
         Float::from_double(tracking.em_at(style.font_size.to_double())),
       )
@@ -542,12 +551,7 @@ pub fn TextSystem::layout(
     match (wrap_width, shaped.fit) {
       (Some(w), Some(fit)) if fit.can_reuse_at_width(w) => fit
       _ => {
-        let laid = self.lay_out(
-          shaped.buffer,
-          text,
-          style.line_height,
-          wrap_width,
-        )
+        let laid = self.lay_out(shaped.buffer, key, wrap_width)
         if laid.fit_width < @float.infinity {
           shaped.fit = Some(laid)
         }
@@ -778,10 +782,11 @@ fn skip_line_ending(text : String, i : Int32) -> Int32 {
 fn TextSystem::lay_out(
   self : TextSystem,
   shaped : @cosmic.Buffer,
-  text : String,
-  line_height : Float,
+  key : LayoutKey,
   wrap_width : Float?,
 ) -> TextLayout {
+  let text = key.text
+  let line_height = key.style.line_height
   // 不限宽时排版引擎按塑形顺序放字形，给出宽度时则按双向级别重排。
   // 纯左到右、字形前进量非负的短行，宽度足够时两条路径的结果相同。
   let mut single = true
@@ -867,10 +872,20 @@ fn TextSystem::lay_out(
     for g in run.glyphs {
       start = start.min(offset + g.start)
     }
+    // 显式字距已经计入每个字形的前进宽度。按行首样式分一半给左侧，
+    // 避免混排时在字体回退或富文本分段处重复平移。
+    let first_letter_inset = if run.rtl || run.glyphs.is_empty() {
+      0.0F
+    } else {
+      let span = run.glyphs[0].metadata
+      let style = if span == 0 { key.style } else { key.runs[span - 1].style }
+      style.letter_spacing.unwrap_or(0.0) * 0.5F
+    }
     lines.push({
       top,
       baseline: top + run.line_y - run.line_top,
       x,
+      first_letter_inset,
       width: widths[i],
       rtl: run.rtl,
       offset,
@@ -1044,7 +1059,8 @@ pub fn TextSystem::paint(
     // 对齐：每一行按自己的宽度在 `box_width` 里靠左、居中或靠右
     let shift = line_align_offset(line.width, box_width, align) * scale
     let x = x + shift
-    let origin = (x - line.x * scale, y + line.baseline * scale)
+    let inset = if align is Left { line.first_letter_inset } else { 0.0F }
+    let origin = (x + (inset - line.x) * scale, y + line.baseline * scale)
     for glyph in line.glyphs {
       let physical = glyph.physical(origin, scale)
       guard self.glyph_tile(atlas, cache, physical.cache_key) is Some(g) else {

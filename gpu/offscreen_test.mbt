@@ -60,6 +60,137 @@ test "离屏渲染：颜色按 sRGB 原值输出，内容遮罩外不绘制，�
 }
 
 ///|
+test "背景模糊从裁剪外取样，变换后只写到圆角内，保留前景和透明度" {
+  let scene = @scene.Scene::new()
+  let white = @scene.rgb(0xffffffU)
+  scene.insert_quad(
+    @scene.Quad::new(
+      @scene.Bounds::new(0.0, 0.0, 32.0, 64.0),
+      background=Solid(white),
+    ),
+  )
+  let bounds = @scene.Bounds::new(0.0, 0.0, 32.0, 48.0)
+  scene.set_transform(
+    @scene.Transform::translate(32.0, 8.0),
+    @scene.ContentMask::new(@scene.Bounds::new(0.0, 0.0, 64.0, 46.0)),
+  )
+  scene.insert_backdrop_blur(bounds, 0.0)
+  scene.insert_backdrop_blur(bounds, -1.0)
+  scene.set_opacity(0.5)
+  scene.insert_backdrop_blur(
+    bounds,
+    4.0,
+    corner_radii=@scene.Corners::all(12.0),
+    content_mask=@scene.ContentMask::new(
+      @scene.Bounds::new(0.0, 0.0, 4.0, 48.0),
+    ),
+  )
+  assert_eq(scene.backdrops().length(), 1)
+  scene.set_opacity(1.0)
+  scene.set_transform(@scene.Transform::identity(), @scene.unmasked)
+  scene.insert_quad(
+    @scene.Quad::new(
+      @scene.Bounds::new(32.0, 24.0, 1.0, 1.0),
+      background=Solid(@scene.rgb(0xff0000U)),
+    ),
+  )
+  let pixels = @gpu.render_offscreen(
+    scene,
+    @scene.Atlas::new(),
+    @scene.rgb(0U),
+    64U,
+    64U,
+  )
+  assert_eq(pixel(pixels, 64, 31, 32), (255, 255, 255))
+  assert_true(near(pixel(pixels, 64, 32, 32), (57, 57, 57)))
+  assert_eq(pixel(pixels, 64, 32, 8), (0, 0, 0))
+  assert_eq(pixel(pixels, 64, 36, 32), (0, 0, 0))
+  assert_eq(pixel(pixels, 64, 32, 46), (0, 0, 0))
+  assert_eq(pixel(pixels, 64, 32, 24), (255, 0, 0))
+}
+
+///|
+test "背景高斯模糊在三倍屏的 18 和 22 逻辑像素处符合阶跃响应" {
+  for sigma in [54, 66] {
+    let scene = @scene.Scene::new()
+    scene.insert_quad(
+      @scene.Quad::new(
+        @scene.Bounds::new(0.0, 0.0, 256.0, 128.0),
+        background=Solid(@scene.rgb(0xffffffU)),
+      ),
+    )
+    scene.insert_backdrop_blur(
+      @scene.Bounds::new(0.0, 0.0, 512.0, 128.0),
+      Float::from_int(sigma),
+    )
+    let pixels = @gpu.render_offscreen(
+      scene,
+      @scene.Atlas::new(),
+      @scene.rgb(0U),
+      512U,
+      128U,
+    )
+    for
+      (x, expected) in [
+        (0, 255),
+        (255 - sigma, 215),
+        (256, 127),
+        (256 + sigma, 40),
+        (256 + 2 * sigma, 6),
+        (511, 0),
+      ] {
+      let actual = pixel(pixels, 512, x, 64).0
+      assert_true(
+        (actual - expected).abs() <= 4,
+        msg="sigma=\{sigma} x=\{x} actual=\{actual}",
+      )
+    }
+  }
+}
+
+///|
+test "小数圆角边缘保留部分覆盖，直线为单像素，阴影直边按高斯衰减" {
+  let scene = @scene.Scene::new()
+  let white = @scene.rgb(0xffffffU)
+  scene.insert_quad(
+    @scene.Quad::new(
+      @scene.Bounds::new(4.75, 4.75, 20.5, 20.5),
+      background=Solid(white),
+      corner_radii=@scene.Corners::all(5.0),
+    ),
+  )
+  scene.insert_quad(
+    @scene.Quad::new(
+      @scene.Bounds::new(0.0, 30.25, 32.0, 1.0),
+      background=Solid(white),
+    ),
+  )
+  scene.insert_shadow(
+    @scene.Shadow::new(
+      @scene.Bounds::new(48.5, 12.5, 48.0, 48.0),
+      white,
+      blur_radius=4.0,
+    ),
+  )
+  let pixels = @gpu.render_offscreen(
+    scene,
+    @scene.Atlas::new(),
+    @scene.rgb(0U),
+    112U,
+    76U,
+  )
+  for x in [4, 25] {
+    assert_true(near(pixel(pixels, 112, x, 15), (64, 64, 64)))
+  }
+  assert_eq(pixel(pixels, 112, 15, 30), (255, 255, 255))
+  assert_eq(pixel(pixels, 112, 15, 31), (0, 0, 0))
+  for (offset, expected) in [(0, 127), (4, 40), (8, 6)] {
+    assert_true((pixel(pixels, 112, 72, 12 - offset).0 - expected).abs() <= 1)
+    assert_true((pixel(pixels, 112, 48 - offset, 36).0 - expected).abs() <= 1)
+  }
+}
+
+///|
 /// 区域内与背景色不同的像素数。
 fn ink(
   rgba : Bytes,

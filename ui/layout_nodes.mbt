@@ -63,6 +63,7 @@ fn Measure::reusable(self : Measure, previous : Measure) -> Bool {
         (
           a.style.font_size == b.style.font_size &&
           a.style.line_height == b.style.line_height &&
+          a.style.letter_spacing == b.style.letter_spacing &&
           a.style.weight == b.style.weight &&
           a.style.italic == b.style.italic &&
           a.style.family == b.style.family
@@ -78,6 +79,7 @@ fn Measure::reusable(self : Measure, previous : Measure) -> Bool {
 priv struct LayoutState {
   /// 测量叶子的上下文指向本帧的节点下标。节点移位时只改下标，保留布局缓存。
   mut tree : @layout_tree.ChicleTree[Ref[Int32]]
+  mut rounding : Bool
   /// 上一帧提交给布局树的节点，按登记顺序
   mut nodes : Array[LayoutNode]
   /// 本帧登记的节点
@@ -102,6 +104,7 @@ priv struct LayoutState {
 fn LayoutState::new() -> LayoutState {
   {
     tree: @layout_tree.ChicleTree::ChicleTree(),
+    rounding: true,
     nodes: [],
     next_nodes: [],
     keyed_nodes: [],
@@ -119,11 +122,31 @@ fn LayoutState::new() -> LayoutState {
 let max_removed_layout_nodes : Int32 = 1024
 
 ///|
+/// 默认按逻辑像素取整。关闭后，布局位置和文字行高保留小数，适用于高密度
+/// 屏幕上的单设备像素分隔线。下一帧生效，单独布局的子树也跟随窗口。
+pub fn Window::set_layout_rounding(self : Window, enabled : Bool) -> Unit {
+  if self.round_layout != enabled {
+    self.round_layout = enabled
+    self.refresh()
+  }
+}
+
+///|
 fn Window::begin_layout_frame(self : Window) -> Unit {
   let state = self.layout_state
-  if state.removed > max_removed_layout_nodes &&
-    state.removed > state.nodes.length() {
+  // 切换时文本的固有高度也会改变，不能沿用旧树里的测量结果。
+  if state.rounding != self.round_layout ||
+    (
+      state.removed > max_removed_layout_nodes &&
+      state.removed > state.nodes.length()
+    ) {
     state.tree = @layout_tree.ChicleTree::ChicleTree()
+    state.rounding = self.round_layout
+    if !state.rounding {
+      state.tree.disable_rounding()
+    }
+    state.changed = true
+    state.computed = None
     state.nodes.clear()
     state.keyed_nodes.clear()
     state.keys.clear()
@@ -530,7 +553,8 @@ fn Window::commit_layout(self : Window) -> Unit {
               previous_text.intrinsic is Some(before) &&
               physical_equal(previous_text.resolved, previous_style) &&
               measure is PlainText(text, resolved) &&
-              text.intrinsic_size(self.text_system(), resolved) is Some(after) &&
+              text.intrinsic_size(self.text_system(), resolved, state.rounding)
+              is Some(after) &&
               before.width == after.width &&
               before.height == after.height {
               continue
@@ -608,6 +632,7 @@ fn Window::compute_layout(
                   known.width.map(Float::from_double),
                   known.height.map(Float::from_double),
                   available_space(available.width),
+                  state.rounding,
                 )
               }
               Container => abort("容器不应带测量上下文")
@@ -628,7 +653,7 @@ fn Window::compute_layout(
       intrinsic=index => {
         match nodes[index.val].measure {
           PlainText(text, resolved) =>
-            text.intrinsic_size(text_system, resolved)
+            text.intrinsic_size(text_system, resolved, state.rounding)
           _ => None
         }
       },

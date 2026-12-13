@@ -90,6 +90,20 @@ struct ImageSprite {
     float4 clip_radii;
 };
 
+struct Backdrop {
+    float4 region;
+    float4 limits;
+    float4 params;
+    float4 bounds;
+    float4 corner_radii;
+    float4 content_mask;
+    float4 mask_radii;
+    float4 transform;
+    float4 translation;
+    float4 clip_;
+    float4 clip_radii;
+};
+
 struct QuadVarying {
     float4 position : SV_Position;
     nointerpolation uint quad_id : LOC0;
@@ -127,7 +141,15 @@ struct ImageVarying {
     float2 local : LOC2;
 };
 
+struct BackdropVarying {
+    float4 position : SV_Position;
+    nointerpolation uint id : LOC0;
+    float2 texel : LOC1;
+    float2 local : LOC2;
+};
+
 static const float PI = 3.1415925;
+static const bool FLIP_BACKDROP = false;
 
 cbuffer globals : register(b0) { Globals globals; }
 ByteAddressBuffer b_quads : register(t1);
@@ -136,12 +158,13 @@ ByteAddressBuffer b_sprites : register(t3);
 ByteAddressBuffer b_poly_sprites : register(t4);
 ByteAddressBuffer b_images : register(t5);
 ByteAddressBuffer b_path_sprites : register(t6);
+ByteAddressBuffer b_backdrops : register(t7);
 Texture2D<float4> t_atlas : register(t0);
 SamplerState s_image : register(s0);
 
 struct VertexOutput_vs_quad {
     nointerpolation uint quad_id : LOC0;
-    float2 local_8 : LOC1;
+    float2 local_10 : LOC1;
     nointerpolation float4 fill_from : LOC2;
     nointerpolation float4 fill_to : LOC3;
     float4 position_3 : SV_Position;
@@ -149,7 +172,7 @@ struct VertexOutput_vs_quad {
 
 struct FragmentInput_fs_quad {
     nointerpolation uint quad_id_1 : LOC0;
-    float2 local_9 : LOC1;
+    float2 local_11 : LOC1;
     nointerpolation float4 fill_from_1 : LOC2;
     nointerpolation float4 fill_to_1 : LOC3;
     float4 position_4 : SV_Position;
@@ -157,34 +180,34 @@ struct FragmentInput_fs_quad {
 
 struct VertexOutput_vs_shadow {
     nointerpolation uint shadow_id : LOC0;
-    float2 local_10 : LOC1;
+    float2 local_12 : LOC1;
     float4 position_5 : SV_Position;
 };
 
 struct FragmentInput_fs_shadow {
     nointerpolation uint shadow_id_1 : LOC0;
-    float2 local_11 : LOC1;
+    float2 local_13 : LOC1;
     float4 position_6 : SV_Position;
 };
 
 struct VertexOutput_vs_sprite {
     nointerpolation uint sprite_id : LOC0;
     float2 texel_1 : LOC1;
-    float2 local_12 : LOC2;
+    float2 local_14 : LOC2;
     float4 position_7 : SV_Position;
 };
 
 struct FragmentInput_fs_sprite {
     nointerpolation uint sprite_id_1 : LOC0;
     float2 texel_2 : LOC1;
-    float2 local_13 : LOC2;
+    float2 local_15 : LOC2;
     float4 position_8 : SV_Position;
 };
 
 struct VertexOutput_vs_path_sprite {
     nointerpolation uint sprite_id_2 : LOC0;
     float2 texel_3 : LOC1;
-    float2 local_14 : LOC2;
+    float2 local_16 : LOC2;
     nointerpolation float4 fill_from_2 : LOC3;
     nointerpolation float4 fill_to_2 : LOC4;
     float4 position_9 : SV_Position;
@@ -193,7 +216,7 @@ struct VertexOutput_vs_path_sprite {
 struct FragmentInput_fs_path_sprite {
     nointerpolation uint sprite_id_3 : LOC0;
     float2 texel_4 : LOC1;
-    float2 local_15 : LOC2;
+    float2 local_17 : LOC2;
     nointerpolation float4 fill_from_3 : LOC3;
     nointerpolation float4 fill_to_3 : LOC4;
     float4 position_10 : SV_Position;
@@ -202,46 +225,60 @@ struct FragmentInput_fs_path_sprite {
 struct VertexOutput_vs_poly_sprite {
     nointerpolation uint sprite_id_4 : LOC0;
     float2 texel_5 : LOC1;
-    float2 local_16 : LOC2;
+    float2 local_18 : LOC2;
     float4 position_11 : SV_Position;
 };
 
 struct FragmentInput_fs_poly_sprite {
     nointerpolation uint sprite_id_5 : LOC0;
     float2 texel_6 : LOC1;
-    float2 local_17 : LOC2;
+    float2 local_19 : LOC2;
     float4 position_12 : SV_Position;
 };
 
 struct VertexOutput_vs_image {
     nointerpolation uint image_id : LOC0;
-    float2 uv : LOC1;
-    float2 local_18 : LOC2;
+    float2 uv_1 : LOC1;
+    float2 local_20 : LOC2;
     float4 position_13 : SV_Position;
 };
 
 struct FragmentInput_fs_image {
     nointerpolation uint image_id_1 : LOC0;
-    float2 uv_1 : LOC1;
-    float2 local_19 : LOC2;
+    float2 uv_2 : LOC1;
+    float2 local_21 : LOC2;
     float4 position_14 : SV_Position;
 };
 
-float2 unit_vertex(uint vertex_id_6)
+struct VertexOutput_vs_backdrop {
+    nointerpolation uint id : LOC0;
+    float2 texel_7 : LOC1;
+    float2 local_22 : LOC2;
+    float4 position_15 : SV_Position;
+};
+
+struct FragmentInput_fs_backdrop {
+    nointerpolation uint id_1 : LOC0;
+    float2 texel_8 : LOC1;
+    float2 local_23 : LOC2;
+    float4 position_16 : SV_Position;
+};
+
+float2 unit_vertex(uint vertex_id_7)
 {
-    return float2(float((vertex_id_6 & 1u)), (0.5 * float((vertex_id_6 & 2u))));
+    return float2(float((vertex_id_7 & 1u)), (0.5 * float((vertex_id_7 & 2u))));
 }
 
 bool is_identity(float4 transform, float4 translation)
 {
-    bool local_4 = (bool)0;
+    bool local_6 = (bool)0;
 
     if (all((transform == float4(1.0, 0.0, 0.0, 1.0)))) {
-        local_4 = all((translation.xy == (0.0).xx));
+        local_6 = all((translation.xy == (0.0).xx));
     } else {
-        local_4 = false;
+        local_6 = false;
     }
-    bool _e17 = local_4;
+    bool _e17 = local_6;
     return _e17;
 }
 
@@ -280,17 +317,17 @@ float mask_coverage(float2 point_2, float4 mask, float4 radii_2, float aa)
     return saturate((0.5 - (_e4 * aa)));
 }
 
-float pixels_per_local(float2 local_5)
+float pixels_per_local(float2 local_7)
 {
-    float2 _e1 = ddx(local_5);
-    float2 _e3 = ddy(local_5);
+    float2 _e1 = ddx(local_7);
+    float2 _e3 = ddy(local_7);
     float size_1 = (0.5 * (length(_e1) + length(_e3)));
     return (1.0 / max(size_1, 1e-6));
 }
 
-float coverage(float2 local_6, float4 mask_1, float4 mask_radii, float aa_1, float2 screen, float4 clip_, float4 clip_radii)
+float coverage(float2 local_8, float4 mask_1, float4 mask_radii, float aa_1, float2 screen, float4 clip_, float4 clip_radii)
 {
-    const float _e7 = mask_coverage(local_6, mask_1, mask_radii, aa_1);
+    const float _e7 = mask_coverage(local_8, mask_1, mask_radii, aa_1);
     const float _e9 = mask_coverage(screen, clip_, clip_radii, 1.0);
     return (_e7 * _e9);
 }
@@ -307,12 +344,12 @@ float edge_margin(float4 transform_2, float4 translation_2)
 
 float4 over(float4 below, float4 above)
 {
-    float alpha_1 = (above.w + (below.w * (1.0 - above.w)));
-    if ((alpha_1 <= 0.0)) {
+    float alpha_2 = (above.w + (below.w * (1.0 - above.w)));
+    if ((alpha_2 <= 0.0)) {
         return (0.0).xxxx;
     }
-    float3 color_5 = (((above.xyz * above.w) + ((below.xyz * below.w) * (1.0 - above.w))) / (alpha_1).xxx);
-    return float4(color_5, alpha_1);
+    float3 color_6 = (((above.xyz * above.w) + ((below.xyz * below.w) * (1.0 - above.w))) / (alpha_2).xxx);
+    return float4(color_6, alpha_2);
 }
 
 float3 srgb_to_linear(float3 c)
@@ -330,36 +367,36 @@ float3 linear_to_srgb(float3 c_1)
     return ((v_1 <= (0.0031308).xxx) ? low_1 : high_1);
 }
 
-float4 linear_srgb_to_oklab(float4 color_1)
+float4 linear_srgb_to_oklab(float4 color_2)
 {
-    float l = (((0.41222146 * color_1.x) + (0.53633255 * color_1.y)) + (0.051445995 * color_1.z));
-    float m = (((0.2119035 * color_1.x) + (0.6806995 * color_1.y)) + (0.10739696 * color_1.z));
-    float s = (((0.08830246 * color_1.x) + (0.28171885 * color_1.y)) + (0.6299787 * color_1.z));
+    float l = (((0.41222146 * color_2.x) + (0.53633255 * color_2.y)) + (0.051445995 * color_2.z));
+    float m = (((0.2119035 * color_2.x) + (0.6806995 * color_2.y)) + (0.10739696 * color_2.z));
+    float s = (((0.08830246 * color_2.x) + (0.28171885 * color_2.y)) + (0.6299787 * color_2.z));
     float l_1 = pow(l, 0.33333334);
     float m_1 = pow(m, 0.33333334);
     float s_1 = pow(s, 0.33333334);
-    return float4((((0.21045426 * l_1) + (0.7936178 * m_1)) - (0.004072047 * s_1)), (((1.9779985 * l_1) - (2.4285922 * m_1)) + (0.4505937 * s_1)), (((0.025904037 * l_1) + (0.78277177 * m_1)) - (0.80867577 * s_1)), color_1.w);
+    return float4((((0.21045426 * l_1) + (0.7936178 * m_1)) - (0.004072047 * s_1)), (((1.9779985 * l_1) - (2.4285922 * m_1)) + (0.4505937 * s_1)), (((0.025904037 * l_1) + (0.78277177 * m_1)) - (0.80867577 * s_1)), color_2.w);
 }
 
-float4 oklab_to_linear_srgb(float4 color_2)
+float4 oklab_to_linear_srgb(float4 color_3)
 {
-    float l_2 = ((color_2.x + (0.39633778 * color_2.y)) + (0.21580376 * color_2.z));
-    float m_2 = ((color_2.x - (0.105561346 * color_2.y)) - (0.06385417 * color_2.z));
-    float s_2 = ((color_2.x - (0.08948418 * color_2.y)) - (1.2914855 * color_2.z));
+    float l_2 = ((color_3.x + (0.39633778 * color_3.y)) + (0.21580376 * color_3.z));
+    float m_2 = ((color_3.x - (0.105561346 * color_3.y)) - (0.06385417 * color_3.z));
+    float s_2 = ((color_3.x - (0.08948418 * color_3.y)) - (1.2914855 * color_3.z));
     float l_3 = ((l_2 * l_2) * l_2);
     float m_3 = ((m_2 * m_2) * m_2);
     float s_3 = ((s_2 * s_2) * s_2);
-    return float4((((4.0767417 * l_3) - (3.3077116 * m_3)) + (0.23096994 * s_3)), (((-1.268438 * l_3) + (2.6097574 * m_3)) - (0.34131938 * s_3)), (((-0.0041960864 * l_3) - (0.7034186 * m_3)) + (1.7076147 * s_3)), color_2.w);
+    return float4((((4.0767417 * l_3) - (3.3077116 * m_3)) + (0.23096994 * s_3)), (((-1.268438 * l_3) + (2.6097574 * m_3)) - (0.34131938 * s_3)), (((-0.0041960864 * l_3) - (0.7034186 * m_3)) + (1.7076147 * s_3)), color_3.w);
 }
 
-float4 to_gradient_space(float4 color_3, uint kind)
+float4 to_gradient_space(float4 color_4, uint kind)
 {
     if ((kind == 2u)) {
-        const float3 _e5 = srgb_to_linear(color_3.xyz);
-        const float4 _e8 = linear_srgb_to_oklab(float4(_e5, color_3.w));
+        const float3 _e5 = srgb_to_linear(color_4.xyz);
+        const float4 _e8 = linear_srgb_to_oklab(float4(_e5, color_4.w));
         return _e8;
     }
-    return color_3;
+    return color_4;
 }
 
 uint2 naga_f2u32(float2 value) {
@@ -382,8 +419,8 @@ float4 gradient_color(uint kind_1, float4 color0_, float4 color1_, float4 params
 {
     float2 direction = (float2)0;
     float3 gradient = (0.0).xxx;
-    bool local_7 = (bool)0;
-    float4 color_4 = (float4)0;
+    bool local_9 = (bool)0;
+    float4 color_5 = (float4)0;
 
     float radians_ = (((naga_mod(params.x, 360.0) - 90.0) * PI) / 180.0);
     direction = float2(cos(radians_), sin(radians_));
@@ -403,11 +440,11 @@ float4 gradient_color(uint kind_1, float4 color0_, float4 color1_, float4 params
     float span = (params.z - params.y);
     float offset = (0.5 - params.y);
     if ((direction_length != 0.0)) {
-        local_7 = (extent != 0.0);
+        local_9 = (extent != 0.0);
     } else {
-        local_7 = false;
+        local_9 = false;
     }
-    bool _e64 = local_7;
+    bool _e64 = local_9;
     if (_e64) {
         if ((span == 0.0)) {
             float2 _e68 = direction;
@@ -421,22 +458,17 @@ float4 gradient_color(uint kind_1, float4 color0_, float4 color1_, float4 params
     float3 _e87 = gradient;
     float _e91 = gradient.z;
     float t = saturate((dot((point_3 - center_), _e87.xy) + _e91));
-    color_4 = lerp(color0_, color1_, t);
+    color_5 = lerp(color0_, color1_, t);
     if ((kind_1 == 2u)) {
-        float4 _e98 = color_4;
+        float4 _e98 = color_5;
         const float4 _e99 = oklab_to_linear_srgb(_e98);
         const float3 _e101 = linear_to_srgb(_e99.xyz);
-        color_4 = float4(_e101, _e99.w);
+        color_5 = float4(_e101, _e99.w);
     }
     const float _e104 = dither_offset(position_2);
-    float4 _e105 = color_4;
-    float _e112 = color_4.w;
+    float4 _e105 = color_5;
+    float _e112 = color_5.w;
     return float4((_e105.xyz + ((_e104 / 255.0)).xxx), saturate((_e112 + ((_e104 * 1.5) / 255.0))));
-}
-
-float gaussian(float x, float sigma)
-{
-    return (exp((-((x * x)) / ((2.0 * sigma) * sigma))) / (2.5066283 * sigma));
 }
 
 float2 erf(float2 v)
@@ -448,13 +480,21 @@ float2 erf(float2 v)
     return (s_4 - (s_4 / (r2_ * r2_)));
 }
 
-float blur_along_x(float x_1, float y_1, float sigma_1, float corner, float2 half_size)
+float inset_at_y(float y, float half_height, float radius)
 {
-    float delta = min(((half_size.y - corner) - abs(y_1)), 0.0);
-    float curved = ((half_size.x - corner) + sqrt(max(0.0, ((corner * corner) - (delta * delta)))));
-    const float2 _e27 = erf((((x_1).xx + float2(-(curved), curved)) * (0.70710677 / sigma_1)));
-    float2 integral = ((0.5).xx + (0.5 * _e27));
-    return (integral.y - integral.x);
+    float delta = max((abs(y) - (half_height - radius)), 0.0);
+    return (radius - sqrt(max(0.0, ((radius * radius) - (delta * delta)))));
+}
+
+float blur_along_x(float x, float y_1, float k, float4 radii_3, float2 half_size)
+{
+    float2 corners = ((y_1 >= 0.0) ? radii_3.wz : radii_3.xy);
+    const float _e12 = inset_at_y(y_1, half_size.y, corners.x);
+    float left = (_e12 - half_size.x);
+    const float _e18 = inset_at_y(y_1, half_size.y, corners.y);
+    float right = (half_size.x - _e18);
+    const float2 _e24 = erf(((float2(left, right) - (x).xx) * k));
+    return (0.5 * (_e24.y - _e24.x));
 }
 
 float4 load_premultiplied(int2 p, int2 size)
@@ -481,21 +521,35 @@ float4 sample_atlas(float2 texel, bool identity)
         return _e6;
     }
     int2 size_3 = int2(NagaDimensions2D(t_atlas));
-    float2 p_1 = (texel - (0.5).xx);
-    float2 base = floor(p_1);
-    float2 f = (p_1 - base);
-    int2 i_1 = naga_f2i32(base);
-    const float4 _e16 = load_premultiplied(i_1, size_3);
-    const float4 _e21 = load_premultiplied(asint(asuint(i_1) + asuint(int2(int(1), int(0)))), size_3);
+    float2 p_2 = (texel - (0.5).xx);
+    float2 base = floor(p_2);
+    float2 f = (p_2 - base);
+    int2 i_2 = naga_f2i32(base);
+    const float4 _e16 = load_premultiplied(i_2, size_3);
+    const float4 _e21 = load_premultiplied(asint(asuint(i_2) + asuint(int2(int(1), int(0)))), size_3);
     float4 top = lerp(_e16, _e21, f.x);
-    const float4 _e28 = load_premultiplied(asint(asuint(i_1) + asuint(int2(int(0), int(1)))), size_3);
-    const float4 _e33 = load_premultiplied(asint(asuint(i_1) + asuint(int2(int(1), int(1)))), size_3);
+    const float4 _e28 = load_premultiplied(asint(asuint(i_2) + asuint(int2(int(0), int(1)))), size_3);
+    const float4 _e33 = load_premultiplied(asint(asuint(i_2) + asuint(int2(int(1), int(1)))), size_3);
     float4 bottom = lerp(_e28, _e33, f.x);
     float4 c_3 = lerp(top, bottom, f.y);
     if ((c_3.w <= 0.0)) {
         return (0.0).xxxx;
     }
     return float4((c_3.xyz / (c_3.w).xxx), c_3.w);
+}
+
+float4 backdrop_sample(float2 p_1, float2 limit, float2 inv)
+{
+    float2 uv = (float2)0;
+
+    uv = (clamp(p_1, (0.5).xx, (limit - (0.5).xx)) * inv);
+    if (FLIP_BACKDROP) {
+        float _e14 = uv.y;
+        uv.y = (1.0 - _e14);
+    }
+    float2 _e19 = uv;
+    float4 _e21 = t_atlas.SampleLevel(s_image, _e19, 0.0);
+    return _e21;
 }
 
 uint naga_f2u32(float value) {
@@ -522,38 +576,46 @@ Quad ConstructQuad(float4 arg0, float4 arg1, float4 arg2, float4 arg3, float4 ar
 
 VertexOutput_vs_quad vs_quad(uint vertex_id : SV_VertexID, uint instance_id : SV_InstanceID)
 {
+    bool local = (bool)0;
     QuadVarying out_ = (QuadVarying)0;
 
     const float2 _e2 = unit_vertex((_NagaConstants.first_vertex + vertex_id));
     Quad quad = ConstructQuad(asfloat(b_quads.Load4((_NagaConstants.first_instance + instance_id)*208+0)), asfloat(b_quads.Load4((_NagaConstants.first_instance + instance_id)*208+16)), asfloat(b_quads.Load4((_NagaConstants.first_instance + instance_id)*208+32)), asfloat(b_quads.Load4((_NagaConstants.first_instance + instance_id)*208+48)), asfloat(b_quads.Load4((_NagaConstants.first_instance + instance_id)*208+64)), asfloat(b_quads.Load4((_NagaConstants.first_instance + instance_id)*208+80)), asfloat(b_quads.Load4((_NagaConstants.first_instance + instance_id)*208+96)), asfloat(b_quads.Load4((_NagaConstants.first_instance + instance_id)*208+112)), asfloat(b_quads.Load4((_NagaConstants.first_instance + instance_id)*208+128)), asfloat(b_quads.Load4((_NagaConstants.first_instance + instance_id)*208+144)), asfloat(b_quads.Load4((_NagaConstants.first_instance + instance_id)*208+160)), asfloat(b_quads.Load4((_NagaConstants.first_instance + instance_id)*208+176)), asfloat(b_quads.Load4((_NagaConstants.first_instance + instance_id)*208+192)));
-    const float _e8 = edge_margin(quad.transform, quad.translation);
-    float4 bounds_2 = float4((quad.bounds.xy - (_e8).xx), (quad.bounds.zw + ((2.0 * _e8)).xx));
-    float2 local_20 = (bounds_2.xy + (_e2 * bounds_2.zw));
+    if (!(any((quad.corner_radii > (0.0).xxxx)))) {
+        local = any((quad.border_widths > (0.0).xxxx));
+    } else {
+        local = true;
+    }
+    bool has_edge = local;
+    const float _e23 = edge_margin(quad.transform, quad.translation);
+    float margin = max(_e23, (has_edge ? 0.5 : 0.0));
+    float4 bounds_2 = float4((quad.bounds.xy - (margin).xx), (quad.bounds.zw + ((2.0 * margin)).xx));
+    float2 local_24 = (bounds_2.xy + (_e2 * bounds_2.zw));
     uint kind_2 = naga_f2u32(quad.gradient.w);
-    const float2 _e31 = transform_point(local_20, quad.transform, quad.translation);
-    const float4 _e32 = to_ndc(_e31);
-    out_.position = _e32;
+    const float2 _e50 = transform_point(local_24, quad.transform, quad.translation);
+    const float4 _e51 = to_ndc(_e50);
+    out_.position = _e51;
     out_.quad_id = (_NagaConstants.first_instance + instance_id);
-    out_.local = local_20;
-    const float4 _e37 = to_gradient_space(quad.background, kind_2);
-    out_.fill_from = _e37;
-    const float4 _e40 = to_gradient_space(quad.gradient_to, kind_2);
-    out_.fill_to = _e40;
-    QuadVarying _e41 = out_;
-    const QuadVarying quadvarying = _e41;
+    out_.local = local_24;
+    const float4 _e56 = to_gradient_space(quad.background, kind_2);
+    out_.fill_from = _e56;
+    const float4 _e59 = to_gradient_space(quad.gradient_to, kind_2);
+    out_.fill_to = _e59;
+    QuadVarying _e60 = out_;
+    const QuadVarying quadvarying = _e60;
     const VertexOutput_vs_quad quadvarying_1 = { quadvarying.quad_id, quadvarying.local, quadvarying.fill_from, quadvarying.fill_to, quadvarying.position };
     return quadvarying_1;
 }
 
 float4 fs_quad(FragmentInput_fs_quad fragmentinput_fs_quad) : SV_Target0
 {
-    QuadVarying input = { fragmentinput_fs_quad.position_4, fragmentinput_fs_quad.quad_id_1, fragmentinput_fs_quad.local_9, fragmentinput_fs_quad.fill_from_1, fragmentinput_fs_quad.fill_to_1 };
+    QuadVarying input = { fragmentinput_fs_quad.position_4, fragmentinput_fs_quad.quad_id_1, fragmentinput_fs_quad.local_11, fragmentinput_fs_quad.fill_from_1, fragmentinput_fs_quad.fill_to_1 };
     float4 background = (float4)0;
-    bool local = (bool)0;
     bool local_1 = (bool)0;
+    bool local_2 = (bool)0;
     float4 color = (float4)0;
     float border_coverage = 1.0;
-    bool local_2 = (bool)0;
+    bool local_3 = (bool)0;
 
     Quad quad_1 = ConstructQuad(asfloat(b_quads.Load4(input.quad_id*208+0)), asfloat(b_quads.Load4(input.quad_id*208+16)), asfloat(b_quads.Load4(input.quad_id*208+32)), asfloat(b_quads.Load4(input.quad_id*208+48)), asfloat(b_quads.Load4(input.quad_id*208+64)), asfloat(b_quads.Load4(input.quad_id*208+80)), asfloat(b_quads.Load4(input.quad_id*208+96)), asfloat(b_quads.Load4(input.quad_id*208+112)), asfloat(b_quads.Load4(input.quad_id*208+128)), asfloat(b_quads.Load4(input.quad_id*208+144)), asfloat(b_quads.Load4(input.quad_id*208+160)), asfloat(b_quads.Load4(input.quad_id*208+176)), asfloat(b_quads.Load4(input.quad_id*208+192)));
     float2 point_4 = input.local;
@@ -570,17 +632,17 @@ float4 fs_quad(FragmentInput_fs_quad fragmentinput_fs_quad) : SV_Target0
     }
     const bool _e34 = is_identity(quad_1.transform, quad_1.translation);
     if (_e34) {
-        local = all((quad_1.corner_radii == (0.0).xxxx));
-    } else {
-        local = false;
-    }
-    bool _e43 = local;
-    if (_e43) {
-        local_1 = all((quad_1.border_widths == (0.0).xxxx));
+        local_1 = all((quad_1.corner_radii == (0.0).xxxx));
     } else {
         local_1 = false;
     }
-    bool _e52 = local_1;
+    bool _e43 = local_1;
+    if (_e43) {
+        local_2 = all((quad_1.border_widths == (0.0).xxxx));
+    } else {
+        local_2 = false;
+    }
+    bool _e52 = local_2;
     if (_e52) {
         float4 _e53 = background;
         return (_e53 * float4(1.0, 1.0, 1.0, _e13));
@@ -592,11 +654,11 @@ float4 fs_quad(FragmentInput_fs_quad fragmentinput_fs_quad) : SV_Target0
     if (any((widths > (0.0).xxxx))) {
         float2 inner_size = (quad_1.bounds.zw - float2((widths.w + widths.y), (widths.x + widths.z)));
         if ((inner_size.x > 0.0)) {
-            local_2 = (inner_size.y > 0.0);
+            local_3 = (inner_size.y > 0.0);
         } else {
-            local_2 = false;
+            local_3 = false;
         }
-        bool _e90 = local_2;
+        bool _e90 = local_3;
         if (_e90) {
             float4 inner_bounds = float4((quad_1.bounds.xy + float2(widths.w, widths.x)), inner_size);
             float4 r = quad_1.corner_radii;
@@ -635,25 +697,25 @@ VertexOutput_vs_shadow vs_shadow(uint vertex_id_1 : SV_VertexID, uint instance_i
 
     const float2 _e2 = unit_vertex((_NagaConstants.first_vertex + vertex_id_1));
     Shadow shadow = ConstructShadow(asfloat(b_shadows.Load4((_NagaConstants.first_instance + instance_id_1)*160+0)), asfloat(b_shadows.Load4((_NagaConstants.first_instance + instance_id_1)*160+16)), asfloat(b_shadows.Load4((_NagaConstants.first_instance + instance_id_1)*160+32)), asfloat(b_shadows.Load4((_NagaConstants.first_instance + instance_id_1)*160+48)), asfloat(b_shadows.Load4((_NagaConstants.first_instance + instance_id_1)*160+64)), asfloat(b_shadows.Load4((_NagaConstants.first_instance + instance_id_1)*160+80)), asfloat(b_shadows.Load4((_NagaConstants.first_instance + instance_id_1)*160+96)), asfloat(b_shadows.Load4((_NagaConstants.first_instance + instance_id_1)*160+112)), asfloat(b_shadows.Load4((_NagaConstants.first_instance + instance_id_1)*160+128)), asfloat(b_shadows.Load4((_NagaConstants.first_instance + instance_id_1)*160+144)));
-    const float _e12 = edge_margin(shadow.transform, shadow.translation);
-    float margin = ((3.0 * shadow.params.x) + _e12);
-    float4 bounds_3 = float4((shadow.bounds.xy - (margin).xx), (shadow.bounds.zw + ((2.0 * margin)).xx));
-    float2 local_21 = (bounds_3.xy + (_e2 * bounds_3.zw));
-    const float2 _e33 = transform_point(local_21, shadow.transform, shadow.translation);
-    const float4 _e34 = to_ndc(_e33);
-    out_1.position = _e34;
+    const float _e14 = edge_margin(shadow.transform, shadow.translation);
+    float margin_1 = (max(0.5, (3.0 * shadow.params.x)) + _e14);
+    float4 bounds_3 = float4((shadow.bounds.xy - (margin_1).xx), (shadow.bounds.zw + ((2.0 * margin_1)).xx));
+    float2 local_25 = (bounds_3.xy + (_e2 * bounds_3.zw));
+    const float2 _e35 = transform_point(local_25, shadow.transform, shadow.translation);
+    const float4 _e36 = to_ndc(_e35);
+    out_1.position = _e36;
     out_1.shadow_id = (_NagaConstants.first_instance + instance_id_1);
-    out_1.local = local_21;
-    ShadowVarying _e37 = out_1;
-    const ShadowVarying shadowvarying = _e37;
+    out_1.local = local_25;
+    ShadowVarying _e39 = out_1;
+    const ShadowVarying shadowvarying = _e39;
     const VertexOutput_vs_shadow shadowvarying_1 = { shadowvarying.shadow_id, shadowvarying.local, shadowvarying.position };
     return shadowvarying_1;
 }
 
 float4 fs_shadow(FragmentInput_fs_shadow fragmentinput_fs_shadow) : SV_Target0
 {
-    ShadowVarying input_1 = { fragmentinput_fs_shadow.position_6, fragmentinput_fs_shadow.shadow_id_1, fragmentinput_fs_shadow.local_11 };
-    float y = (float)0;
+    ShadowVarying input_1 = { fragmentinput_fs_shadow.position_6, fragmentinput_fs_shadow.shadow_id_1, fragmentinput_fs_shadow.local_13 };
+    bool local_4 = (bool)0;
     float alpha = 0.0;
     int i = int(0);
 
@@ -664,49 +726,54 @@ float4 fs_shadow(FragmentInput_fs_shadow fragmentinput_fs_shadow) : SV_Target0
     if ((_e13 <= 0.0)) {
         return (0.0).xxxx;
     }
-    float sigma_2 = shadow_1.params.x;
+    float sigma = shadow_1.params.x;
     float2 half_size_2 = (shadow_1.bounds.zw * 0.5);
     float2 center_1 = (shadow_1.bounds.xy + half_size_2);
     float2 center_to_point_2 = (point_5 - center_1);
-    const float _e29 = pick_corner_radius(center_to_point_2, shadow_1.corner_radii);
-    if ((sigma_2 <= 0.0)) {
-        const float _e34 = rounded_rect_sdf(point_5, shadow_1.bounds, shadow_1.corner_radii);
-        return (shadow_1.color * float4(1.0, 1.0, 1.0, (saturate((0.5 - (_e34 * _e6))) * _e13)));
+    if ((sigma <= 0.0)) {
+        const float _e32 = rounded_rect_sdf(point_5, shadow_1.bounds, shadow_1.corner_radii);
+        return (shadow_1.color * float4(1.0, 1.0, 1.0, (saturate((0.5 - (_e32 * _e6))) * _e13)));
     }
+    float k_1 = (0.70710677 / sigma);
     float low_2 = (center_to_point_2.y - half_size_2.y);
     float high_2 = (center_to_point_2.y + half_size_2.y);
-    float start = clamp((-3.0 * sigma_2), low_2, high_2);
-    float end = clamp((3.0 * sigma_2), low_2, high_2);
-    float step_ = ((end - start) / 4.0);
-    y = (start + (step_ * 0.5));
+    float start = clamp((-3.0 * sigma), low_2, high_2);
+    float end = clamp((3.0 * sigma), low_2, high_2);
+    float4 r_1 = shadow_1.corner_radii;
+    if (((center_to_point_2.y - end) >= (max(r_1.x, r_1.y) - half_size_2.y))) {
+        local_4 = ((center_to_point_2.y - start) <= (half_size_2.y - max(r_1.z, r_1.w)));
+    } else {
+        local_4 = false;
+    }
+    bool straight = local_4;
+    int n = (straight ? int(1) : int(8));
+    float step_ = ((end - start) / float(n));
     uint2 loop_bound = uint2(4294967295u, 4294967295u);
     bool loop_init = true;
     while(true) {
         if (all(loop_bound == uint2(0u, 0u))) { break; }
         loop_bound -= uint2(loop_bound.y == 0u, 1u);
         if (!loop_init) {
-            int _e85 = i;
-            i = asint(asuint(_e85) + asuint(int(1)));
+            int _e114 = i;
+            i = asint(asuint(_e114) + asuint(int(1)));
         }
         loop_init = false;
-        int _e69 = i;
-        if ((_e69 < int(4))) {
+        int _e89 = i;
+        if ((_e89 < n)) {
         } else {
             break;
         }
         {
-            float _e74 = y;
-            const float _e76 = blur_along_x(center_to_point_2.x, (center_to_point_2.y - _e74), sigma_2, _e29, half_size_2);
-            float _e77 = alpha;
-            float _e78 = y;
-            const float _e79 = gaussian(_e78, sigma_2);
-            alpha = (_e77 + ((_e76 * _e79) * step_));
-            float _e83 = y;
-            y = (_e83 + step_);
+            int _e91 = i;
+            float y_2 = (start + (step_ * float(_e91)));
+            const float2 _e98 = erf((float2(y_2, (y_2 + step_)) * k_1));
+            const float _e105 = blur_along_x(center_to_point_2.x, ((center_to_point_2.y - y_2) - (step_ * 0.5)), k_1, r_1, half_size_2);
+            float _e106 = alpha;
+            alpha = (_e106 + ((_e105 * 0.5) * (_e98.y - _e98.x)));
         }
     }
-    float _e89 = alpha;
-    return (shadow_1.color * float4(1.0, 1.0, 1.0, (_e89 * _e13)));
+    float _e118 = alpha;
+    return (shadow_1.color * float4(1.0, 1.0, 1.0, (_e118 * _e13)));
 }
 
 Sprite ConstructSprite(float4 arg0, float4 arg1, float4 arg2, float4 arg3, float4 arg4, float4 arg5, float4 arg6, float4 arg7, float4 arg8) {
@@ -729,13 +796,13 @@ VertexOutput_vs_sprite vs_sprite(uint vertex_id_2 : SV_VertexID, uint instance_i
 
     const float2 _e2 = unit_vertex((_NagaConstants.first_vertex + vertex_id_2));
     Sprite sprite = ConstructSprite(asfloat(b_sprites.Load4((_NagaConstants.first_instance + instance_id_2)*144+0)), asfloat(b_sprites.Load4((_NagaConstants.first_instance + instance_id_2)*144+16)), asfloat(b_sprites.Load4((_NagaConstants.first_instance + instance_id_2)*144+32)), asfloat(b_sprites.Load4((_NagaConstants.first_instance + instance_id_2)*144+48)), asfloat(b_sprites.Load4((_NagaConstants.first_instance + instance_id_2)*144+64)), asfloat(b_sprites.Load4((_NagaConstants.first_instance + instance_id_2)*144+80)), asfloat(b_sprites.Load4((_NagaConstants.first_instance + instance_id_2)*144+96)), asfloat(b_sprites.Load4((_NagaConstants.first_instance + instance_id_2)*144+112)), asfloat(b_sprites.Load4((_NagaConstants.first_instance + instance_id_2)*144+128)));
-    float2 local_22 = (sprite.bounds.xy + (_e2 * sprite.bounds.zw));
-    const float2 _e16 = transform_point(local_22, sprite.transform, sprite.translation);
+    float2 local_26 = (sprite.bounds.xy + (_e2 * sprite.bounds.zw));
+    const float2 _e16 = transform_point(local_26, sprite.transform, sprite.translation);
     const float4 _e17 = to_ndc(_e16);
     out_2.position = _e17;
     out_2.sprite_id = (_NagaConstants.first_instance + instance_id_2);
     out_2.texel = (sprite.tile.xy + (_e2 * sprite.tile.zw));
-    out_2.local = local_22;
+    out_2.local = local_26;
     SpriteVarying _e27 = out_2;
     const SpriteVarying spritevarying = _e27;
     const VertexOutput_vs_sprite spritevarying_1 = { spritevarying.sprite_id, spritevarying.texel, spritevarying.local, spritevarying.position };
@@ -744,7 +811,7 @@ VertexOutput_vs_sprite vs_sprite(uint vertex_id_2 : SV_VertexID, uint instance_i
 
 float4 fs_sprite(FragmentInput_fs_sprite fragmentinput_fs_sprite) : SV_Target0
 {
-    SpriteVarying input_2 = { fragmentinput_fs_sprite.position_8, fragmentinput_fs_sprite.sprite_id_1, fragmentinput_fs_sprite.texel_2, fragmentinput_fs_sprite.local_13 };
+    SpriteVarying input_2 = { fragmentinput_fs_sprite.position_8, fragmentinput_fs_sprite.sprite_id_1, fragmentinput_fs_sprite.texel_2, fragmentinput_fs_sprite.local_15 };
     Sprite sprite_1 = ConstructSprite(asfloat(b_sprites.Load4(input_2.sprite_id*144+0)), asfloat(b_sprites.Load4(input_2.sprite_id*144+16)), asfloat(b_sprites.Load4(input_2.sprite_id*144+32)), asfloat(b_sprites.Load4(input_2.sprite_id*144+48)), asfloat(b_sprites.Load4(input_2.sprite_id*144+64)), asfloat(b_sprites.Load4(input_2.sprite_id*144+80)), asfloat(b_sprites.Load4(input_2.sprite_id*144+96)), asfloat(b_sprites.Load4(input_2.sprite_id*144+112)), asfloat(b_sprites.Load4(input_2.sprite_id*144+128)));
     const float _e6 = pixels_per_local(input_2.local);
     const float _e14 = coverage(input_2.local, sprite_1.content_mask, sprite_1.mask_radii, _e6, input_2.position.xy, sprite_1.clip_, sprite_1.clip_radii);
@@ -780,14 +847,14 @@ VertexOutput_vs_path_sprite vs_path_sprite(uint vertex_id_3 : SV_VertexID, uint 
 
     const float2 _e2 = unit_vertex((_NagaConstants.first_vertex + vertex_id_3));
     PathSprite sprite_2 = ConstructPathSprite(asfloat(b_path_sprites.Load4((_NagaConstants.first_instance + instance_id_3)*192+0)), asfloat(b_path_sprites.Load4((_NagaConstants.first_instance + instance_id_3)*192+16)), asfloat(b_path_sprites.Load4((_NagaConstants.first_instance + instance_id_3)*192+32)), asfloat(b_path_sprites.Load4((_NagaConstants.first_instance + instance_id_3)*192+48)), asfloat(b_path_sprites.Load4((_NagaConstants.first_instance + instance_id_3)*192+64)), asfloat(b_path_sprites.Load4((_NagaConstants.first_instance + instance_id_3)*192+80)), asfloat(b_path_sprites.Load4((_NagaConstants.first_instance + instance_id_3)*192+96)), asfloat(b_path_sprites.Load4((_NagaConstants.first_instance + instance_id_3)*192+112)), asfloat(b_path_sprites.Load4((_NagaConstants.first_instance + instance_id_3)*192+128)), asfloat(b_path_sprites.Load4((_NagaConstants.first_instance + instance_id_3)*192+144)), asfloat(b_path_sprites.Load4((_NagaConstants.first_instance + instance_id_3)*192+160)), asfloat(b_path_sprites.Load4((_NagaConstants.first_instance + instance_id_3)*192+176)));
-    float2 local_23 = (sprite_2.bounds.xy + (_e2 * sprite_2.bounds.zw));
+    float2 local_27 = (sprite_2.bounds.xy + (_e2 * sprite_2.bounds.zw));
     uint kind_4 = naga_f2u32(sprite_2.gradient.w);
-    const float2 _e19 = transform_point(local_23, sprite_2.transform, sprite_2.translation);
+    const float2 _e19 = transform_point(local_27, sprite_2.transform, sprite_2.translation);
     const float4 _e20 = to_ndc(_e19);
     out_3.position = _e20;
     out_3.sprite_id = (_NagaConstants.first_instance + instance_id_3);
     out_3.texel = (sprite_2.tile.xy + (_e2 * sprite_2.tile.zw));
-    out_3.local = local_23;
+    out_3.local = local_27;
     const float4 _e32 = to_gradient_space(sprite_2.background, kind_4);
     out_3.fill_from = _e32;
     const float4 _e35 = to_gradient_space(sprite_2.gradient_to, kind_4);
@@ -800,7 +867,7 @@ VertexOutput_vs_path_sprite vs_path_sprite(uint vertex_id_3 : SV_VertexID, uint 
 
 float4 fs_path_sprite(FragmentInput_fs_path_sprite fragmentinput_fs_path_sprite) : SV_Target0
 {
-    PathSpriteVarying input_3 = { fragmentinput_fs_path_sprite.position_10, fragmentinput_fs_path_sprite.sprite_id_3, fragmentinput_fs_path_sprite.texel_4, fragmentinput_fs_path_sprite.local_15, fragmentinput_fs_path_sprite.fill_from_3, fragmentinput_fs_path_sprite.fill_to_3 };
+    PathSpriteVarying input_3 = { fragmentinput_fs_path_sprite.position_10, fragmentinput_fs_path_sprite.sprite_id_3, fragmentinput_fs_path_sprite.texel_4, fragmentinput_fs_path_sprite.local_17, fragmentinput_fs_path_sprite.fill_from_3, fragmentinput_fs_path_sprite.fill_to_3 };
     float4 fill = (float4)0;
 
     PathSprite sprite_3 = ConstructPathSprite(asfloat(b_path_sprites.Load4(input_3.sprite_id*192+0)), asfloat(b_path_sprites.Load4(input_3.sprite_id*192+16)), asfloat(b_path_sprites.Load4(input_3.sprite_id*192+32)), asfloat(b_path_sprites.Load4(input_3.sprite_id*192+48)), asfloat(b_path_sprites.Load4(input_3.sprite_id*192+64)), asfloat(b_path_sprites.Load4(input_3.sprite_id*192+80)), asfloat(b_path_sprites.Load4(input_3.sprite_id*192+96)), asfloat(b_path_sprites.Load4(input_3.sprite_id*192+112)), asfloat(b_path_sprites.Load4(input_3.sprite_id*192+128)), asfloat(b_path_sprites.Load4(input_3.sprite_id*192+144)), asfloat(b_path_sprites.Load4(input_3.sprite_id*192+160)), asfloat(b_path_sprites.Load4(input_3.sprite_id*192+176)));
@@ -843,13 +910,13 @@ VertexOutput_vs_poly_sprite vs_poly_sprite(uint vertex_id_4 : SV_VertexID, uint 
 
     const float2 _e2 = unit_vertex((_NagaConstants.first_vertex + vertex_id_4));
     PolySprite sprite_4 = ConstructPolySprite(asfloat(b_poly_sprites.Load4((_NagaConstants.first_instance + instance_id_4)*144+0)), asfloat(b_poly_sprites.Load4((_NagaConstants.first_instance + instance_id_4)*144+16)), asfloat(b_poly_sprites.Load4((_NagaConstants.first_instance + instance_id_4)*144+32)), asfloat(b_poly_sprites.Load4((_NagaConstants.first_instance + instance_id_4)*144+48)), asfloat(b_poly_sprites.Load4((_NagaConstants.first_instance + instance_id_4)*144+64)), asfloat(b_poly_sprites.Load4((_NagaConstants.first_instance + instance_id_4)*144+80)), asfloat(b_poly_sprites.Load4((_NagaConstants.first_instance + instance_id_4)*144+96)), asfloat(b_poly_sprites.Load4((_NagaConstants.first_instance + instance_id_4)*144+112)), asfloat(b_poly_sprites.Load4((_NagaConstants.first_instance + instance_id_4)*144+128)));
-    float2 local_24 = (sprite_4.bounds.xy + (_e2 * sprite_4.bounds.zw));
-    const float2 _e16 = transform_point(local_24, sprite_4.transform, sprite_4.translation);
+    float2 local_28 = (sprite_4.bounds.xy + (_e2 * sprite_4.bounds.zw));
+    const float2 _e16 = transform_point(local_28, sprite_4.transform, sprite_4.translation);
     const float4 _e17 = to_ndc(_e16);
     out_4.position = _e17;
     out_4.sprite_id = (_NagaConstants.first_instance + instance_id_4);
     out_4.texel = (sprite_4.tile.xy + (_e2 * sprite_4.tile.zw));
-    out_4.local = local_24;
+    out_4.local = local_28;
     SpriteVarying _e27 = out_4;
     const SpriteVarying spritevarying_2 = _e27;
     const VertexOutput_vs_poly_sprite spritevarying_2_ = { spritevarying_2.sprite_id, spritevarying_2.texel, spritevarying_2.local, spritevarying_2.position };
@@ -858,7 +925,7 @@ VertexOutput_vs_poly_sprite vs_poly_sprite(uint vertex_id_4 : SV_VertexID, uint 
 
 float4 fs_poly_sprite(FragmentInput_fs_poly_sprite fragmentinput_fs_poly_sprite) : SV_Target0
 {
-    SpriteVarying input_4 = { fragmentinput_fs_poly_sprite.position_12, fragmentinput_fs_poly_sprite.sprite_id_5, fragmentinput_fs_poly_sprite.texel_6, fragmentinput_fs_poly_sprite.local_17 };
+    SpriteVarying input_4 = { fragmentinput_fs_poly_sprite.position_12, fragmentinput_fs_poly_sprite.sprite_id_5, fragmentinput_fs_poly_sprite.texel_6, fragmentinput_fs_poly_sprite.local_19 };
     PolySprite sprite_5 = ConstructPolySprite(asfloat(b_poly_sprites.Load4(input_4.sprite_id*144+0)), asfloat(b_poly_sprites.Load4(input_4.sprite_id*144+16)), asfloat(b_poly_sprites.Load4(input_4.sprite_id*144+32)), asfloat(b_poly_sprites.Load4(input_4.sprite_id*144+48)), asfloat(b_poly_sprites.Load4(input_4.sprite_id*144+64)), asfloat(b_poly_sprites.Load4(input_4.sprite_id*144+80)), asfloat(b_poly_sprites.Load4(input_4.sprite_id*144+96)), asfloat(b_poly_sprites.Load4(input_4.sprite_id*144+112)), asfloat(b_poly_sprites.Load4(input_4.sprite_id*144+128)));
     const float _e6 = pixels_per_local(input_4.local);
     const float _e14 = coverage(input_4.local, sprite_5.content_mask, sprite_5.mask_radii, _e6, input_4.position.xy, sprite_5.clip_, sprite_5.clip_radii);
@@ -889,13 +956,13 @@ VertexOutput_vs_image vs_image(uint vertex_id_5 : SV_VertexID, uint instance_id_
 
     const float2 _e2 = unit_vertex((_NagaConstants.first_vertex + vertex_id_5));
     ImageSprite image = ConstructImageSprite(asfloat(b_images.Load4((_NagaConstants.first_instance + instance_id_5)*128+0)), asfloat(b_images.Load4((_NagaConstants.first_instance + instance_id_5)*128+16)), asfloat(b_images.Load4((_NagaConstants.first_instance + instance_id_5)*128+32)), asfloat(b_images.Load4((_NagaConstants.first_instance + instance_id_5)*128+48)), asfloat(b_images.Load4((_NagaConstants.first_instance + instance_id_5)*128+64)), asfloat(b_images.Load4((_NagaConstants.first_instance + instance_id_5)*128+80)), asfloat(b_images.Load4((_NagaConstants.first_instance + instance_id_5)*128+96)), asfloat(b_images.Load4((_NagaConstants.first_instance + instance_id_5)*128+112)));
-    float2 local_25 = (image.bounds.xy + (_e2 * image.bounds.zw));
-    const float2 _e16 = transform_point(local_25, image.transform, image.translation);
+    float2 local_29 = (image.bounds.xy + (_e2 * image.bounds.zw));
+    const float2 _e16 = transform_point(local_29, image.transform, image.translation);
     const float4 _e17 = to_ndc(_e16);
     out_5.position = _e17;
     out_5.image_id = (_NagaConstants.first_instance + instance_id_5);
     out_5.uv = _e2;
-    out_5.local = local_25;
+    out_5.local = local_29;
     ImageVarying _e21 = out_5;
     const ImageVarying imagevarying = _e21;
     const VertexOutput_vs_image imagevarying_1 = { imagevarying.image_id, imagevarying.uv, imagevarying.local, imagevarying.position };
@@ -904,21 +971,148 @@ VertexOutput_vs_image vs_image(uint vertex_id_5 : SV_VertexID, uint instance_id_
 
 float4 fs_image(FragmentInput_fs_image fragmentinput_fs_image) : SV_Target0
 {
-    ImageVarying input_5 = { fragmentinput_fs_image.position_14, fragmentinput_fs_image.image_id_1, fragmentinput_fs_image.uv_1, fragmentinput_fs_image.local_19 };
-    bool local_3 = (bool)0;
+    ImageVarying input_5 = { fragmentinput_fs_image.position_14, fragmentinput_fs_image.image_id_1, fragmentinput_fs_image.uv_2, fragmentinput_fs_image.local_21 };
+    bool local_5 = (bool)0;
 
-    float4 color_6 = t_atlas.Sample(s_image, input_5.uv);
+    float4 color_7 = t_atlas.Sample(s_image, input_5.uv);
     ImageSprite image_1 = ConstructImageSprite(asfloat(b_images.Load4(input_5.image_id*128+0)), asfloat(b_images.Load4(input_5.image_id*128+16)), asfloat(b_images.Load4(input_5.image_id*128+32)), asfloat(b_images.Load4(input_5.image_id*128+48)), asfloat(b_images.Load4(input_5.image_id*128+64)), asfloat(b_images.Load4(input_5.image_id*128+80)), asfloat(b_images.Load4(input_5.image_id*128+96)), asfloat(b_images.Load4(input_5.image_id*128+112)));
     const float _e10 = pixels_per_local(input_5.local);
     const float _e18 = coverage(input_5.local, image_1.content_mask, image_1.mask_radii, _e10, input_5.position.xy, image_1.clip_, image_1.clip_radii);
     if (!((_e18 <= 0.0))) {
-        local_3 = (color_6.w <= 0.0);
+        local_5 = (color_7.w <= 0.0);
     } else {
-        local_3 = true;
+        local_5 = true;
     }
-    bool _e28 = local_3;
+    bool _e28 = local_5;
     if (_e28) {
         return (0.0).xxxx;
     }
-    return float4((color_6.xyz / (color_6.w).xxx), ((color_6.w * _e18) * image_1.params.x));
+    return float4((color_7.xyz / (color_7.w).xxx), ((color_7.w * _e18) * image_1.params.x));
+}
+
+Backdrop ConstructBackdrop(float4 arg0, float4 arg1, float4 arg2, float4 arg3, float4 arg4, float4 arg5, float4 arg6, float4 arg7, float4 arg8, float4 arg9, float4 arg10) {
+    Backdrop ret = (Backdrop)0;
+    ret.region = arg0;
+    ret.limits = arg1;
+    ret.params = arg2;
+    ret.bounds = arg3;
+    ret.corner_radii = arg4;
+    ret.content_mask = arg5;
+    ret.mask_radii = arg6;
+    ret.transform = arg7;
+    ret.translation = arg8;
+    ret.clip_ = arg9;
+    ret.clip_radii = arg10;
+    return ret;
+}
+
+VertexOutput_vs_backdrop vs_backdrop(uint vertex_id_6 : SV_VertexID, uint instance_id_6 : SV_InstanceID)
+{
+    BackdropVarying out_6 = (BackdropVarying)0;
+
+    const float2 _e2 = unit_vertex((_NagaConstants.first_vertex + vertex_id_6));
+    Backdrop b = ConstructBackdrop(asfloat(b_backdrops.Load4((_NagaConstants.first_instance + instance_id_6)*176+0)), asfloat(b_backdrops.Load4((_NagaConstants.first_instance + instance_id_6)*176+16)), asfloat(b_backdrops.Load4((_NagaConstants.first_instance + instance_id_6)*176+32)), asfloat(b_backdrops.Load4((_NagaConstants.first_instance + instance_id_6)*176+48)), asfloat(b_backdrops.Load4((_NagaConstants.first_instance + instance_id_6)*176+64)), asfloat(b_backdrops.Load4((_NagaConstants.first_instance + instance_id_6)*176+80)), asfloat(b_backdrops.Load4((_NagaConstants.first_instance + instance_id_6)*176+96)), asfloat(b_backdrops.Load4((_NagaConstants.first_instance + instance_id_6)*176+112)), asfloat(b_backdrops.Load4((_NagaConstants.first_instance + instance_id_6)*176+128)), asfloat(b_backdrops.Load4((_NagaConstants.first_instance + instance_id_6)*176+144)), asfloat(b_backdrops.Load4((_NagaConstants.first_instance + instance_id_6)*176+160)));
+    out_6.id = (_NagaConstants.first_instance + instance_id_6);
+    if ((b.params.y < 0.0)) {
+        out_6.position = float4(((_e2 * float2(2.0, -2.0)) + float2(-1.0, 1.0)), 0.0, 1.0);
+        out_6.texel = (b.region.xy + (_e2 * b.region.zw));
+        out_6.local = _e2;
+    } else {
+        const float _e34 = edge_margin(b.transform, b.translation);
+        float margin_2 = max(0.5, _e34);
+        float2 local_30 = ((b.bounds.xy + (_e2 * b.bounds.zw)) + (((_e2 * 2.0) - (1.0).xx) * margin_2));
+        const float2 _e52 = transform_point(local_30, b.transform, b.translation);
+        const float4 _e54 = to_ndc(_e52);
+        out_6.position = _e54;
+        out_6.texel = ((_e52 - b.region.xy) * b.region.zw);
+        out_6.local = local_30;
+    }
+    BackdropVarying _e63 = out_6;
+    const BackdropVarying backdropvarying = _e63;
+    const VertexOutput_vs_backdrop backdropvarying_1 = { backdropvarying.id, backdropvarying.texel, backdropvarying.local, backdropvarying.position };
+    return backdropvarying_1;
+}
+
+int naga_f2i32(float value) {
+    return int(clamp(value, -2147483600.0, 2147483500.0));
+}
+
+uint2 NagaMipDimensions2D(Texture2D<float4> tex, uint mip_level)
+{
+    uint4 ret;
+    tex.GetDimensions(mip_level, ret.x, ret.y, ret.z);
+    return ret.xy;
+}
+
+float4 fs_backdrop(FragmentInput_fs_backdrop fragmentinput_fs_backdrop) : SV_Target0
+{
+    BackdropVarying input_6 = { fragmentinput_fs_backdrop.position_16, fragmentinput_fs_backdrop.id_1, fragmentinput_fs_backdrop.texel_8, fragmentinput_fs_backdrop.local_23 };
+    float alpha_1 = 1.0;
+    float4 color_1 = (float4)0;
+    float total = 1.0;
+    float i_1 = 1.0;
+
+    Backdrop b_1 = ConstructBackdrop(asfloat(b_backdrops.Load4(input_6.id*176+0)), asfloat(b_backdrops.Load4(input_6.id*176+16)), asfloat(b_backdrops.Load4(input_6.id*176+32)), asfloat(b_backdrops.Load4(input_6.id*176+48)), asfloat(b_backdrops.Load4(input_6.id*176+64)), asfloat(b_backdrops.Load4(input_6.id*176+80)), asfloat(b_backdrops.Load4(input_6.id*176+96)), asfloat(b_backdrops.Load4(input_6.id*176+112)), asfloat(b_backdrops.Load4(input_6.id*176+128)), asfloat(b_backdrops.Load4(input_6.id*176+144)), asfloat(b_backdrops.Load4(input_6.id*176+160)));
+    const float _e6 = pixels_per_local(input_6.local);
+    if ((b_1.params.z > 0.0)) {
+        int2 pixel = int2(naga_f2i32(input_6.position.x), naga_f2i32(input_6.position.y));
+        float4 frame = t_atlas.Load(int3(pixel, int(0)));
+        return float4((frame.xyz / (max(frame.w, 1e-7)).xxx), frame.w);
+    }
+    if ((b_1.params.y >= 0.0)) {
+        const float _e42 = coverage(input_6.local, b_1.content_mask, b_1.mask_radii, _e6, input_6.position.xy, b_1.clip_, b_1.clip_radii);
+        const float _e49 = mask_coverage(input_6.local, b_1.bounds, b_1.corner_radii, _e6);
+        alpha_1 = ((b_1.params.y * _e42) * _e49);
+        float _e51 = alpha_1;
+        if ((_e51 <= 0.0)) {
+            return (0.0).xxxx;
+        }
+    }
+    float2 inv_1 = ((1.0).xx / float2(NagaMipDimensions2D(t_atlas, int(0))));
+    float2 limit_1 = b_1.limits.xy;
+    const float4 _e66 = backdrop_sample(input_6.texel, limit_1, inv_1);
+    color_1 = _e66;
+    float sigma_1 = b_1.params.x;
+    if ((sigma_1 > 0.0)) {
+        float k_2 = (-0.5 / (sigma_1 * sigma_1));
+        uint2 loop_bound_1 = uint2(4294967295u, 4294967295u);
+        bool loop_init_1 = true;
+        while(true) {
+            if (all(loop_bound_1 == uint2(0u, 0u))) { break; }
+            loop_bound_1 -= uint2(loop_bound_1.y == 0u, 1u);
+            if (!loop_init_1) {
+                float _e118 = i_1;
+                i_1 = (_e118 + 2.0);
+            }
+            loop_init_1 = false;
+            float _e79 = i_1;
+            if ((_e79 <= ceil((3.0 * sigma_1)))) {
+            } else {
+                break;
+            }
+            {
+                float _e84 = i_1;
+                float _e85 = i_1;
+                float2 pair = float2(_e84, (_e85 + 1.0));
+                float2 weight = exp(((pair * pair) * k_2));
+                float sum = (weight.x + weight.y);
+                float _e97 = i_1;
+                float2 delta_1 = (b_1.limits.zw * (_e97 + (weight.y / max(sum, 1e-20))));
+                float4 _e104 = color_1;
+                const float4 _e107 = backdrop_sample((input_6.texel - delta_1), limit_1, inv_1);
+                const float4 _e110 = backdrop_sample((input_6.texel + delta_1), limit_1, inv_1);
+                color_1 = (_e104 + (sum * (_e107 + _e110)));
+                float _e114 = total;
+                total = (_e114 + (2.0 * sum));
+            }
+        }
+        float4 _e121 = color_1;
+        float _e122 = total;
+        color_1 = (_e121 / (_e122).xxxx);
+    }
+    float4 _e125 = color_1;
+    float _e128 = color_1.w;
+    float _e134 = color_1.w;
+    float _e135 = alpha_1;
+    return float4((_e125.xyz / (max(_e128, 1e-7)).xxx), (_e134 * _e135));
 }

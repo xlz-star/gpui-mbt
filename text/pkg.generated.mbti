@@ -44,13 +44,14 @@ pub(all) struct TextRun {
 pub(all) struct TextStyle {
   font_size : Float
   line_height : Float
+  letter_spacing : Float?
   family : String
   weight : Int32
   italic : Bool
   underline : Bool
   strikethrough : Bool
 }
-pub fn TextStyle::new(font_size? : Float, line_height? : Float, family? : String, weight? : Int32, italic? : Bool, underline? : Bool, strikethrough? : Bool) -> Self
+pub fn TextStyle::new(font_size? : Float, line_height? : Float, letter_spacing? : Float, family? : String, weight? : Int32, italic? : Bool, underline? : Bool, strikethrough? : Bool) -> Self
 
 type TextSystem
 pub fn TextSystem::finish_frame(Self) -> Unit

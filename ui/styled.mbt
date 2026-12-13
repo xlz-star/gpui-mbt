@@ -557,7 +557,14 @@ pub fn Div::corner_radii(self : Div, radii : @scene.Corners) -> Div {
 }
 
 ///|
-/// 追加一层盒阴影；可多次调用叠加。
+/// 模糊元素圆角范围内的背景，sigma 单位为逻辑像素。非正值关闭。
+pub fn Div::backdrop_blur(self : Div, sigma : Float) -> Div {
+  self.style.backdrop_blur = sigma
+  self
+}
+
+///|
+/// 追加一层盒阴影，可多次调用叠加。blur 是逻辑像素表示的高斯标准差。
 pub fn Div::shadow(
   self : Div,
   color : @scene.Rgba,
@@ -728,6 +735,13 @@ pub fn Div::text_size(self : Div, size : Float) -> Div {
 pub fn Div::line_height(self : Div, height : Float) -> Div {
   let s = self.style
   s.text.line_height = Some(height)
+  self
+}
+
+///|
+/// 指定字距（逻辑像素），由子孙元素继承，覆盖系统自动字距。
+pub fn Div::letter_spacing(self : Div, spacing : Float) -> Div {
+  self.style.text.letter_spacing = Some(spacing)
   self
 }
 

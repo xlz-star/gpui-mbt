@@ -156,8 +156,8 @@ pub fn LayoutGlyph::physical(
   let x_off = self.font_size * self.x_offset
   let y_off = self.font_size * self.y_offset
   let pos_x = (self.x + x_off) * scale + offset.0
-  // Hinting in Y axis (match upstream idea): truncate to integral.
-  let y = ((self.y - y_off) * scale + offset.1).to_int()
+  // gpui-mbt：基线与字形偏移合成后才对齐到最近的设备像素，避免正负坐标向零偏移。
+  let y = ((self.y - y_off) * scale + offset.1).round().to_int()
   let (x, x_bin) = SubpixelBin::new(pos_x)
   let cache_key = glyph_cache_key(
     self.font_id,
@@ -1055,7 +1055,8 @@ pub fn layout_from_shape(
     }
     _ => ()
   }
-  let max_w = if width_opt is Some(w) { w } else { 0.0F }
+  // 逐词与逐字累加的 Float 末位可能不同，按实测宽度重新排版时不要误折行。
+  let max_w = if width_opt is Some(w) { w + w.abs() * 1.0e-6F } else { 0.0F }
   match wrap {
     Glyph | Word | WordOrGlyph => {
       let spans = build_wrap_spans_from_shape(

@@ -36,7 +36,6 @@ fn build_scaler(
 ) -> @scale.Scaler {
   let size = f32_from_bits(cache_key.font_size_bits).to_double()
   let mut builder = context.builder(font).size(size)
-  builder = builder.hint(!cache_key.has_disable_hinting())
 
   // Apply variable font weight axis if present (upstream uses "wght").
   let settings : Array[@orig_swash.Setting[Double]] = []
@@ -48,23 +47,30 @@ fn build_scaler(
       variation.min_value(),
       variation.max_value(),
     )
-    settings.push(Setting(wght_tag, weight))
+    if weight != variation.default_value() {
+      settings.push(Setting(wght_tag, weight))
+    }
   }
   // gpui-mbt 补丁：设置了光学字号时按它设置 `opsz`，与塑形一致
   let optical_size = f32_from_bits(cache_key.optical_size_bits).to_double()
   let opsz_tag = @orig_swash.tag_from_str_lossy("opsz")
   if optical_size > 0.0 && variations.find_by_tag(opsz_tag) is Some(variation) {
-    settings.push(
-      Setting(
-        opsz_tag,
-        clamp_double(optical_size, variation.min_value(), variation.max_value()),
-      ),
+    let size = clamp_double(
+      optical_size,
+      variation.min_value(),
+      variation.max_value(),
     )
+    if size != variation.default_value() {
+      settings.push(Setting(opsz_tag, size))
+    }
   }
+  // moon_skrifa 0.2.0 的自动微调从 glyf 重新取点，丢失 gvar 的轮廓变化。
+  // 只对非默认的 TrueType 变体跳过微调，CFF2 仍用 PostScript 解释器。
+  let varies_glyf = !settings.is_empty() && font.table_offset(0x67766172U) != 0U
   if !settings.is_empty() {
     builder = builder.variations(settings[:])
   }
-  builder.build()
+  builder.hint(!cache_key.has_disable_hinting() && !varies_glyf).build()
 }
 
 ///|

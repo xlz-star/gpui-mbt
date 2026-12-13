@@ -184,9 +184,23 @@ pub fn PolychromeSprite::new(
 }
 
 ///|
+/// 在圆角范围内合成此前绘制的内容。sigma 使用设备像素，裁剪只限制写入区域。
+#derive(Eq, Debug)
+pub(all) struct BackdropBlur {
+  bounds : Bounds
+  corner_radii : Corners
+  content_mask : ContentMask
+  sigma : Float
+  opacity : Float
+  transform : Transform
+  clip : ContentMask
+}
+
+///|
 #derive(Eq, Debug)
 pub(all) enum PrimitiveKind {
   Shadow
+  BackdropBlur
   Quad
   /// 参数是精灵所用的图集页；不同页的精灵不能合批。
   MonochromeSprite(Int32)
@@ -217,6 +231,7 @@ pub(all) struct PrimitiveBatch {
 struct Scene {
   quads : Array[Quad]
   shadows : Array[Shadow]
+  backdrops : Array[BackdropBlur]
   sprites : Array[MonochromeSprite]
   path_sprites : Array[PathSprite]
   polychrome_sprites : Array[PolychromeSprite]
@@ -236,6 +251,7 @@ pub fn Scene::new() -> Scene {
   {
     quads: [],
     shadows: [],
+    backdrops: [],
     sprites: [],
     polychrome_sprites: [],
     path_sprites: [],
@@ -254,6 +270,7 @@ pub fn Scene::new() -> Scene {
 pub fn Scene::clear(self : Scene) -> Unit {
   self.quads.clear()
   self.shadows.clear()
+  self.backdrops.clear()
   self.sprites.clear()
   self.path_sprites.clear()
   self.polychrome_sprites.clear()
@@ -386,6 +403,35 @@ pub fn Scene::insert_quad(self : Scene, quad : Quad) -> Unit {
       quad
     },
   )
+}
+
+///|
+/// 按插入顺序取当前背景。相邻的模糊也必须依次取样。
+pub fn Scene::insert_backdrop_blur(
+  self : Scene,
+  bounds : Bounds,
+  sigma : Float,
+  corner_radii~ : Corners = Corners::all(0.0),
+  content_mask~ : ContentMask = unmasked,
+) -> Unit {
+  if sigma <= 0.0 || !sigma.is_finite() || self.culled(bounds, content_mask) {
+    return
+  }
+  self.push_batch(BackdropBlur, self.backdrops.length())
+  self.backdrops.push({
+    bounds,
+    corner_radii: corner_radii.clamp_to(bounds),
+    content_mask,
+    sigma,
+    opacity: self.opacity,
+    transform: self.transform,
+    clip: self.clip,
+  })
+}
+
+///|
+pub fn Scene::backdrops(self : Scene) -> ArrayView[BackdropBlur] {
+  self.backdrops[:]
 }
 
 ///|

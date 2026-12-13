@@ -25,7 +25,8 @@ static const struct {
   GLsizeiptr block;
 } shaders[] = {
     SHADERS(1, quad), SHADERS(2, shadow), SHADERS(3, sprite),
-    SHADERS(4, poly_sprite), SHADERS(5, image), SHADERS(6, path_sprite)};
+    SHADERS(4, poly_sprite), SHADERS(5, image), SHADERS(6, path_sprite),
+    SHADERS(7, backdrop)};
 
 typedef struct {
   GLuint program, instances;
@@ -40,6 +41,11 @@ typedef struct {
 } Current;
 
 typedef struct {
+  GLuint fbo, name;
+  GLsizei width, height;
+} Attachment;
+
+typedef struct {
   EGLDisplay display;
   EGLConfig config;
   EGLContext context;
@@ -48,6 +54,7 @@ typedef struct {
   int window;
   uint32_t width, height;
   GLuint viewport;
+  Attachment blur[3];
   Pipeline pipelines[sizeof(shaders) / sizeof(shaders[0])];
 } Renderer;
 
@@ -324,7 +331,39 @@ void gpui_native_drop_texture(Texture *t) {
   free(t);
 }
 
-int32_t gpui_native_begin(Renderer *r, float red, float green, float blue, float alpha) {
+static int prepare_attachment(Attachment *a, GLsizei w, GLsizei h, int exact) {
+  if (a->fbo && (exact ? a->width == w && a->height == h : a->width >= w && a->height >= h))
+    return 1;
+  if (!a->fbo) glGenFramebuffers(1, &a->fbo);
+  glBindFramebuffer(GL_FRAMEBUFFER, a->fbo);
+  glDeleteTextures(1, &a->name);
+  glGenTextures(1, &a->name);
+  glBindTexture(GL_TEXTURE_2D, a->name);
+  glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, w, h);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, a->name, 0);
+  if (gl_error("backdrop") || glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+    a->width = a->height = 0;
+    return 0;
+  }
+  a->width = w;
+  a->height = h;
+  return 1;
+}
+
+int32_t gpui_native_begin(Renderer *r, float red, float green, float blue, float alpha,
+                          int32_t bw, int32_t bh) {
+  if (bw && (!prepare_attachment(&r->blur[0], r->width, r->height, 1) ||
+             !prepare_attachment(&r->blur[1], bw, bh, 0) ||
+             !prepare_attachment(&r->blur[2], bw, bh, 0))) {
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    restore(&r->previous);
+    return 0;
+  }
+  glBindFramebuffer(GL_FRAMEBUFFER, bw ? r->blur[0].fbo : 0);
   glClearColor(red, green, blue, alpha);
   glClear(GL_COLOR_BUFFER_BIT);
   if (!gl_error("clear")) return 1;
@@ -353,6 +392,18 @@ void gpui_native_draw(Renderer *r, int32_t binding, Texture *texture, int32_t st
     start += n;
     count -= n;
   }
+}
+
+void gpui_native_filter(Renderer *r, int32_t src, int32_t dst, int32_t w, int32_t h, int32_t index) {
+  glBindFramebuffer(GL_FRAMEBUFFER, dst < 0 ? 0 : r->blur[dst].fbo);
+  // 工作纹理的有效区域从左上角开始，GL 视口从左下角计量。
+  glViewport(0, dst < 0 ? 0 : r->blur[dst].height - h, w, h);
+  if (dst != 0) {
+    glClearColor(0, 0, 0, 0);
+    glClear(GL_COLOR_BUFFER_BIT);
+  }
+  glBindTexture(GL_TEXTURE_2D, r->blur[src].name);
+  gpui_native_draw(r, 7, NULL, index, 1);
 }
 
 uint32_t gpui_native_end(Renderer *r) {

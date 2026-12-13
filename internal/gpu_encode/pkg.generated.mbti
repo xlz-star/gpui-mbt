@@ -6,6 +6,8 @@ import {
 }
 
 // Values
+pub const BACKDROP_STRIDE : Int32 = 176
+
 pub const IMAGE_STRIDE : Int32 = 128
 
 pub const PATH_SPRITE_STRIDE : Int32 = 192
@@ -19,6 +21,8 @@ pub const SHADOW_STRIDE : Int32 = 160
 pub const SPRITE_STRIDE : Int32 = 144
 
 pub fn draw_batches(@scene.Scene, (@scene.PrimitiveKind, Int32, Int32) -> Unit) -> Unit
+
+pub fn encode_backdrops(InstanceData, ArrayView[BlurPass]) -> Unit
 
 pub fn encode_images(InstanceData, ArrayView[@scene.ImageSprite]) -> Unit
 
@@ -37,6 +41,23 @@ pub fn write_vec4(InstanceData, Float, Float, Float, Float) -> Unit
 // Errors
 
 // Types and methods
+pub struct BlurPass {
+  source : Int32
+  target : Int32
+  width : Int32
+  height : Int32
+  // private fields
+}
+
+pub struct BlurPlan {
+  passes : Array[BlurPass]
+  offsets : Array[Int32]
+  mut width : Int32
+  mut height : Int32
+}
+pub fn BlurPlan::new() -> Self
+pub fn BlurPlan::prepare(Self, ArrayView[@scene.BackdropBlur], UInt32, UInt32) -> Unit
+
 pub struct InstanceData {
   mut data : FixedArray[Float]
   mut pos : Int32

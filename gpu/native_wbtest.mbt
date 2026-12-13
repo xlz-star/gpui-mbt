@@ -117,3 +117,79 @@ test "原生渲染跨批次使用正确的起始实例，下一帧从零重新�
   assert_eq(next[0:4], b"\x00\x00\xFF\xFF"[:])
   assert_eq(next[16:20], b"\x00\x00\x00\xFF"[:])
 }
+
+///|
+test "重放同一块玻璃时取当前帧，跨过第 64 个实例并在窗口缩放后恢复直绘" {
+  guard @host.MACOS || @host.WINDOWS else { return }
+  let renderer = @native_gpu.Renderer::offscreen(129U, 65U)
+  defer renderer.release()
+  let atlas = @scene.Atlas::new()
+  let scene = @scene.Scene::new()
+  let bounds = @scene.Bounds::new(0.0, 0.0, 129.0, 65.0)
+  let mark = scene.mark()
+  for _ in 0..<9 {
+    scene.insert_backdrop_blur(bounds, 66.0)
+  }
+  let glass = scene.record_since(mark)
+  for w in [129U, 103U, 129U] {
+    renderer.resize(w, 65U)
+    let bg = @scene.rgb(0U)
+    scene.clear()
+    let fill = if w == 129U {
+      @scene.rgb(0xff0000U)
+    } else {
+      @scene.rgb(0x0000ffU)
+    }
+    scene.insert_quad(
+      @scene.Quad::new(
+        @scene.Bounds::new(0.0, 0.0, 64.0, 65.0),
+        background=Solid(fill),
+      ),
+    )
+    scene.replay(glass)
+    renderer.draw(scene, atlas, bg)
+    let actual = renderer.read_pixels()
+    let expected = render_offscreen(scene, atlas, bg, w, 65U)
+    assert_eq(actual.length(), expected.length())
+    let i = (32 * w.reinterpret_as_int() + 80) * 4
+    let ch = if w == 129U { 0 } else { 2 }
+    assert_true(actual[i + ch] > 30 && actual[i + ch] < 235)
+    assert_eq(actual[i + 2 - ch], b'\x00')
+    for j in 0..<actual.length() {
+      assert_true((actual[j].to_int() - expected[j].to_int()).abs() <= 3)
+    }
+    scene.clear()
+    renderer.draw(scene, atlas, bg)
+    assert_eq(renderer.read_pixels()[i + ch], b'\x00')
+  }
+}
+
+///|
+test "非二次幂尺寸下开启背景模糊不改变区域外的单像素细节" {
+  guard @host.MACOS || @host.WINDOWS else { return }
+  let renderer = @native_gpu.Renderer::offscreen(960U, 65U)
+  defer renderer.release()
+  let scene = @scene.Scene::new()
+  let atlas = @scene.Atlas::new(page_size=16)
+  let bg = @scene.rgb(0xffffffU)
+  for i in 0..<32 {
+    scene.insert_quad(
+      @scene.Quad::new(
+        @scene.Bounds::new(768.0 + Float::from_int(i) * 2.0, 3.0, 1.0, 53.0),
+        background=Solid(@scene.rgb(0U)),
+      ),
+    )
+  }
+  renderer.draw(scene, atlas, bg)
+  let plain = renderer.read_pixels()
+  scene.insert_backdrop_blur(@scene.Bounds::new(0.0, 0.0, 780.0, 65.0), 3.0)
+  renderer.draw(scene, atlas, bg)
+  let glass = renderer.read_pixels()
+  let inside = (32 * 960 + 774) * 4
+  assert_true(glass[inside] > 80 && glass[inside] < 180)
+  for y in 0..<65 {
+    let start = (y * 960 + 780) * 4
+    let end = (y + 1) * 960 * 4
+    assert_eq(glass[start:end], plain[start:end])
+  }
+}

@@ -101,6 +101,7 @@ pub(all) struct TextRefinement {
   mut color : @scene.Rgba?
   mut font_size : Float?
   mut line_height : Float?
+  mut letter_spacing : Float?
   mut weight : Int32?
   mut family : String?
   mut italic : Bool?
@@ -120,6 +121,7 @@ pub fn TextRefinement::new() -> TextRefinement {
     color: None,
     font_size: None,
     line_height: None,
+    letter_spacing: None,
     weight: None,
     family: None,
     italic: None,
@@ -161,6 +163,7 @@ pub(all) struct Style {
   mut background : @scene.Background?
   mut corner_radii : @scene.Corners
   mut box_shadows : Array[BoxShadow]
+  mut backdrop_blur : Float
   /// 整个元素（含子元素）的不透明度，0 到 1
   mut opacity : Float
   /// 绘制时的变换，以元素中心为原点，见 `Div::translate`
@@ -217,6 +220,7 @@ pub fn Style::new() -> Style {
     background: None,
     corner_radii: zero_corners,
     box_shadows: [],
+    backdrop_blur: 0.0,
     opacity: 1.0,
     transform: identity_transform,
     overflow_x: Visible,

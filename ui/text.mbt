@@ -75,6 +75,15 @@ fn Text::fits_width(
 }
 
 ///|
+fn text_extent(value : Float, rounding : Bool) -> Float {
+  if rounding {
+    value.ceil()
+  } else {
+    value
+  }
+}
+
+///|
 fn measure_plain_text(
   text_system : @text.TextSystem,
   text : Text,
@@ -82,6 +91,7 @@ fn measure_plain_text(
   known_width : Float?,
   known_height : Float?,
   available_width : AvailableSpace,
+  rounding : Bool,
 ) -> (Float, Float) {
   if known_width is Some(w) && known_height is Some(h) {
     return (w, h)
@@ -101,20 +111,21 @@ fn measure_plain_text(
   } else {
     layout_text(text_system, text.content, resolved, width)
   }
-  // 宽度向上取整，避免绘制时因宽度被截短多折出一行。
+  // 按逻辑像素取整的窗口仍向上取整，避免宽度被截短多折出一行。
   (
-    known_width.unwrap_or(layout.width().ceil()),
-    known_height.unwrap_or(layout.height().ceil()),
+    known_width.unwrap_or(text_extent(layout.width(), rounding)),
+    known_height.unwrap_or(text_extent(layout.height(), rounding)),
   )
 }
 
 ///|
-/// 普通文字的最小、最大内容宽度都按不限宽排版。还要检查取整后的宽度：
+/// 普通文字的最小、最大内容宽度都按不限宽排版。还要检查最终宽度：
 /// 行尾空白等可能让重新折行的结果不同，遇到这种情况仍走完整测量。
 fn Text::intrinsic_size(
   self : Text,
   system : @text.TextSystem,
   resolved : ResolvedText,
+  rounding : Bool,
 ) -> @layout_geometry.Size[Double]? {
   if self.intrinsic is Some(_) {
     return self.intrinsic
@@ -123,13 +134,14 @@ fn Text::intrinsic_size(
     return None
   }
   let layout = layout_text(system, self.content, resolved, None)
-  let w = layout.width().ceil()
-  let h = layout.height().ceil()
+  let w = text_extent(layout.width(), rounding)
+  let h = text_extent(layout.height(), rounding)
   let constrained = if resolved.nowrap || layout.can_reuse_at_width(w) {
     layout
   } else {
     let constrained = layout_text(system, self.content, resolved, Some(w))
-    if constrained.width().ceil() != w || constrained.height().ceil() != h {
+    if text_extent(constrained.width(), rounding) != w ||
+      text_extent(constrained.height(), rounding) != h {
       return None
     }
     constrained
@@ -144,7 +156,11 @@ fn Text::intrinsic_size(
 ///|
 /// 文字的测量结果只取决于内容和文字样式（颜色、对齐不影响尺寸）。
 fn text_measure_key(content : String, style : @text.TextStyle) -> String {
-  "\{style.font_size}\u{1}\{style.line_height}\u{1}\{style.weight}\u{1}\{style.italic}\u{1}\{style.family}\u{1}\{content}"
+  let spacing = match style.letter_spacing {
+    None => ""
+    Some(value) => value.to_string()
+  }
+  "\{style.font_size}\u{1}\{style.line_height}\u{1}\{spacing}\u{1}\{style.weight}\u{1}\{style.italic}\u{1}\{style.family}\u{1}\{content}"
 }
 
 ///|
@@ -504,6 +520,7 @@ pub impl Element for StyledText with fn request_layout(self, window) {
     )
   }
   let resolved = self.resolved
+  let rounding = window.layout_state.rounding
   window.request_measured_layout(
     Style::new(),
     (known_width, known_height, available_width, _) => {
@@ -515,8 +532,8 @@ pub impl Element for StyledText with fn request_layout(self, window) {
         runs~,
       )
       (
-        known_width.unwrap_or(layout.width().ceil()),
-        known_height.unwrap_or(layout.height().ceil()),
+        known_width.unwrap_or(text_extent(layout.width(), rounding)),
+        known_height.unwrap_or(text_extent(layout.height(), rounding)),
       )
     },
     key=key.to_string(),

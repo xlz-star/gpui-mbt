@@ -63,6 +63,7 @@ struct Window {
   /// 当前登记布局节点的布局树：平时是元素树的那棵，缓存视图重画内容时换成
   /// 它自己的那棵，见 `layout_nodes.mbt`
   mut layout_state : LayoutState
+  mut round_layout : Bool
   content_masks : Array[@scene.ContentMask]
   /// 相邻图元常用同一遮罩。缓存最近一次从逻辑像素到设备像素的换算。
   mut last_mask : @scene.ContentMask
@@ -189,6 +190,7 @@ pub fn Window::new(app : App) -> Window {
     scene: @scene.Scene::new(),
     scale: 1.0,
     layout_state: LayoutState::new(),
+    round_layout: true,
     content_masks: [],
     last_mask: @scene.unmasked,
     scaled_mask: @scene.unmasked,
@@ -594,6 +596,10 @@ pub fn Window::with_text_style(
     style: {
       font_size,
       line_height,
+      letter_spacing: match refinement.letter_spacing {
+        None => base.style.letter_spacing
+        spacing => spacing
+      },
       family: refinement.family.unwrap_or(base.style.family),
       weight: refinement.weight.unwrap_or(base.style.weight),
       italic: refinement.italic.unwrap_or(base.style.italic),
@@ -769,6 +775,22 @@ pub fn[B : @scene.IntoBackground] Window::paint_quad(
         left: border_widths.left * s,
       },
     ),
+  )
+}
+
+///|
+/// 对当前背景做高斯模糊。区域、圆角和 sigma 都使用逻辑像素。
+pub fn Window::paint_backdrop_blur(
+  self : Window,
+  bounds : @scene.Bounds,
+  sigma : Float,
+  corner_radii~ : @scene.Corners = @scene.Corners::all(0.0),
+) -> Unit {
+  self.scene.insert_backdrop_blur(
+    self.device(bounds),
+    sigma * self.scale,
+    content_mask=self.device_mask(),
+    corner_radii=self.device_corners(corner_radii),
   )
 }
 

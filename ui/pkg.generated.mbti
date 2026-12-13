@@ -373,6 +373,7 @@ pub(all) enum Display {
 type Div
 pub fn Div::absolute(Self) -> Self
 pub fn Div::active(Self, (StyleRefinement) -> StyleRefinement) -> Self
+pub fn Div::backdrop_blur(Self, Float) -> Self
 pub fn[B : @scene.IntoBackground] Div::bg(Self, B) -> Self
 pub fn Div::border(Self, Float) -> Self
 pub fn Div::border_b(Self, Float) -> Self
@@ -442,6 +443,7 @@ pub fn Div::key_context_of(Self, KeyContext) -> Self
 pub fn Div::lazy_children(Self, Float, (@scene.Bounds, Float, Float, Window) -> Array[AnyElement]) -> Self
 pub fn Div::left(Self, Float) -> Self
 pub fn Div::left_relative(Self, Float) -> Self
+pub fn Div::letter_spacing(Self, Float) -> Self
 pub fn Div::line_height(Self, Float) -> Self
 pub fn Div::line_through(Self) -> Self
 pub fn Div::m(Self, Float) -> Self
@@ -1189,6 +1191,7 @@ pub(all) struct Style {
   mut background : @scene.Background?
   mut corner_radii : @scene.Corners
   mut box_shadows : Array[BoxShadow]
+  mut backdrop_blur : Float
   mut opacity : Float
   mut transform : @scene.Transform
   mut overflow_x : Overflow
@@ -1273,6 +1276,7 @@ pub(all) struct TextRefinement {
   mut color : @scene.Rgba?
   mut font_size : Float?
   mut line_height : Float?
+  mut letter_spacing : Float?
   mut weight : Int32?
   mut family : String?
   mut italic : Bool?
@@ -1401,6 +1405,7 @@ pub fn Window::on_focus_lost(Self, (Self, App) -> Unit) -> Subscription
 pub fn Window::on_focus_out(Self, FocusHandle, (FocusEvent, Self, App) -> Unit) -> Subscription
 pub fn Window::on_invalidate(Self, () -> Unit) -> Unit
 pub fn Window::on_mouse_event(Self, (MouseEvent, DispatchPhase, Self, App) -> Unit) -> Unit
+pub fn Window::paint_backdrop_blur(Self, @scene.Bounds, Float, corner_radii? : @scene.Corners) -> Unit
 pub fn Window::paint_image(Self, ImageSource, @scene.Bounds) -> Unit
 pub fn[B : @scene.IntoBackground] Window::paint_path(Self, @vector.Path, Float, Float, B, style? : @vector.PathStyle) -> Unit
 pub fn[B : @scene.IntoBackground] Window::paint_quad(Self, @scene.Bounds, background~ : B, border_color? : @scene.Rgba, border_widths? : @scene.Edges, corner_radii? : @scene.Corners) -> Unit
@@ -1424,6 +1429,7 @@ pub fn Window::scene(Self) -> @scene.Scene
 pub fn Window::set_active(Self, Bool) -> Unit
 pub fn Window::set_appearance(Self, WindowAppearance) -> Unit
 pub fn[T] Window::set_keyed_state(Self, KeyedState[T], String, T) -> Unit
+pub fn Window::set_layout_rounding(Self, Bool) -> Unit
 pub fn Window::set_modifiers(Self, Modifiers) -> Unit
 pub fn[V : Render] Window::set_root(Self, Entity[V]) -> Unit
 pub fn[T : Animatable] Window::spring(Self, String, T, Spring) -> T

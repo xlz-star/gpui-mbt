@@ -689,6 +689,7 @@ fn text_refinement_is_empty(refinement : TextRefinement) -> Bool {
   refinement.color is None &&
   refinement.font_size is None &&
   refinement.line_height is None &&
+  refinement.letter_spacing is None &&
   refinement.weight is None &&
   refinement.family is None &&
   refinement.italic is None &&
@@ -795,24 +796,7 @@ fn Div::paint_plain(
   window : Window,
 ) -> Unit {
   let style = self.style
-  let shadows = style.box_shadows
-  for i = 0; i < shadows.length(); i = i + 1 {
-    window.paint_shadow(bounds, style.corner_radii, shadows[i])
-  }
-  let widths = style.border_widths
-  let has_border = widths.top > 0.0 ||
-    widths.right > 0.0 ||
-    widths.bottom > 0.0 ||
-    widths.left > 0.0
-  if style.background is Some(_) || has_border {
-    window.paint_quad(
-      bounds,
-      background=style.background.unwrap_or(Solid(@scene.transparent)),
-      border_color=style.border_color,
-      border_widths=widths,
-      corner_radii=style.corner_radii,
-    )
-  }
+  style.paint_surface(window, bounds, style.background, style.border_color)
   // 本元素自己设了颜色时，压进绘制阶段的颜色栈：里面继承颜色的文字和图标按栈顶画
   let text_color = style.text.color
   if text_color is Some(color) {
@@ -821,6 +805,41 @@ fn Div::paint_plain(
   self.paint_children(self.clip_mask(bounds), window)
   if text_color is Some(_) {
     window.paint_text_colors.pop() |> ignore
+  }
+}
+
+///|
+/// 交互样式和普通样式采用同一绘制顺序。背景取样先于本层的填充、边框和子元素。
+fn Style::paint_surface(
+  self : Style,
+  window : Window,
+  bounds : @scene.Bounds,
+  background : @scene.Background?,
+  border_color : @scene.Rgba,
+) -> Unit {
+  for shadow in self.box_shadows {
+    window.paint_shadow(bounds, self.corner_radii, shadow)
+  }
+  if self.backdrop_blur > 0.0 {
+    window.paint_backdrop_blur(
+      bounds,
+      self.backdrop_blur,
+      corner_radii=self.corner_radii,
+    )
+  }
+  let widths = self.border_widths
+  if background is Some(_) ||
+    widths.top > 0.0 ||
+    widths.right > 0.0 ||
+    widths.bottom > 0.0 ||
+    widths.left > 0.0 {
+    window.paint_quad(
+      bounds,
+      background=background.unwrap_or(Solid(@scene.transparent)),
+      border_color~,
+      border_widths=widths,
+      corner_radii=self.corner_radii,
+    )
   }
 }
 
@@ -898,24 +917,7 @@ fn Div::paint_contents(
     refined.apply(Some(refinement), window.is_group_active(group))
   }
   refined.apply(ia.active, pressed)
-  let background = refined.background
-  let border_color = refined.border_color
-  for shadow in style.box_shadows {
-    window.paint_shadow(bounds, style.corner_radii, shadow)
-  }
-  let has_border = style.border_widths.top > 0.0 ||
-    style.border_widths.right > 0.0 ||
-    style.border_widths.bottom > 0.0 ||
-    style.border_widths.left > 0.0
-  if background is Some(_) || has_border {
-    window.paint_quad(
-      bounds,
-      background=background.unwrap_or(Solid(@scene.transparent)),
-      border_color~,
-      border_widths=style.border_widths,
-      corner_radii=style.corner_radii,
-    )
-  }
+  style.paint_surface(window, bounds, refined.background, refined.border_color)
   if ia.hitbox is Some(hitbox) {
     self.register_mouse_listeners(hitbox, bounds, window)
   }

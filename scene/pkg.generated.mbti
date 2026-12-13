@@ -57,6 +57,17 @@ pub(all) struct AtlasTile {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) struct BackdropBlur {
+  bounds : Bounds
+  corner_radii : Corners
+  content_mask : ContentMask
+  sigma : Float
+  opacity : Float
+  transform : Transform
+  clip : ContentMask
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) enum Background {
   Solid(Rgba)
   LinearGradient(angle~ : Float, from~ : LinearColorStop, to~ : LinearColorStop, color_space~ : ColorSpace)
@@ -183,6 +194,7 @@ pub(all) struct PrimitiveBatch {
 #derive(Eq, @debug.Debug)
 pub(all) enum PrimitiveKind {
   Shadow
+  BackdropBlur
   Quad
   MonochromeSprite(Int32)
   PathSprite(Int32)
@@ -214,10 +226,12 @@ pub fn Rgba::opacity(Self, Float) -> Self
 pub impl IntoBackground for Rgba
 
 type Scene
+pub fn Scene::backdrops(Self) -> ArrayView[BackdropBlur]
 pub fn Scene::batches(Self) -> ArrayView[PrimitiveBatch]
 pub fn Scene::clear(Self) -> Unit
 pub fn Scene::clip(Self) -> ContentMask
 pub fn Scene::images(Self) -> ArrayView[ImageSprite]
+pub fn Scene::insert_backdrop_blur(Self, Bounds, Float, corner_radii? : Corners, content_mask? : ContentMask) -> Unit
 pub fn Scene::insert_image(Self, ImageSprite) -> Unit
 pub fn Scene::insert_path_sprite(Self, PathSprite) -> Unit
 pub fn Scene::insert_polychrome_sprite(Self, PolychromeSprite) -> Unit
