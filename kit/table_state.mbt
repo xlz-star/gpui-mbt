@@ -1559,7 +1559,8 @@ fn[D] TableState::selects_row_on_click(
   self : TableState[D],
   modifiers : @ui.Modifiers,
 ) -> Bool {
-  self.select_on_modifier_click || !(modifiers.platform || modifiers.shift)
+  self.select_on_modifier_click ||
+  !(command_pressed(modifiers) || modifiers.shift)
 }
 
 ///|

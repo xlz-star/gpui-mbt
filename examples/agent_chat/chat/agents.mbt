@@ -63,38 +63,13 @@ fn builtin_agents(omp_command : Array[String]) -> Array[AgentSpec] {
 }
 
 ///|
-/// 在 `path`（冒号分隔的目录）里找程序 `name`，返回完整路径；`name` 带斜杠时
-/// 直接看它在不在。`exists` 判断一个路径在不在。
-fn find_program(
-  name : String,
-  path : String,
-  exists : (String) -> Bool,
-) -> String? {
-  if name.contains("/") {
-    return if exists(name) { Some(name) } else { None }
-  }
-  for dir in path.split(":") {
-    guard dir.length() > 0 else { continue }
-    let candidate = "\{dir}/\{name}"
-    if exists(candidate) {
-      return Some(candidate)
-    }
-  }
-  None
-}
-
-///|
-/// 检测各 agent 缺哪些程序，在 PATH 里找（只查文件在不在，不启动任何进程，
-/// 耗时可以忽略，不用放到后台）。要在 PATH 换成登录 shell 的之后调用。
+/// 按子进程的查找规则检测各 agent 缺哪些程序。要在导入登录 shell 的 PATH 后调用。
 fn detect_agents(
   agents : Array[AgentSpec],
-  path : String,
-  exists : (String) -> Bool,
+  available : (String) -> Bool,
 ) -> Unit {
   for agent in agents {
-    agent.missing = agent.needs.filter(name => {
-      find_program(name, path, exists) is None
-    })
+    agent.missing = agent.needs.filter(name => !available(name))
   }
 }
 

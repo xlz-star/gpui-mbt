@@ -18,7 +18,8 @@ version=$(sed -n 's/^version = "\(.*\)"$/\1/p' moon.mod)
 app="dist/Agent Chat.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp "$exe" "$app/Contents/MacOS/agent_chat"
+# 只精简应用副本，保留构建目录里的调试符号。
+strip -o "$app/Contents/MacOS/agent_chat" "$exe"
 
 cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

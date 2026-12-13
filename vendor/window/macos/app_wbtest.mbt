@@ -1,5 +1,6 @@
 ///|
 test "test_override" {
+  guard @host.MACOS else { return }
   if !is_main_thread() {
     ()
   } else {

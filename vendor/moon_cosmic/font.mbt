@@ -24,10 +24,92 @@ pub struct FontEntry {
   source_data : Bytes
   source_index : Int32
   font : @moon_swash.FontRef
+  /// 光栅化用的字体引用：光栅化走上游 `moon_swash/scale`，它认上游的
+  /// `FontRef`；塑形走 `vendor/moon_swash` 的补丁版。同一份字体数据，同一下标。
+  scale_font : @orig_swash.FontRef?
   charmap_proxy : @moon_swash.CharmapProxy
   attributes : @moon_swash.Attributes
   is_monospace : Bool
   not_emoji : Bool
+  /// gpui-mbt 补丁：塑形每一段都要用的字体信息，加载时算一次。
+  priv shape_metrics : FontShapeMetrics
+  priv charmap : @moon_swash.Charmap
+  /// `wght`、`opsz` 轴的 (最小值, 最大值)；字体没有这个轴时为 `None`
+  priv wght_axis : (Double, Double)?
+  priv opsz_axis : (Double, Double)?
+  /// 码点 0..=255 对应的字形（-1 表示还没查过），按需填写
+  priv latin_glyphs : FixedArray[Int32]
+  /// 回退匹配时才解码本地化的字体族名。
+  priv mut family_aliases : Array[String]?
+}
+
+///|
+/// 塑形结果里每个字形都带的字体度量（em 单位）。
+priv struct FontShapeMetrics {
+  ascent : Float
+  descent : Float
+  underline : DecorationMetrics
+  strikethrough : DecorationMetrics
+}
+
+///|
+fn font_shape_metrics(metrics : @moon_swash.Metrics) -> FontShapeMetrics {
+  let upem = metrics.units_per_em.to_int()
+  if upem <= 0 {
+    {
+      ascent: 0.0F,
+      descent: 0.0F,
+      underline: DecorationMetrics::new(-0.125F, 1.0F / 14.0F),
+      strikethrough: DecorationMetrics::new(0.3F, 1.0F / 14.0F),
+    }
+  } else {
+    let upem_d = upem.to_double()
+    let scale = 1.0 / upem_d
+    let stroke = if metrics.stroke_size == 0.0 {
+      1.0 / 14.0
+    } else {
+      metrics.stroke_size / upem_d
+    }
+    {
+      ascent: Float::from_double(metrics.ascent * scale),
+      descent: Float::from_double(metrics.descent * scale),
+      underline: DecorationMetrics::new(
+        Float::from_double(metrics.underline_offset / upem_d),
+        Float::from_double(stroke),
+      ),
+      strikethrough: DecorationMetrics::new(
+        Float::from_double(metrics.strikeout_offset / upem_d),
+        Float::from_double(stroke),
+      ),
+    }
+  }
+}
+
+///|
+fn font_axis_range(
+  font : @moon_swash.FontRef,
+  tag : UInt32,
+) -> (Double, Double)? {
+  match font.variations().find_by_tag(tag) {
+    Some(axis) => Some((axis.min_value(), axis.max_value()))
+    None => None
+  }
+}
+
+///|
+/// 码点 `code` 在字体里的字形；码点小于 256 的结果缓存起来。
+fn FontEntry::map_char(self : FontEntry, code : UInt32) -> UInt16 {
+  if code < 256U {
+    let i = code.reinterpret_as_int()
+    let cached = self.latin_glyphs[i]
+    if cached >= 0 {
+      return cached.to_uint16()
+    }
+    let glyph = self.charmap.map(code)
+    self.latin_glyphs[i] = glyph.to_int()
+    return glyph
+  }
+  self.charmap.map(code)
 }
 
 ///|
@@ -140,9 +222,6 @@ const CODEPOINT_SUPPORTED_PER_FONT_LIMIT : Int32 = 512
 const CODEPOINT_NOT_SUPPORTED_PER_FONT_LIMIT : Int32 = 1024
 
 ///|
-const WEIGHT_AXIS_TAG : UInt32 = 0x77676874U // "wght"
-
-///|
 pub fn FontSystem::new() -> FontSystem {
   FontSystem::new_with_locale("en-US")
 }
@@ -231,13 +310,20 @@ fn entry_has_family_name(entry : FontEntry, family_name : String) -> Bool {
   if entry.family_name == family_name {
     return true
   }
-  let strings = entry.font.localized_strings()
-  for s in strings.iter() {
-    if is_family_name_id(s.id()) && s.to_string() == family_name {
-      return true
+  if entry.family_aliases is Some(names) {
+    return names.contains(family_name)
+  }
+  let names = []
+  for s in entry.font.localized_strings().iter() {
+    if is_family_name_id(s.id()) {
+      let name = s.to_string()
+      if name != entry.family_name && !names.contains(name) {
+        names.push(name)
+      }
     }
   }
-  false
+  entry.family_aliases = Some(names)
+  names.contains(family_name)
 }
 
 ///|
@@ -261,6 +347,7 @@ pub fn FontSystem::load_font_data(
   self : FontSystem,
   data : Bytes,
 ) -> FontSystem {
+  let scale_ref = @orig_swash.FontDataRef::from_data(data)
   match @moon_swash.FontDataRef::from_data(data) {
     None => self
     Some(data_ref) => {
@@ -273,6 +360,7 @@ pub fn FontSystem::load_font_data(
         let postscript_name = font_postscript_name(f)
         let not_emoji = !string_contains_ascii(postscript_name, "Emoji")
         let metrics = f.metrics([])
+        let charmap_proxy = @moon_swash.CharmapProxy::from_font(f)
         fonts.push({
           id,
           family_name,
@@ -280,10 +368,20 @@ pub fn FontSystem::load_font_data(
           source_data: data,
           source_index,
           font: f,
-          charmap_proxy: @moon_swash.CharmapProxy::from_font(f),
+          scale_font: match scale_ref {
+            Some(r) => r.get(source_index)
+            None => None
+          },
+          charmap_proxy,
           attributes: f.attributes(),
           is_monospace: metrics.is_monospace && not_emoji,
           not_emoji,
+          shape_metrics: font_shape_metrics(metrics),
+          charmap: charmap_proxy.materialize(f),
+          wght_axis: font_axis_range(f, SHAPE_WEIGHT_AXIS_TAG),
+          opsz_axis: font_axis_range(f, OPTICAL_SIZE_AXIS_TAG),
+          latin_glyphs: FixedArray::make(256, -1),
+          family_aliases: None,
         })
         source_index = source_index + 1
       }
@@ -344,7 +442,7 @@ pub impl Hash for FontMatchAttrs with fn hash_combine(self, hasher) {
   self.family.hash_combine(hasher)
   self.weight.hash_combine(hasher)
   hasher.combine_int(self.stretch.raw().to_int())
-  hasher.combine_string(self.style.to_string())
+  hasher.combine_int(font_style_key(self.style))
 }
 
 ///|
@@ -450,6 +548,19 @@ fn forbidden_fallback_family_names(profile : FallbackProfile) -> Array[String] {
 }
 
 ///|
+fn is_default_candidate(
+  entry : FontEntry,
+  family : Family,
+  weight : Weight,
+) -> Bool {
+  explicit_family_matches(entry, family) &&
+  (
+    entry_weight_diff(entry, weight) == 0 ||
+    entry_variable_weight_match(entry, weight)
+  )
+}
+
+///|
 fn split_default_stage_candidates(
   fs : FontSystem,
   family : Family,
@@ -457,20 +568,14 @@ fn split_default_stage_candidates(
   ids : Array[Int32],
 ) -> Array[Int32] {
   let defaults : Array[Int32] = []
-  let mut default_set = false
   for id in ids {
     if id < 0 || id >= fs.fonts.length() {
       continue
     }
     let entry = fs.fonts[id]
-    if !default_set &&
-      explicit_family_matches(entry, family) &&
-      (
-        entry_weight_diff(entry, req_weight) == 0 ||
-        entry_variable_weight_match(entry, req_weight)
-      ) {
-      default_set = true
+    if is_default_candidate(entry, family, req_weight) {
       defaults.push(id)
+      break
     }
   }
   defaults
@@ -1087,12 +1192,10 @@ fn entry_variable_weight_match(entry : FontEntry, req_weight : Weight) -> Bool {
     !entry.attributes.has_weight_variation() {
     return false
   }
-  match entry.font.variations().find_by_tag(WEIGHT_AXIS_TAG) {
+  match entry.wght_axis {
     None => false
-    Some(axis) => {
+    Some((min_w, max_w)) => {
       let w = req_weight.value.to_double()
-      let min_w = axis.min_value()
-      let max_w = axis.max_value()
       w >= min_w && w <= max_w
     }
   }
@@ -1221,6 +1324,7 @@ fn build_font_matches(fs : FontSystem, attrs : Attrs) -> Array[Int32] {
 }
 
 ///|
+// 内部只读访问，只有把数组交给外部调用者时才复制。
 fn get_font_matches(fs : FontSystem, attrs : Attrs) -> Array[Int32] {
   if fs.font_matches_cache.length() >= FONT_MATCHES_CACHE_SIZE_LIMIT {
     fs.font_matches_cache.clear()
@@ -1232,11 +1336,11 @@ fn get_font_matches(fs : FontSystem, attrs : Attrs) -> Array[Int32] {
     style: attrs.style_value(),
   }
   match fs.font_matches_cache.get(key) {
-    Some(ids) => ids.copy()
+    Some(ids) => ids
     None => {
       let ids = build_font_matches(fs, attrs)
       fs.font_matches_cache.set(key, ids)
-      ids.copy()
+      ids
     }
   }
 }
@@ -1260,7 +1364,7 @@ pub fn FontSystem::font_matches(
   self : FontSystem,
   attrs : Attrs,
 ) -> Array[Int32] {
-  get_font_matches(self, attrs)
+  get_font_matches(self, attrs).copy()
 }
 
 ///|
@@ -1389,6 +1493,18 @@ pub fn FontSystem::get_font(
     return None
   }
   Some(self.fonts[font_id].font)
+}
+
+///|
+/// 光栅化用的上游 `FontRef`，见 `FontEntry::scale_font`。
+fn FontSystem::get_scale_font(
+  self : FontSystem,
+  font_id : Int32,
+) -> @orig_swash.FontRef? {
+  if font_id < 0 || font_id >= self.fonts.length() {
+    return None
+  }
+  self.fonts[font_id].scale_font
 }
 
 ///|

@@ -52,16 +52,6 @@ test "公历日期：纪元、闰日和一个任意日子" {
 }
 
 ///|
-test "时区偏移：解析 date +%z 的输出" {
-  assert_eq(parse_tz_offset("+0800"), 28800000.0)
-  assert_eq(parse_tz_offset("-0330\n"), -12600000.0)
-  assert_eq(parse_tz_offset("+0000"), 0.0)
-  assert_eq(parse_tz_offset(""), 0.0)
-  assert_eq(parse_tz_offset("CST"), 0.0)
-  assert_eq(parse_tz_offset("+9999"), 0.0)
-}
-
-///|
 fn activity(
   finished~ : Int32 = 0,
   entries~ : Int32 = 0,

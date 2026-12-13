@@ -42,11 +42,14 @@ struct AnyElement {
 }
 
 ///|
+let empty_bounds : @scene.Bounds = @scene.Bounds::new(0.0, 0.0, 0.0, 0.0)
+
+///|
 pub fn[E : Element] AnyElement::new(element : E) -> AnyElement {
   {
     element: element as &Element,
     layout_id: LayoutId(-1),
-    bounds: @scene.Bounds::new(0.0, 0.0, 0.0, 0.0),
+    bounds: empty_bounds,
     root: None,
   }
 }

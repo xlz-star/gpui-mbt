@@ -17,7 +17,6 @@
 //   把滚轮交给外层。gpui-kit 里它到头也拦住滚轮，不给外面的区域；
 // - 没有滚动键（`ScrollKey`）和虚拟列表的滚轮认领（`paint_scroll_claim`）：没包回弹
 //   的虚拟列表滚到头时同样把滚轮交给外层，gpui-kit 里它自己拦住；
-// - 平台只有 macOS：默认参数、默认开关都直接取 macOS 的那一套。
 
 ///|
 /// 回弹的运动参数（gpui-kit 的 `ScrollBounceMotion`）：拖动时边缘跟着走出多少，
@@ -35,8 +34,7 @@ pub struct ScrollBounceMotion {
 /// `UIScrollView`，那一套用 `ScrollBounceMotion::touch` 取。其余平台的输入是触控板，
 /// 加速以后的位移远比手指走过的长，所以默认值是在 macOS 上照 `NSScrollView` 量的：
 /// 边缘跟着走过的大约 0.075，回弹按每秒 12.5 衰减，最多出去 36 像素。AppKit 按没有
-/// 加速的位移拉伸，GPUI 拿不到它；上限让一次重扫也只有 Finder 那么长。这里只支持
-/// macOS，默认就是这一套。
+/// 加速的位移拉伸，GPUI 拿不到它。上限让一次重扫也只有 Finder 那么长。
 pub fn ScrollBounceMotion::new() -> ScrollBounceMotion {
   { tracking: 0.075, response: 502.655, max_stretch: Some(36.0), }
 }
@@ -506,10 +504,9 @@ pub fn ScrollBounce::new(
 }
 
 ///|
-/// 平台自己的滚动区域默认回弹时为真：iOS、Android 和 macOS 是这样。这里只支持
-/// macOS，所以恒为真。
+/// macOS 默认开启回弹，Windows 和 Linux 默认关闭。
 pub fn ScrollBounce::enabled_by_default() -> Bool {
-  true
+  @host.MACOS
 }
 
 ///|

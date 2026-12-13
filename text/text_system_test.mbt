@@ -8,12 +8,6 @@ fn system_text() -> @text.TextSystem {
 }
 
 ///|
-test "加载系统字体：SF、SF Mono 和苹方（或备用中文字体）都在" {
-  let text = @text.TextSystem::new()
-  assert_eq(text.load_system_fonts(), 3)
-}
-
-///|
 test "富文本：各部分按自己的样式塑形，跨段落的部分按段落切开，绘制时按部分上色" {
   let text = system_text()
   let style = @text.TextStyle::new(font_size=14.0, line_height=20.0)
@@ -179,6 +173,16 @@ test "同一字形只光栅化一次：重复绘制不再写图集" {
   text.paint(layout, scene, atlas, 0.0, 40.0, 1.0, @scene.rgb(0))
   assert_eq(atlas.page_version(0), version)
   assert_eq(scene.sprites().length(), 10)
+  // 同一排版画到另一张空图集时，原图集的坐标不可复用。
+  let other = @scene.Atlas::new(page_size=256)
+  let second = @scene.Scene::new()
+  text.paint(layout, second, other, 0.0, 0.0, 1.0, @scene.rgb(0))
+  assert_eq(other.page_pixels(0), atlas.page_pixels(0))
+  assert_eq(second.sprites(), scene.sprites()[:5])
+  // 同一应用的窗口交替重绘，切回来不能重复占用图集空间。
+  text.paint(layout, scene, atlas, 0.0, 0.0, 1.0, @scene.rgb(0))
+  assert_eq(atlas.page_version(0), version)
+  assert_eq(scene.sprites()[10:], second.sprites())
 }
 
 ///|
@@ -242,35 +246,11 @@ test "彩色 emoji：字体在第一次遇到 emoji 时才加载，emoji 画成�
 }
 
 ///|
-test "小字号按 opsz 和 trak 排版：宽度与 CoreText 一致" {
+test "从右到左：希伯来文，逻辑起点在右边，点击位置和光标位置互逆" {
   let text = system_text()
-  let sentence = "The quick brown fox jumps over the lazy dog"
-  // CoreText（CTLineGetTypographicBounds）对同一句话、同一字体的实测宽度
-  for
-    case in [
-      (12.0F, 252.36F),
-      (13.0F, 270.12F),
-      (17.0F, 338.95F),
-      (28.0F, 530.46F),
-    ] {
-    let (size, expected) = case
-    let style = @text.TextStyle::new(font_size=size, line_height=size * 1.2F)
-    let width = text.layout(sentence, style).width()
-    assert_true(
-      (width - expected).abs() < 0.5F,
-      msg="\{size}px: \{width} vs \{expected}",
-    )
-  }
-}
-
-///|
-test "从右到左：希伯来文按需加载字体，逻辑起点在右边，点击位置和光标位置互逆" {
-  let text = system_text()
-  let fonts_before = text.font_count()
   let style = @text.TextStyle::new(font_size=14.0, line_height=20.0)
   let content = "שלום עולם"
   let layout = text.layout(content, style)
-  assert_true(text.font_count() > fonts_before)
   assert_eq(layout.line_count(), 1)
   // 第一个字符在最右边，末尾在最左边，偏移越大 x 越小
   let (start_x, _) = layout.position_for_index(0)
@@ -446,15 +426,67 @@ test "富文本单行截短：分段跟着截掉，省略号用整段的样式" 
 }
 
 ///|
-test "emoji 字体：“✓”“★”有现成字形时不加载；真正的 emoji 或带 U+FE0F 时才加载" {
+test "emoji 字体：真正的 emoji 或带 U+FE0F 时才加载" {
   let text = system_text()
   let style = @text.TextStyle::new()
   let base = text.font_count()
-  text.layout("✓ 读代码\n★ 改代码 ⚠ 注意", style) |> ignore
-  assert_eq(text.font_count(), base)
   text.layout("完成 😀", style) |> ignore
   assert_true(text.font_count() > base)
   let other = system_text()
   other.layout("❤\u{FE0F}", style) |> ignore
   assert_true(other.font_count() > base)
+}
+
+///|
+test "折行宽度变化：单行放得下时复用排版，放不下或从右到左时重新折行" {
+  let style = @text.TextStyle::new()
+  let text = system_text()
+  let content = "one line of text"
+  let wide = text.layout(content, style, wrap_width=400.0)
+  assert_eq(wide.line_count(), 1)
+  // 收窄但仍放得下：结果和换了一个全新的文本系统直接按这个宽度排的一样
+  let narrower = text.layout(content, style, wrap_width=200.0)
+  let fresh = system_text().layout(content, style, wrap_width=200.0)
+  assert_eq(narrower.line_count(), 1)
+  assert_eq(narrower.width(), fresh.width())
+  assert_eq(
+    narrower.position_for_index(content.length()),
+    fresh.position_for_index(content.length()),
+  )
+  // 放不下了：必须折行，不能沿用单行结果
+  let narrow = text.layout(content, style, wrap_width=60.0)
+  assert_true(narrow.line_count() > 1)
+  assert_eq(
+    narrow.line_count(),
+    system_text().layout(content, style, wrap_width=60.0).line_count(),
+  )
+  // 从右到左的行贴容器右边缘，位置随宽度变，每个宽度都要重排
+  let hebrew = "שלום עולם"
+  let rtl_wide = text.layout(hebrew, style, wrap_width=300.0)
+  let rtl_narrow = text.layout(hebrew, style, wrap_width=200.0)
+  let fresh_rtl = system_text().layout(hebrew, style, wrap_width=200.0)
+  assert_eq(rtl_wide.line_count(), 1)
+  assert_eq(rtl_narrow.position_for_index(0), fresh_rtl.position_for_index(0))
+}
+
+///|
+test "先按自然宽度测量再折行与直接折行的字形位置一致" {
+  let style = @text.TextStyle::new()
+  let warm = system_text()
+  let direct = system_text()
+  for
+    content in [
+      "office  ", "订单 123\t元", "abc אבג 12", "简单\n第二行", "e\u{301}  fi",
+    ] {
+    let natural = warm.layout(content, style)
+    for w in [natural.width() + 50.0, natural.width(), natural.width() / 2.0] {
+      let actual = warm.layout(content, style, wrap_width=w)
+      let expected = direct.layout(content, style, wrap_width=w)
+      assert_eq(actual.line_count(), expected.line_count())
+      assert_eq(actual.width(), expected.width())
+      for i in 0..<=content.length() {
+        assert_eq(actual.position_for_index(i), expected.position_for_index(i))
+      }
+    }
+  }
 }

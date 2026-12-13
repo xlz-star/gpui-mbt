@@ -1,6 +1,7 @@
 import {
   "xlz-star/gpui-mbt/highlight",
   "xlz-star/gpui-mbt/icons",
+  "xlz-star/gpui-mbt/internal/host",
   "xlz-star/gpui-mbt/scene",
   "xlz-star/gpui-mbt/text",
   "xlz-star/gpui-mbt/ui",
@@ -13,6 +14,7 @@ import {
   "xlz-star/gpui-mbt/markdown",
   "xlz-star/gpui-mbt/scene",
   "xlz-star/gpui-mbt/ui",
+  "moonbitlang/core/env",
   "moonbitlang/x/fs",
   "moonbitstack/moonimage",
 } for "test"

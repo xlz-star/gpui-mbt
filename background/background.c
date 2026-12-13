@@ -1,14 +1,154 @@
-#include <pthread.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <process.h>
+#else
+#include <pthread.h>
 #include <time.h>
 #include <unistd.h>
+#endif
 
 #include "moonbit.h"
 #include "background.h"
+
+// ---- 平台差异 ----
+//
+// 互斥锁、条件变量、线程、睡眠和核数。POSIX 用 pthread；Windows 用 SRWLOCK 和
+// CONDITION_VARIABLE：静态初始化不需要运行时代码，条件变量也不用销毁。线程都是
+// 分离的，没有 join。条件变量的等待都可能被虚假唤醒，调用处都在循环里重查条件。
+
+#ifdef _WIN32
+
+typedef SRWLOCK gpui_bg_mutex_t;
+typedef CONDITION_VARIABLE gpui_bg_cond_t;
+#define GPUI_BG_MUTEX_INIT SRWLOCK_INIT
+#define GPUI_BG_COND_INIT CONDITION_VARIABLE_INIT
+
+static void gpui_bg_mutex_lock(gpui_bg_mutex_t *mutex) {
+  AcquireSRWLockExclusive(mutex);
+}
+
+static void gpui_bg_mutex_unlock(gpui_bg_mutex_t *mutex) {
+  ReleaseSRWLockExclusive(mutex);
+}
+
+static void gpui_bg_cond_init(gpui_bg_cond_t *cond) {
+  InitializeConditionVariable(cond);
+}
+
+static void gpui_bg_cond_destroy(gpui_bg_cond_t *cond) { (void)cond; }
+
+static void gpui_bg_cond_wait(gpui_bg_cond_t *cond, gpui_bg_mutex_t *mutex) {
+  SleepConditionVariableSRW(cond, mutex, INFINITE, 0);
+}
+
+static void gpui_bg_cond_signal(gpui_bg_cond_t *cond) {
+  WakeConditionVariable(cond);
+}
+
+static void gpui_bg_cond_broadcast(gpui_bg_cond_t *cond) {
+  WakeAllConditionVariable(cond);
+}
+
+typedef unsigned gpui_bg_thread_ret;
+#define GPUI_BG_THREAD_CALL __stdcall
+#define GPUI_BG_THREAD_EXIT 0
+typedef gpui_bg_thread_ret(GPUI_BG_THREAD_CALL *gpui_bg_thread_fn)(void *);
+
+// 起一个分离线程；stack_size 为 0 时用系统默认的栈。成功返回 1。
+static int gpui_bg_thread_spawn(gpui_bg_thread_fn fn, void *arg, size_t stack_size) {
+  uintptr_t handle = _beginthreadex(NULL, (unsigned)stack_size, fn, arg,
+                                    STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+  if (handle == 0) {
+    return 0;
+  }
+  CloseHandle((HANDLE)handle);
+  return 1;
+}
+
+static int32_t gpui_bg_cpu_count(void) {
+  SYSTEM_INFO info;
+  GetSystemInfo(&info);
+  return (int32_t)info.dwNumberOfProcessors;
+}
+
+static void gpui_bg_sleep_ms(int32_t ms) { Sleep((DWORD)ms); }
+
+#else
+
+typedef pthread_mutex_t gpui_bg_mutex_t;
+typedef pthread_cond_t gpui_bg_cond_t;
+#define GPUI_BG_MUTEX_INIT PTHREAD_MUTEX_INITIALIZER
+#define GPUI_BG_COND_INIT PTHREAD_COND_INITIALIZER
+
+static void gpui_bg_mutex_lock(gpui_bg_mutex_t *mutex) {
+  pthread_mutex_lock(mutex);
+}
+
+static void gpui_bg_mutex_unlock(gpui_bg_mutex_t *mutex) {
+  pthread_mutex_unlock(mutex);
+}
+
+static void gpui_bg_cond_init(gpui_bg_cond_t *cond) {
+  pthread_cond_init(cond, NULL);
+}
+
+static void gpui_bg_cond_destroy(gpui_bg_cond_t *cond) {
+  pthread_cond_destroy(cond);
+}
+
+static void gpui_bg_cond_wait(gpui_bg_cond_t *cond, gpui_bg_mutex_t *mutex) {
+  pthread_cond_wait(cond, mutex);
+}
+
+static void gpui_bg_cond_signal(gpui_bg_cond_t *cond) {
+  pthread_cond_signal(cond);
+}
+
+static void gpui_bg_cond_broadcast(gpui_bg_cond_t *cond) {
+  pthread_cond_broadcast(cond);
+}
+
+typedef void *gpui_bg_thread_ret;
+#define GPUI_BG_THREAD_CALL
+#define GPUI_BG_THREAD_EXIT NULL
+typedef gpui_bg_thread_ret (*gpui_bg_thread_fn)(void *);
+
+// 起一个分离线程；stack_size 为 0 时用系统默认的栈。成功返回 1。
+static int gpui_bg_thread_spawn(gpui_bg_thread_fn fn, void *arg, size_t stack_size) {
+  pthread_attr_t attr;
+  pthread_attr_init(&attr);
+  if (stack_size > 0) {
+    pthread_attr_setstacksize(&attr, stack_size);
+  }
+  pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+  pthread_t thread;
+  int rc = pthread_create(&thread, &attr, fn, arg);
+  pthread_attr_destroy(&attr);
+  return rc == 0;
+}
+
+static int32_t gpui_bg_cpu_count(void) {
+  return (int32_t)sysconf(_SC_NPROCESSORS_ONLN);
+}
+
+static void gpui_bg_sleep_ms(int32_t ms) {
+  struct timespec t = {ms / 1000, (long)(ms % 1000) * 1000000L};
+  nanosleep(&t, NULL);
+}
+
+#endif
 
 // 后台执行器：一组工作线程执行 C 写的任务（见 background.h）。
 //
@@ -38,7 +178,7 @@ struct gpui_bg_job {
 typedef struct gpui_bg_job gpui_bg_job;
 
 struct gpui_bg_channel {
-  pthread_cond_t done_cv;
+  gpui_bg_cond_t done_cv;
   gpui_bg_job *done_head;
   gpui_bg_job *done_tail;
   int64_t next_id;
@@ -56,14 +196,15 @@ struct gpui_bg_channel {
 #define GPUI_BG_STACK_SIZE ((size_t)2 * 1024 * 1024)
 
 // 以下全局状态都由 gpui_bg_mutex 保护（gpui_bg_waker 除外）
-static pthread_mutex_t gpui_bg_mutex = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t gpui_bg_work_cv = PTHREAD_COND_INITIALIZER;
+static gpui_bg_mutex_t gpui_bg_mutex = GPUI_BG_MUTEX_INIT;
+static gpui_bg_cond_t gpui_bg_work_cv = GPUI_BG_COND_INIT;
 static gpui_bg_job *gpui_bg_queue_head = NULL;
 static gpui_bg_job *gpui_bg_queue_tail = NULL;
 static gpui_bg_job *gpui_bg_running[GPUI_BG_MAX_WORKERS];
 static int32_t gpui_bg_started = 0;
 
-static _Atomic(void (*)(void)) gpui_bg_waker = NULL;
+// 唤醒函数。用整数存函数指针，不依赖编译器对函数指针原子类型的支持。
+static atomic_uintptr_t gpui_bg_waker = 0;
 
 static void gpui_bg_fatal(const char *message) {
   fprintf(stderr, "gpui-mbt background: %s\n", message);
@@ -71,7 +212,7 @@ static void gpui_bg_fatal(const char *message) {
 }
 
 static void gpui_bg_wake(void) {
-  void (*waker)(void) = atomic_load(&gpui_bg_waker);
+  void (*waker)(void) = (void (*)(void))atomic_load(&gpui_bg_waker);
   if (waker != NULL) {
     waker();
   }
@@ -94,7 +235,7 @@ static void gpui_bg_job_free(gpui_bg_job *job) {
 
 // 留一个核给主线程，至少一个，最多 GPUI_BG_MAX_WORKERS 个。
 static int32_t gpui_bg_compute_workers(void) {
-  long n = sysconf(_SC_NPROCESSORS_ONLN) - 1;
+  long n = (long)gpui_bg_cpu_count() - 1;
   if (n < 1) {
     n = 1;
   }
@@ -149,7 +290,7 @@ MOONBIT_FFI_EXPORT void gpui_bg_job_run_now(void *box) {
 static void gpui_bg_channel_release_locked(gpui_bg_channel *channel) {
   channel->refs -= 1;
   if (channel->refs == 0) {
-    pthread_cond_destroy(&channel->done_cv);
+    gpui_bg_cond_destroy(&channel->done_cv);
     free(channel);
   }
 }
@@ -164,12 +305,12 @@ static void gpui_bg_push_done_locked(gpui_bg_channel *channel, gpui_bg_job *job)
   channel->done_tail = job;
 }
 
-static void *gpui_bg_worker(void *arg) {
+static gpui_bg_thread_ret GPUI_BG_THREAD_CALL gpui_bg_worker(void *arg) {
   int32_t slot = (int32_t)(intptr_t)arg;
-  pthread_mutex_lock(&gpui_bg_mutex);
+  gpui_bg_mutex_lock(&gpui_bg_mutex);
   for (;;) {
     while (gpui_bg_queue_head == NULL) {
-      pthread_cond_wait(&gpui_bg_work_cv, &gpui_bg_mutex);
+      gpui_bg_cond_wait(&gpui_bg_work_cv, &gpui_bg_mutex);
     }
     gpui_bg_job *job = gpui_bg_queue_head;
     gpui_bg_queue_head = job->next;
@@ -178,12 +319,12 @@ static void *gpui_bg_worker(void *arg) {
     }
     job->next = NULL;
     gpui_bg_running[slot] = job;
-    pthread_mutex_unlock(&gpui_bg_mutex);
+    gpui_bg_mutex_unlock(&gpui_bg_mutex);
 
     // 执行期间 run 和 data 只属于本线程；取消只会设置 job->cancelled
     job->run(job->data);
 
-    pthread_mutex_lock(&gpui_bg_mutex);
+    gpui_bg_mutex_lock(&gpui_bg_mutex);
     gpui_bg_running[slot] = NULL;
     gpui_bg_channel *channel = job->channel;
     int32_t deliver = !job->cancelled && !channel->closed;
@@ -191,18 +332,18 @@ static void *gpui_bg_worker(void *arg) {
       job->state = GPUI_BG_DONE;
       channel->outstanding -= 1;
       gpui_bg_push_done_locked(channel, job);
-      pthread_cond_broadcast(&channel->done_cv);
+      gpui_bg_cond_broadcast(&channel->done_cv);
     } else {
       gpui_bg_job_free(job);
     }
     gpui_bg_channel_release_locked(channel);
     if (deliver) {
-      pthread_mutex_unlock(&gpui_bg_mutex);
+      gpui_bg_mutex_unlock(&gpui_bg_mutex);
       gpui_bg_wake();
-      pthread_mutex_lock(&gpui_bg_mutex);
+      gpui_bg_mutex_lock(&gpui_bg_mutex);
     }
   }
-  return NULL;
+  return GPUI_BG_THREAD_EXIT;
 }
 
 static void gpui_bg_start_locked(void) {
@@ -210,17 +351,12 @@ static void gpui_bg_start_locked(void) {
     return;
   }
   int32_t workers = gpui_bg_compute_workers();
-  pthread_attr_t attr;
-  pthread_attr_init(&attr);
-  pthread_attr_setstacksize(&attr, GPUI_BG_STACK_SIZE);
-  pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
   for (int32_t i = 0; i < workers; i++) {
-    pthread_t thread;
-    if (pthread_create(&thread, &attr, gpui_bg_worker, (void *)(intptr_t)i) != 0) {
-      gpui_bg_fatal("pthread_create failed");
+    if (!gpui_bg_thread_spawn(gpui_bg_worker, (void *)(intptr_t)i,
+                              GPUI_BG_STACK_SIZE)) {
+      gpui_bg_fatal("failed to create worker thread");
     }
   }
-  pthread_attr_destroy(&attr);
   gpui_bg_started = 1;
 }
 
@@ -230,7 +366,7 @@ static void gpui_bg_start_locked(void) {
 // 跑完后由工作线程丢弃。
 static void gpui_bg_channel_finalize(void *payload) {
   gpui_bg_channel *channel = *(gpui_bg_channel **)payload;
-  pthread_mutex_lock(&gpui_bg_mutex);
+  gpui_bg_mutex_lock(&gpui_bg_mutex);
   channel->closed = 1;
   gpui_bg_job *prev = NULL;
   gpui_bg_job *job = gpui_bg_queue_head;
@@ -262,14 +398,14 @@ static void gpui_bg_channel_finalize(void *payload) {
   channel->done_tail = NULL;
   channel->outstanding = 0;
   gpui_bg_channel_release_locked(channel);
-  pthread_mutex_unlock(&gpui_bg_mutex);
+  gpui_bg_mutex_unlock(&gpui_bg_mutex);
 }
 
 MOONBIT_FFI_EXPORT void *gpui_bg_channel_new(void) {
   gpui_bg_channel **payload = (gpui_bg_channel **)moonbit_make_external_object(
       gpui_bg_channel_finalize, sizeof(gpui_bg_channel *));
   gpui_bg_channel *channel = (gpui_bg_channel *)gpui_bg_alloc(sizeof(gpui_bg_channel));
-  pthread_cond_init(&channel->done_cv, NULL);
+  gpui_bg_cond_init(&channel->done_cv);
   channel->next_id = 1;
   channel->refs = 1;
   *payload = channel;
@@ -286,7 +422,7 @@ MOONBIT_FFI_EXPORT int64_t gpui_bg_submit(void *handle, void *box) {
   job->state = GPUI_BG_SUBMITTED;
   job->channel = channel;
   job->next = NULL;
-  pthread_mutex_lock(&gpui_bg_mutex);
+  gpui_bg_mutex_lock(&gpui_bg_mutex);
   gpui_bg_start_locked();
   int64_t id = channel->next_id;
   channel->next_id += 1;
@@ -299,8 +435,8 @@ MOONBIT_FFI_EXPORT int64_t gpui_bg_submit(void *handle, void *box) {
     gpui_bg_queue_tail->next = job;
   }
   gpui_bg_queue_tail = job;
-  pthread_cond_signal(&gpui_bg_work_cv);
-  pthread_mutex_unlock(&gpui_bg_mutex);
+  gpui_bg_cond_signal(&gpui_bg_work_cv);
+  gpui_bg_mutex_unlock(&gpui_bg_mutex);
   return id;
 }
 
@@ -308,7 +444,7 @@ MOONBIT_FFI_EXPORT int64_t gpui_bg_submit(void *handle, void *box) {
 // 直接释放。
 MOONBIT_FFI_EXPORT void gpui_bg_cancel(void *handle, int64_t id) {
   gpui_bg_channel *channel = *(gpui_bg_channel **)handle;
-  pthread_mutex_lock(&gpui_bg_mutex);
+  gpui_bg_mutex_lock(&gpui_bg_mutex);
   gpui_bg_job *prev = NULL;
   for (gpui_bg_job *job = gpui_bg_queue_head; job != NULL; job = job->next) {
     if (job->channel == channel && job->id == id) {
@@ -323,7 +459,7 @@ MOONBIT_FFI_EXPORT void gpui_bg_cancel(void *handle, int64_t id) {
       gpui_bg_job_free(job);
       channel->outstanding -= 1;
       gpui_bg_channel_release_locked(channel);
-      pthread_mutex_unlock(&gpui_bg_mutex);
+      gpui_bg_mutex_unlock(&gpui_bg_mutex);
       return;
     }
     prev = job;
@@ -335,7 +471,7 @@ MOONBIT_FFI_EXPORT void gpui_bg_cancel(void *handle, int64_t id) {
         job->cancelled = 1;
         channel->outstanding -= 1;
       }
-      pthread_mutex_unlock(&gpui_bg_mutex);
+      gpui_bg_mutex_unlock(&gpui_bg_mutex);
       return;
     }
   }
@@ -355,26 +491,26 @@ MOONBIT_FFI_EXPORT void gpui_bg_cancel(void *handle, int64_t id) {
     }
     prev = job;
   }
-  pthread_mutex_unlock(&gpui_bg_mutex);
+  gpui_bg_mutex_unlock(&gpui_bg_mutex);
 }
 
 // 下一个已完成任务的编号。没有已完成的任务时：`block` 为真且还有未完成的
 // 任务就等待，否则返回 0。
 MOONBIT_FFI_EXPORT int64_t gpui_bg_next(void *handle, int32_t block) {
   gpui_bg_channel *channel = *(gpui_bg_channel **)handle;
-  pthread_mutex_lock(&gpui_bg_mutex);
+  gpui_bg_mutex_lock(&gpui_bg_mutex);
   while (channel->done_head == NULL && block && channel->outstanding > 0) {
-    pthread_cond_wait(&channel->done_cv, &gpui_bg_mutex);
+    gpui_bg_cond_wait(&channel->done_cv, &gpui_bg_mutex);
   }
   int64_t id = channel->done_head == NULL ? 0 : channel->done_head->id;
-  pthread_mutex_unlock(&gpui_bg_mutex);
+  gpui_bg_mutex_unlock(&gpui_bg_mutex);
   return id;
 }
 
 // 取走 `gpui_bg_next` 返回的那个任务，包成新的任务对象交回。
 MOONBIT_FFI_EXPORT void *gpui_bg_take(void *handle) {
   gpui_bg_channel *channel = *(gpui_bg_channel **)handle;
-  pthread_mutex_lock(&gpui_bg_mutex);
+  gpui_bg_mutex_lock(&gpui_bg_mutex);
   gpui_bg_job *job = channel->done_head;
   if (job != NULL) {
     channel->done_head = job->next;
@@ -382,7 +518,7 @@ MOONBIT_FFI_EXPORT void *gpui_bg_take(void *handle) {
       channel->done_tail = NULL;
     }
   }
-  pthread_mutex_unlock(&gpui_bg_mutex);
+  gpui_bg_mutex_unlock(&gpui_bg_mutex);
   if (job == NULL) {
     gpui_bg_fatal("no finished job to take");
   }
@@ -393,14 +529,14 @@ MOONBIT_FFI_EXPORT void *gpui_bg_take(void *handle) {
 
 MOONBIT_FFI_EXPORT int32_t gpui_bg_outstanding(void *handle) {
   gpui_bg_channel *channel = *(gpui_bg_channel **)handle;
-  pthread_mutex_lock(&gpui_bg_mutex);
+  gpui_bg_mutex_lock(&gpui_bg_mutex);
   int32_t outstanding = channel->outstanding;
-  pthread_mutex_unlock(&gpui_bg_mutex);
+  gpui_bg_mutex_unlock(&gpui_bg_mutex);
   return outstanding;
 }
 
 void gpui_bg_set_waker(void (*waker)(void)) {
-  atomic_store(&gpui_bg_waker, waker);
+  atomic_store(&gpui_bg_waker, (uintptr_t)waker);
 }
 
 // ---- 消息流 ----
@@ -413,7 +549,7 @@ typedef struct gpui_bg_message {
 
 // 字段都由 gpui_bg_mutex 保护
 struct gpui_bg_stream {
-  pthread_cond_t cv;
+  gpui_bg_cond_t cv;
   gpui_bg_message *head;
   gpui_bg_message *tail;
   int32_t finished;
@@ -439,34 +575,34 @@ static void gpui_bg_stream_release_locked(gpui_bg_stream *stream) {
   stream->refs -= 1;
   if (stream->refs == 0) {
     gpui_bg_stream_clear_locked(stream);
-    pthread_cond_destroy(&stream->cv);
+    gpui_bg_cond_destroy(&stream->cv);
     free(stream);
   }
 }
 
 gpui_bg_stream *gpui_bg_stream_create(void) {
   gpui_bg_stream *stream = (gpui_bg_stream *)gpui_bg_alloc(sizeof(gpui_bg_stream));
-  pthread_cond_init(&stream->cv, NULL);
+  gpui_bg_cond_init(&stream->cv);
   stream->refs = 1;
   return stream;
 }
 
 static void gpui_bg_stream_finalize(void *payload) {
   gpui_bg_stream *stream = *(gpui_bg_stream **)payload;
-  pthread_mutex_lock(&gpui_bg_mutex);
+  gpui_bg_mutex_lock(&gpui_bg_mutex);
   stream->closed = 1;
   gpui_bg_stream_clear_locked(stream);
   gpui_bg_stream_release_locked(stream);
-  pthread_mutex_unlock(&gpui_bg_mutex);
+  gpui_bg_mutex_unlock(&gpui_bg_mutex);
 }
 
 void *gpui_bg_stream_object(gpui_bg_stream *stream) {
   gpui_bg_stream **payload = (gpui_bg_stream **)moonbit_make_external_object(
       gpui_bg_stream_finalize, sizeof(gpui_bg_stream *));
   *payload = stream;
-  pthread_mutex_lock(&gpui_bg_mutex);
+  gpui_bg_mutex_lock(&gpui_bg_mutex);
   stream->refs += 1;
-  pthread_mutex_unlock(&gpui_bg_mutex);
+  gpui_bg_mutex_unlock(&gpui_bg_mutex);
   return payload;
 }
 
@@ -476,9 +612,9 @@ void gpui_bg_stream_push(gpui_bg_stream *stream, const void *data, size_t len) {
   if (len > 0) {
     memcpy(m->data, data, len);
   }
-  pthread_mutex_lock(&gpui_bg_mutex);
+  gpui_bg_mutex_lock(&gpui_bg_mutex);
   if (stream->closed) {
-    pthread_mutex_unlock(&gpui_bg_mutex);
+    gpui_bg_mutex_unlock(&gpui_bg_mutex);
     free(m);
     return;
   }
@@ -488,19 +624,19 @@ void gpui_bg_stream_push(gpui_bg_stream *stream, const void *data, size_t len) {
     stream->tail->next = m;
   }
   stream->tail = m;
-  pthread_cond_broadcast(&stream->cv);
-  pthread_mutex_unlock(&gpui_bg_mutex);
+  gpui_bg_cond_broadcast(&stream->cv);
+  gpui_bg_mutex_unlock(&gpui_bg_mutex);
   gpui_bg_wake();
 }
 
 void gpui_bg_stream_finish(gpui_bg_stream *stream, int32_t code) {
-  pthread_mutex_lock(&gpui_bg_mutex);
+  gpui_bg_mutex_lock(&gpui_bg_mutex);
   stream->finished = 1;
   stream->code = code;
-  pthread_cond_broadcast(&stream->cv);
+  gpui_bg_cond_broadcast(&stream->cv);
   int32_t wake = !stream->closed;
   gpui_bg_stream_release_locked(stream);
-  pthread_mutex_unlock(&gpui_bg_mutex);
+  gpui_bg_mutex_unlock(&gpui_bg_mutex);
   if (wake) {
     gpui_bg_wake();
   }
@@ -510,19 +646,19 @@ void gpui_bg_stream_finish(gpui_bg_stream *stream, int32_t code) {
 // 时等到不是 0 为止。
 MOONBIT_FFI_EXPORT int32_t gpui_bg_stream_state(void *object, int32_t block) {
   gpui_bg_stream *stream = *(gpui_bg_stream **)object;
-  pthread_mutex_lock(&gpui_bg_mutex);
+  gpui_bg_mutex_lock(&gpui_bg_mutex);
   while (block && stream->head == NULL && !stream->finished) {
-    pthread_cond_wait(&stream->cv, &gpui_bg_mutex);
+    gpui_bg_cond_wait(&stream->cv, &gpui_bg_mutex);
   }
   int32_t state = stream->head != NULL ? 1 : (stream->finished ? 2 : 0);
-  pthread_mutex_unlock(&gpui_bg_mutex);
+  gpui_bg_mutex_unlock(&gpui_bg_mutex);
   return state;
 }
 
 // 取走最早的一条消息；只能在 gpui_bg_stream_state 返回 1 之后调用。
 MOONBIT_FFI_EXPORT moonbit_bytes_t gpui_bg_stream_pop(void *object) {
   gpui_bg_stream *stream = *(gpui_bg_stream **)object;
-  pthread_mutex_lock(&gpui_bg_mutex);
+  gpui_bg_mutex_lock(&gpui_bg_mutex);
   gpui_bg_message *m = stream->head;
   if (m != NULL) {
     stream->head = m->next;
@@ -530,7 +666,7 @@ MOONBIT_FFI_EXPORT moonbit_bytes_t gpui_bg_stream_pop(void *object) {
       stream->tail = NULL;
     }
   }
-  pthread_mutex_unlock(&gpui_bg_mutex);
+  gpui_bg_mutex_unlock(&gpui_bg_mutex);
   if (m == NULL) {
     gpui_bg_fatal("no message to pop");
   }
@@ -542,9 +678,9 @@ MOONBIT_FFI_EXPORT moonbit_bytes_t gpui_bg_stream_pop(void *object) {
 
 MOONBIT_FFI_EXPORT int32_t gpui_bg_stream_code(void *object) {
   gpui_bg_stream *stream = *(gpui_bg_stream **)object;
-  pthread_mutex_lock(&gpui_bg_mutex);
+  gpui_bg_mutex_lock(&gpui_bg_mutex);
   int32_t code = stream->code;
-  pthread_mutex_unlock(&gpui_bg_mutex);
+  gpui_bg_mutex_unlock(&gpui_bg_mutex);
   return code;
 }
 
@@ -566,8 +702,7 @@ static atomic_int gpui_bg_test_destroyed = 0;
 static void gpui_bg_test_run(void *data) {
   gpui_bg_test_data *d = (gpui_bg_test_data *)data;
   if (d->delay_ms > 0) {
-    struct timespec t = {d->delay_ms / 1000, (long)(d->delay_ms % 1000) * 1000000L};
-    nanosleep(&t, NULL);
+    gpui_bg_sleep_ms(d->delay_ms);
   }
   d->result = d->value * 2;
 }
@@ -601,12 +736,11 @@ typedef struct {
   int32_t delay_ms;
 } gpui_bg_test_producer;
 
-static void *gpui_bg_test_produce(void *arg) {
+static gpui_bg_thread_ret GPUI_BG_THREAD_CALL gpui_bg_test_produce(void *arg) {
   gpui_bg_test_producer *p = (gpui_bg_test_producer *)arg;
   for (int32_t i = 0; i < p->count; i++) {
     if (p->delay_ms > 0) {
-      struct timespec t = {p->delay_ms / 1000, (long)(p->delay_ms % 1000) * 1000000L};
-      nanosleep(&t, NULL);
+      gpui_bg_sleep_ms(p->delay_ms);
     }
     char buf[32];
     int n = snprintf(buf, sizeof(buf), "msg %d", (int)i);
@@ -614,7 +748,7 @@ static void *gpui_bg_test_produce(void *arg) {
   }
   gpui_bg_stream_finish(p->stream, p->count);
   free(p);
-  return NULL;
+  return GPUI_BG_THREAD_EXIT;
 }
 
 MOONBIT_FFI_EXPORT void *gpui_bg_test_stream_new(int32_t count, int32_t delay_ms) {
@@ -624,13 +758,8 @@ MOONBIT_FFI_EXPORT void *gpui_bg_test_stream_new(int32_t count, int32_t delay_ms
   p->count = count;
   p->delay_ms = delay_ms;
   void *object = gpui_bg_stream_object(p->stream);
-  pthread_t thread;
-  pthread_attr_t attr;
-  pthread_attr_init(&attr);
-  pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-  if (pthread_create(&thread, &attr, gpui_bg_test_produce, p) != 0) {
-    gpui_bg_fatal("pthread_create failed");
+  if (!gpui_bg_thread_spawn(gpui_bg_test_produce, p, 0)) {
+    gpui_bg_fatal("failed to create producer thread");
   }
-  pthread_attr_destroy(&attr);
   return object;
 }

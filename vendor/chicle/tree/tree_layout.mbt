@@ -245,21 +245,9 @@ fn requested_axis_equal(a : RequestedAxis, b : RequestedAxis) -> Bool {
 }
 
 ///|
-priv struct CacheEntry[T] {
-  known_dimensions : Size[Double?]
-  available_space : Size[AvailableSpace]
-  content : T
-}
-
-///|
-type LeafMeasureCacheEntry = CacheEntry[Size[Double]]
-
-///|
 priv struct NodeLayoutCacheEntry {
   /// 存这一条时的输入（运行方式不算），见 `layout_inputs_match`
   mut inputs : LayoutInput
-  /// 尺寸请求缓存的预筛值（`layout_input_cache_hash`），完整布局的那一条不用
-  key_hash : Int64
   mut content : LayoutOutput
   /// 节点自己的布局，位置只含 `position: relative` 的偏移（父节点给的位置不存）
   mut layout : Layout
@@ -354,11 +342,16 @@ priv struct Cache {
   /// 自己，前提是子节点还保持那一次排出来的位置和尺寸；子树被尺寸请求或隐藏布局
   /// 重排过就作废，见 `ChicleView::compute_child_layout`。
   mut final_layout_entry : NodeLayoutCacheEntry?
-  /// Size-only results of leaves, at most `size_cache_capacity` entries.
-  measure_entries : Array[LeafMeasureCacheEntry]
+  /// Size-only results of leaves, at most `size_cache_capacity` entries. Entry
+  /// `i`'s key is the `leaf_key_stride` numbers at `measure_keys[i * leaf_key_stride]`
+  /// (see `leaf_key_stride`), and its measured size is `measure_contents[i]`.
+  measure_keys : Array[Double]
+  measure_contents : Array[Size[Double]]
   mut measure_next : Int32
-  /// Size-only results of nodes with children, bounded like `measure_entries`.
+  /// Size-only results of nodes with children, bounded like the leaf entries.
+  /// `container_measure_hashes[i]` is the `layout_input_cache_hash` of `container_measure_entries[i]`.
   container_measure_entries : Array[NodeLayoutCacheEntry]
+  container_measure_hashes : Array[Int64]
   mut container_measure_next : Int32
 }
 
@@ -366,9 +359,11 @@ priv struct Cache {
 fn Cache::Cache() -> Cache {
   {
     final_layout_entry: None,
-    measure_entries: [],
+    measure_keys: [],
+    measure_contents: [],
     measure_next: 0,
     container_measure_entries: [],
+    container_measure_hashes: [],
     container_measure_next: 0,
   }
 }
@@ -415,6 +410,7 @@ pub struct ChicleTree[C] {
 ///|
 priv struct ChicleView[C] {
   tree : ChicleTree[C]
+  intrinsic : ((C) -> Size[Double]?)?
   measure_function : (Size[Double?], Size[AvailableSpace], NodeId, C?, Style) -> Size[
     Double,
   ]

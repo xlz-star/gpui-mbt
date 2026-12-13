@@ -1,6 +1,6 @@
 name = "xlz-star/gpui-mbt"
 
-version = "0.2.0"
+version = "0.3.0"
 
 readme = "README.md"
 
@@ -8,9 +8,9 @@ repository = "https://github.com/xlz-star/gpui-mbt"
 
 license = "Apache-2.0"
 
-keywords = [ "gui", "ui", "gpui", "wgpu", "macos" ]
+keywords = [ "gui", "ui", "gpui", "wgpu", "macos", "windows", "linux" ]
 
-description = "GPUI-style GPU-accelerated desktop UI framework for MoonBit (macOS)"
+description = "GPUI-style GPU-accelerated desktop UI framework for MoonBit (macOS, Windows, Linux)"
 
 preferred_target = "native"
 
@@ -32,7 +32,7 @@ import {
   "bobzhang/codemirror-lang@0.1.1",
 }
 
-// vendor/window/macos 的 AppKit 链接参数由 build.js 给出
+// 桌面后端和原生库链接参数由 build.js 选择。
 
 options(
   "--moonbit-unstable-prebuild": "build.js",

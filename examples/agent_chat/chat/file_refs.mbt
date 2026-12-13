@@ -7,17 +7,14 @@
 fn Chat::file_ref(self : Chat, text : String) -> (String, Int32?)? {
   guard looks_like_path(text) else { return None }
   let (path, line) = split_line_suffix(text)
+  let path = @host.slashes(path)
   let path = if path.has_prefix("./") {
     path.clamped_view(start=2).to_owned()
   } else {
     path
   }
   guard !path.is_empty() else { return None }
-  let full = if path.has_prefix("/") {
-    path
-  } else {
-    "\{self.cwd.trim_end(chars="/")}/\{path}"
-  }
+  let full = @host.absolute_path(self.cwd, path)
   let exists = match self.file_refs.get(full) {
     Some(exists) => exists
     None => {
@@ -46,14 +43,19 @@ fn Chat::open_file_ref(
 }
 
 ///|
-/// 像个路径：不长、没有空白和括号引号之类的符号，含 `/` 或 `.`。只是先筛一遍，
-/// 是不是文件还要看文件系统。
+/// 相对路径先排除含空白、括号等的表达式。绝对路径允许空格和括号，
+/// 例如 Windows 上 Program Files (x86) 下的文件。
 fn looks_like_path(text : String) -> Bool {
   guard text.length() > 0 && text.length() <= 300 else { return false }
+  let absolute = text.has_prefix("/") ||
+    @host.drive_rooted(text) ||
+    (@host.WINDOWS && text.has_prefix("\\\\"))
   let mut separator = false
   for c in text {
     match c {
       '/' | '.' => separator = true
+      '\\' if @host.WINDOWS => separator = true
+      ' ' | '(' | ')' if absolute => ()
       'a'..<='z'
       | 'A'..<='Z'
       | '0'..<='9'
@@ -78,7 +80,11 @@ fn split_line_suffix(text : String) -> (String, Int32?) {
     line_number(text.clamped_view(start=i + 2)) is Some(n) {
     return (text.clamped_view(end=i).to_owned(), Some(n))
   }
-  guard text.find(":") is Some(i) else { return (text, None) }
+  let start = if @host.drive_rooted(text) { 2 } else { 0 }
+  guard text.clamped_view(start~).find(":") is Some(offset) else {
+    return (text, None)
+  }
+  let i = start + offset
   let rest = text.clamped_view(start=i + 1)
   let digits = match rest.find(":") {
     Some(j) => rest.clamped_view(end=j)

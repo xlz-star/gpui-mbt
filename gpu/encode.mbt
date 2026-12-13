@@ -26,44 +26,95 @@ const POLY_SPRITE_STRIDE : Int32 = 144
 const IMAGE_STRIDE : Int32 = 128
 
 ///|
+/// WGSL 的实例数据由连续的 vec4<f32> 组成。在原生小端平台上直接填浮点数组，
+/// 每类图元只在开始时检查一次容量，上传时借用已经写好的部分。
+priv struct InstanceData {
+  mut data : FixedArray[Float]
+  mut pos : Int32
+}
+
+///|
+fn InstanceData::reset(
+  self : InstanceData,
+  count : Int32,
+  stride : Int32,
+) -> Unit {
+  let required = count * (stride / 4)
+  if required > self.data.length() {
+    self.data = FixedArray::make(required.max(self.data.length() * 2), 0.0)
+  }
+  self.pos = 0
+}
+
+///|
+/// 同 wgpu_mbt/c 的 queue_write_buffer。WebGPU 在调用返回前复制数据，
+/// 之后可以立即复用数组。offset 和 size 均以字节为单位。
+#borrow(data)
+extern "C" fn queue_write_floats(
+  queue : @wgpu_c.WGPUQueue,
+  buffer : @wgpu_c.WGPUBuffer,
+  offset : UInt64,
+  data : FixedArray[Float],
+  size : UInt64,
+) -> Unit = "wgpuQueueWriteBuffer"
+
+///|
+fn InstanceData::upload(
+  self : InstanceData,
+  queue : @wgpu.Queue,
+  buffer : @wgpu.Buffer,
+) -> Unit {
+  queue_write_floats(
+    queue.raw_handle(),
+    buffer.raw_handle(),
+    0UL,
+    self.data,
+    self.pos.to_uint64() * 4UL,
+  )
+}
+
+///|
 fn write_vec4(
-  out : @buffer.Buffer,
+  out : InstanceData,
   x : Float,
   y : Float,
   z : Float,
   w : Float,
 ) -> Unit {
-  out.write_float_le(x)
-  out.write_float_le(y)
-  out.write_float_le(z)
-  out.write_float_le(w)
+  let p = out.pos
+  let data = out.data
+  data[p] = x
+  data[p + 1] = y
+  data[p + 2] = z
+  data[p + 3] = w
+  out.pos = p + 4
 }
 
 ///|
-fn write_bounds(out : @buffer.Buffer, b : @scene.Bounds) -> Unit {
+fn write_bounds(out : InstanceData, b : @scene.Bounds) -> Unit {
   write_vec4(out, b.x, b.y, b.width, b.height)
 }
 
 ///|
-fn write_color(out : @buffer.Buffer, c : @scene.Rgba) -> Unit {
+fn write_color(out : InstanceData, c : @scene.Rgba) -> Unit {
   write_vec4(out, c.r, c.g, c.b, c.a)
 }
 
 ///|
-fn write_mask(out : @buffer.Buffer, m : @scene.ContentMask) -> Unit {
+fn write_mask(out : InstanceData, m : @scene.ContentMask) -> Unit {
   write_bounds(out, m.bounds)
   write_corners(out, m.corner_radii)
 }
 
 ///|
-fn write_corners(out : @buffer.Buffer, c : @scene.Corners) -> Unit {
+fn write_corners(out : InstanceData, c : @scene.Corners) -> Unit {
   write_vec4(out, c.top_left, c.top_right, c.bottom_right, c.bottom_left)
 }
 
 ///|
 /// 着色器里每个实例末尾的 `transform`、`translation`、`clip`、`clip_radii`。
 fn write_placement(
-  out : @buffer.Buffer,
+  out : InstanceData,
   transform : @scene.Transform,
   clip : @scene.ContentMask,
 ) -> Unit {
@@ -73,7 +124,7 @@ fn write_placement(
 }
 
 ///|
-fn write_tile(out : @buffer.Buffer, t : @scene.AtlasTile) -> Unit {
+fn write_tile(out : InstanceData, t : @scene.AtlasTile) -> Unit {
   write_vec4(
     out,
     Float::from_int(t.x),
@@ -87,10 +138,7 @@ fn write_tile(out : @buffer.Buffer, t : @scene.AtlasTile) -> Unit {
 /// 背景占 3 个 vec4：起点色（纯色就是它自己）、终点色、(角度, 起点色标位置,
 /// 终点色标位置, 种类)。种类 0 是纯色，1 是在 sRGB 里插值的渐变，2 是在 Oklab
 /// 里插值的渐变。颜色都是 sRGB 编码值，换颜色空间的事交给着色器。
-fn write_background(
-  out : @buffer.Buffer,
-  background : @scene.Background,
-) -> Unit {
+fn write_background(out : InstanceData, background : @scene.Background) -> Unit {
   match background {
     Solid(color) => {
       write_color(out, color)
@@ -111,7 +159,7 @@ fn write_background(
 
 ///|
 /// 按 `shaders.mbt` 中 `struct Quad` 的布局写入。
-fn encode_quads(out : @buffer.Buffer, quads : ArrayView[@scene.Quad]) -> Unit {
+fn encode_quads(out : InstanceData, quads : ArrayView[@scene.Quad]) -> Unit {
   for quad in quads {
     write_bounds(out, quad.bounds)
     write_mask(out, quad.content_mask)
@@ -127,7 +175,7 @@ fn encode_quads(out : @buffer.Buffer, quads : ArrayView[@scene.Quad]) -> Unit {
 ///|
 /// 按 `shaders.mbt` 中 `struct Shadow` 的布局写入。
 fn encode_shadows(
-  out : @buffer.Buffer,
+  out : InstanceData,
   shadows : ArrayView[@scene.Shadow],
 ) -> Unit {
   for shadow in shadows {
@@ -143,7 +191,7 @@ fn encode_shadows(
 ///|
 /// 按 `shaders.mbt` 中 `struct Sprite` 的布局写入。
 fn encode_sprites(
-  out : @buffer.Buffer,
+  out : InstanceData,
   sprites : ArrayView[@scene.MonochromeSprite],
 ) -> Unit {
   for sprite in sprites {
@@ -158,7 +206,7 @@ fn encode_sprites(
 ///|
 /// 按 `shaders.mbt` 中 `struct PathSprite` 的布局写入。
 fn encode_path_sprites(
-  out : @buffer.Buffer,
+  out : InstanceData,
   sprites : ArrayView[@scene.PathSprite],
 ) -> Unit {
   for sprite in sprites {
@@ -174,7 +222,7 @@ fn encode_path_sprites(
 ///|
 /// 按 `shaders.mbt` 中 `struct PolySprite` 的布局写入。
 fn encode_poly_sprites(
-  out : @buffer.Buffer,
+  out : InstanceData,
   sprites : ArrayView[@scene.PolychromeSprite],
 ) -> Unit {
   for sprite in sprites {
@@ -189,7 +237,7 @@ fn encode_poly_sprites(
 ///|
 /// 按 `shaders.mbt` 中 `struct ImageSprite` 的布局写入。
 fn encode_images(
-  out : @buffer.Buffer,
+  out : InstanceData,
   images : ArrayView[@scene.ImageSprite],
 ) -> Unit {
   for image in images {

@@ -121,12 +121,21 @@ pub fn ShapeRunCache::clear(self : ShapeRunCache) -> Unit {
 
 ///|
 /// Remove anything in the cache with an age older than `keep_ages`.
+///
+/// gpui-mbt 补丁：不再把整张表拷成数组再逐项删除；先在原表上找出过期的键，
+/// 没有过期项（常见情形）时不分配。
 pub fn ShapeRunCache::trim(self : ShapeRunCache, keep_ages : UInt64) -> Unit {
-  let entries = self.cache.to_array()
-  for e in entries {
-    let (k, v) = e
-    let age = v.0
-    if age + keep_ages < self.age {
+  let mut stale : Array[ShapeRunKey]? = None
+  for k, v in self.cache {
+    if v.0 + keep_ages < self.age {
+      match stale {
+        Some(keys) => keys.push(k)
+        None => stale = Some([k])
+      }
+    }
+  }
+  if stale is Some(keys) {
+    for k in keys {
       self.cache.remove(k)
     }
   }

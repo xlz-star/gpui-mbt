@@ -420,6 +420,7 @@ fn status_badge(file : DiffFile) -> (String, @scene.Rgba) {
 ///|
 /// 路径拆成目录（带结尾的 `/`）和文件名。
 fn split_path(path : String) -> (String, String) {
+  let path = @host.slashes(path)
   match path.rev_find("/") {
     Some(i) =>
       (

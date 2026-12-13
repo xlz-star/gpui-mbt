@@ -177,26 +177,13 @@ pub struct CacheMetrics {
 }
 
 ///|
-fn attrs_u32_from_be_bytes(b : Bytes) -> UInt32 {
-  let b0 = if b.get(0) is Some(v) { v } else { 0x00 }
-  let b1 = if b.get(1) is Some(v) { v } else { 0x00 }
-  let b2 = if b.get(2) is Some(v) { v } else { 0x00 }
-  let b3 = if b.get(3) is Some(v) { v } else { 0x00 }
-  let u0 = b0.to_int().reinterpret_as_uint()
-  let u1 = b1.to_int().reinterpret_as_uint()
-  let u2 = b2.to_int().reinterpret_as_uint()
-  let u3 = b3.to_int().reinterpret_as_uint()
-  (u0 << 24) | (u1 << 16) | (u2 << 8) | u3
-}
-
-///|
 fn attrs_f32_from_bits(bits : UInt32) -> Float {
   Float::reinterpret_from_uint(bits)
 }
 
 ///|
 fn float_to_bits(v : Float) -> UInt32 {
-  attrs_u32_from_be_bytes(Float::to_be_bytes(v))
+  v.reinterpret_as_uint()
 }
 
 ///|
@@ -832,6 +819,16 @@ pub impl Eq for Attrs with fn equal(self, other) {
 }
 
 ///|
+/// 常规、斜体与倾斜角度分别编码，匹配字体和查找塑形结果时都不必格式化字符串。
+fn font_style_key(style : @moon_swash.Style) -> Int32 {
+  match style {
+    Normal => -1
+    Italic => -2
+    Oblique(angle) => angle.value.to_int()
+  }
+}
+
+///|
 pub impl Hash for Attrs with fn hash_combine(self, hasher) {
   match self.color_opt {
     None => hasher.combine_int(0)
@@ -844,7 +841,7 @@ pub impl Hash for Attrs with fn hash_combine(self, hasher) {
   self.family.hash_combine(hasher)
   self.weight.hash_combine(hasher)
   hasher.combine_int(self.stretch.raw().to_int())
-  hasher.combine_string(self.style.to_string())
+  hasher.combine_int(font_style_key(self.style))
   hasher.combine_uint(self.cache_key_flags)
   hasher.combine_uint(self.optical_size.reinterpret_as_uint())
   match self.metrics_opt {

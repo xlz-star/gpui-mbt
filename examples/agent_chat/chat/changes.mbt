@@ -178,8 +178,8 @@ fn collect_changes(
 ///|
 /// 工作目录里的文件显示相对路径。
 fn display_path(cwd : String, path : String) -> String {
-  let prefix = without_private(cwd.trim_end(chars="/").to_owned()) + "/"
-  let inside = without_private(path)
+  let prefix = comparison_path(cwd).trim_end(chars="/").to_owned() + "/"
+  let inside = comparison_path(path)
   if inside.has_prefix(prefix) {
     inside.clamped_view(start=prefix.length()).to_owned()
   } else {

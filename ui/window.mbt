@@ -64,6 +64,9 @@ struct Window {
   /// 它自己的那棵，见 `layout_nodes.mbt`
   mut layout_state : LayoutState
   content_masks : Array[@scene.ContentMask]
+  /// 相邻图元常用同一遮罩。缓存最近一次从逻辑像素到设备像素的换算。
+  mut last_mask : @scene.ContentMask
+  mut scaled_mask : @scene.ContentMask
   text_styles : Array[ResolvedText]
   /// 当前局部坐标（逻辑像素）到窗口坐标的变换，见 `Window::with_transform`
   mut transform : @scene.Transform
@@ -187,6 +190,8 @@ pub fn Window::new(app : App) -> Window {
     scale: 1.0,
     layout_state: LayoutState::new(),
     content_masks: [],
+    last_mask: @scene.unmasked,
+    scaled_mask: @scene.unmasked,
     text_styles: [],
     hitboxes: [],
     transform: @scene.Transform::identity(),
@@ -488,6 +493,8 @@ fn Window::draw_frame(
   self.transform = @scene.Transform::identity()
   self.clip = @scene.unmasked
   self.scale = scale
+  self.last_mask = @scene.unmasked
+  self.scaled_mask = @scene.unmasked.scale(scale)
   self.begin_layout_frame()
   self.content_masks.clear()
   self.content_masks.push(
@@ -628,7 +635,12 @@ pub fn Window::with_content_mask(
 
 ///|
 fn Window::device_mask(self : Window) -> @scene.ContentMask {
-  self.content_mask().scale(self.scale)
+  let mask = self.content_mask()
+  if !physical_equal(mask, self.last_mask) {
+    self.last_mask = mask
+    self.scaled_mask = mask.scale(self.scale)
+  }
+  self.scaled_mask
 }
 
 ///|

@@ -6,6 +6,16 @@ test "回答里的文件名：行号后缀的几种写法；不是行号的冒�
   assert_eq(split_line_suffix("src/a.mbt"), ("src/a.mbt", None))
   assert_eq(split_line_suffix("a:b.txt"), ("a:b.txt", None))
   assert_eq(split_line_suffix("a.mbt:0"), ("a.mbt:0", None))
+  if @host.WINDOWS {
+    assert_true(looks_like_path("C:\\src\\a.mbt:12:3"))
+    assert_eq(
+      split_line_suffix("C:\\src\\a.mbt:12:3"),
+      ("C:\\src\\a.mbt", Some(12)),
+    )
+    assert_eq(split_line_suffix("C:/a.mbt"), ("C:/a.mbt", None))
+    assert_eq(dirname("C:/a.mbt"), "C:/")
+    assert_eq(@host.absolute_path("D:/work", "C:\\src\\a.mbt"), "C:/src/a.mbt")
+  }
 }
 
 ///|
@@ -23,10 +33,9 @@ test "回答里的文件名：先按样子筛，标识符、函数调用、带�
 test "回答里的文件名：只有工作目录里存在的文件才算，目录不算" {
   let app = @ui.App::new()
   let chat = test_chat(app).read(app)
-  let dir = "/tmp/agent_chat_file_refs_test"
-  @fs.create_dir(dir) catch {
-    _ => ()
-  }
+  let root = @host.slashes(@env.current_dir().unwrap())
+  let dir = "\{root}/agent chat refs \{@env.now()}"
+  @fs.create_dir(dir)
   @fs.write_string_to_file("\{dir}/a.txt", "hi")
   chat.cwd = dir
   assert_eq(chat.file_ref("a.txt:2"), Some(("\{dir}/a.txt", Some(2))))

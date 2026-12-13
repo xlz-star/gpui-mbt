@@ -2,6 +2,8 @@
 /// 某一类图元的实例数据：一块 storage buffer 和引用它的绑定组。
 /// 容量不够时按 2 倍扩容并重建绑定组。
 priv struct InstanceBuffer {
+  pipeline : @wgpu.RenderPipeline
+  mut texture_layout : @wgpu.BindGroupLayout?
   layout : @wgpu.BindGroupLayout
   binding : UInt32
   stride : Int32
@@ -11,7 +13,7 @@ priv struct InstanceBuffer {
 }
 
 ///|
-const INITIAL_INSTANCE_CAPACITY : Int32 = 256
+const INITIAL_INSTANCE_CAPACITY : Int32 = 16
 
 ///|
 fn create_instance_storage(
@@ -34,22 +36,58 @@ fn create_instance_storage(
 }
 
 ///|
-fn InstanceBuffer::new(
-  device : @wgpu.Device,
-  globals : @wgpu.Buffer,
-  layout : @wgpu.BindGroupLayout,
+fn SceneRenderer::prepare(
+  self : SceneRenderer,
+  existing : InstanceBuffer?,
+  name : String,
   binding : UInt32,
   stride : Int32,
-) -> InstanceBuffer {
-  let capacity = INITIAL_INSTANCE_CAPACITY
+  count : Int32,
+) -> InstanceBuffer raise {
+  if existing is Some(instances) {
+    return instances
+  }
+  let pipeline = create_pipeline(
+    self.device,
+    self.shader,
+    self.format,
+    "vs_" + name,
+    "fs_" + name,
+  )
+  let layout = pipeline.get_bind_group_layout(0U)
+  let mut capacity = INITIAL_INSTANCE_CAPACITY
+  while capacity < count {
+    capacity *= 2
+  }
   let (buffer, bind_group) = create_instance_storage(
-    device,
-    globals,
+    self.device,
+    self.globals,
     layout,
     binding,
     capacity * stride,
   )
-  { layout, binding, stride, capacity, buffer, bind_group, }
+  {
+    pipeline,
+    texture_layout: None,
+    layout,
+    binding,
+    stride,
+    capacity,
+    buffer,
+    bind_group,
+  }
+}
+
+///|
+fn InstanceBuffer::texture_layout(
+  self : InstanceBuffer,
+) -> @wgpu.BindGroupLayout {
+  if self.texture_layout is Some(layout) {
+    return layout
+  }
+  let layout = self.pipeline.get_bind_group_layout(1U)
+  self.texture_layout = Some(layout)
+  layout
 }
 
 ///|
@@ -59,12 +97,9 @@ fn InstanceBuffer::upload(
   device : @wgpu.Device,
   queue : @wgpu.Queue,
   globals : @wgpu.Buffer,
-  data : Bytes,
+  data : InstanceData,
   count : Int32,
 ) -> Unit {
-  if count == 0 {
-    return
-  }
   if count > self.capacity {
     let mut capacity = self.capacity
     while capacity < count {
@@ -83,7 +118,7 @@ fn InstanceBuffer::upload(
     self.buffer = buffer
     self.bind_group = bind_group
   }
-  queue.write_buffer(self.buffer, 0UL, data)
+  data.upload(queue, self.buffer)
 }
 
 ///|
@@ -91,6 +126,10 @@ fn InstanceBuffer::release(self : InstanceBuffer) -> Unit {
   self.bind_group.release()
   self.buffer.release()
   self.layout.release()
+  if self.texture_layout is Some(layout) {
+    layout.release()
+  }
+  self.pipeline.release()
 }
 
 ///|
@@ -118,19 +157,44 @@ fn create_pipeline(
 priv struct AtlasTexture {
   texture : @wgpu.Texture
   view : @wgpu.TextureView
-  bind_group : @wgpu.BindGroup
-  path_bind_group : @wgpu.BindGroup?
+  height : UInt32
+  mut bind_group : @wgpu.BindGroup?
+  mut path_bind_group : @wgpu.BindGroup?
   mut version : Int32
 }
 
 ///|
 fn AtlasTexture::release(self : AtlasTexture) -> Unit {
-  self.bind_group.release()
+  if self.bind_group is Some(group) {
+    group.release()
+  }
   if self.path_bind_group is Some(group) {
     group.release()
   }
   self.view.release()
   self.texture.release()
+}
+
+///|
+fn AtlasTexture::binding(
+  self : AtlasTexture,
+  device : @wgpu.Device,
+  instances : InstanceBuffer,
+  path~ : Bool = false,
+) -> @wgpu.BindGroup {
+  let cached = if path { self.path_bind_group } else { self.bind_group }
+  if cached is Some(group) {
+    return group
+  }
+  let builder = @wgpu.BindGroupBuilder::new(max_entries=1UL)
+  builder.add_texture_view(0U, self.view) |> ignore
+  let group = builder.finish(device, instances.texture_layout())
+  if path {
+    self.path_bind_group = Some(group)
+  } else {
+    self.bind_group = Some(group)
+  }
+  group
 }
 
 ///|
@@ -156,30 +220,23 @@ priv struct SceneRenderer {
   queue : @wgpu.Queue
   /// 全局参数 uniform：视口尺寸（设备像素）。
   globals : @wgpu.Buffer
-  quad_pipeline : @wgpu.RenderPipeline
-  shadow_pipeline : @wgpu.RenderPipeline
-  sprite_pipeline : @wgpu.RenderPipeline
-  path_sprite_pipeline : @wgpu.RenderPipeline
-  poly_sprite_pipeline : @wgpu.RenderPipeline
-  image_pipeline : @wgpu.RenderPipeline
-  quads : InstanceBuffer
-  shadows : InstanceBuffer
-  sprites : InstanceBuffer
-  path_sprites : InstanceBuffer
-  poly_sprites : InstanceBuffer
-  images : InstanceBuffer
-  atlas_layout : @wgpu.BindGroupLayout
-  path_atlas_layout : @wgpu.BindGroupLayout
+  shader : @wgpu.ShaderModule
+  format : @wgpu.TextureFormat
+  // 图元第一次出现时才创建对应的管线、布局和实例缓冲。
+  mut quads : InstanceBuffer?
+  mut shadows : InstanceBuffer?
+  mut sprites : InstanceBuffer?
+  mut path_sprites : InstanceBuffer?
+  mut poly_sprites : InstanceBuffer?
+  mut images : InstanceBuffer?
   atlas_textures : Array[AtlasTexture]
-  color_atlas_layout : @wgpu.BindGroupLayout
   color_atlas_textures : Array[AtlasTexture]
-  image_layout : @wgpu.BindGroupLayout
   /// 三线性过滤、边缘钳制的采样器，所有图片共用
-  image_sampler : @wgpu.Sampler
+  mut image_sampler : @wgpu.Sampler?
   /// 按图集里的图片编号；图集移除图片后在下一次同步时释放
   image_textures : @hashmap.HashMap[Int32, ImageTexture]
   /// 编码实例数据的暂存区，跨帧复用。
-  staging : @buffer.Buffer
+  staging : InstanceData
 }
 
 ///|
@@ -187,27 +244,8 @@ priv struct SceneRenderer {
 fn SceneRenderer::new(
   device : @wgpu.Device,
   format : @wgpu.TextureFormat,
-) -> SceneRenderer raise {
+) -> SceneRenderer {
   let shader = device.create_shader_module_wgsl(shaders_wgsl)
-  defer shader.release()
-  let quad_pipeline = create_pipeline(
-    device, shader, format, "vs_quad", "fs_quad",
-  )
-  let shadow_pipeline = create_pipeline(
-    device, shader, format, "vs_shadow", "fs_shadow",
-  )
-  let sprite_pipeline = create_pipeline(
-    device, shader, format, "vs_sprite", "fs_sprite",
-  )
-  let path_sprite_pipeline = create_pipeline(
-    device, shader, format, "vs_path_sprite", "fs_path_sprite",
-  )
-  let poly_sprite_pipeline = create_pipeline(
-    device, shader, format, "vs_poly_sprite", "fs_poly_sprite",
-  )
-  let image_pipeline = create_pipeline(
-    device, shader, format, "vs_image", "fs_image",
-  )
   let globals = device.create_buffer(
     size=16UL,
     usage=@wgpu.BufferUsage::from_u64(
@@ -218,64 +256,19 @@ fn SceneRenderer::new(
     device,
     queue: device.queue(),
     globals,
-    quad_pipeline,
-    shadow_pipeline,
-    sprite_pipeline,
-    path_sprite_pipeline,
-    poly_sprite_pipeline,
-    image_pipeline,
-    // 管线用自动布局，各自的第 0 组布局只包含该着色器用到的绑定
-    quads: InstanceBuffer::new(
-      device,
-      globals,
-      quad_pipeline.get_bind_group_layout(0U),
-      1U,
-      QUAD_STRIDE,
-    ),
-    shadows: InstanceBuffer::new(
-      device,
-      globals,
-      shadow_pipeline.get_bind_group_layout(0U),
-      2U,
-      SHADOW_STRIDE,
-    ),
-    sprites: InstanceBuffer::new(
-      device,
-      globals,
-      sprite_pipeline.get_bind_group_layout(0U),
-      3U,
-      SPRITE_STRIDE,
-    ),
-    path_sprites: InstanceBuffer::new(
-      device,
-      globals,
-      path_sprite_pipeline.get_bind_group_layout(0U),
-      6U,
-      PATH_SPRITE_STRIDE,
-    ),
-    poly_sprites: InstanceBuffer::new(
-      device,
-      globals,
-      poly_sprite_pipeline.get_bind_group_layout(0U),
-      4U,
-      POLY_SPRITE_STRIDE,
-    ),
-    images: InstanceBuffer::new(
-      device,
-      globals,
-      image_pipeline.get_bind_group_layout(0U),
-      5U,
-      IMAGE_STRIDE,
-    ),
-    atlas_layout: sprite_pipeline.get_bind_group_layout(1U),
-    path_atlas_layout: path_sprite_pipeline.get_bind_group_layout(1U),
+    shader,
+    format,
+    quads: None,
+    shadows: None,
+    sprites: None,
+    path_sprites: None,
+    poly_sprites: None,
+    images: None,
     atlas_textures: [],
-    color_atlas_layout: poly_sprite_pipeline.get_bind_group_layout(1U),
     color_atlas_textures: [],
-    image_layout: image_pipeline.get_bind_group_layout(1U),
-    image_sampler: device.create_sampler_linear_clamp(),
+    image_sampler: None,
     image_textures: @hashmap.HashMap([]),
-    staging: Buffer(capacity=INITIAL_INSTANCE_CAPACITY * QUAD_STRIDE),
+    staging: { data: FixedArray::make(4, 0.0), pos: 0, },
   }
 }
 
@@ -287,7 +280,7 @@ fn SceneRenderer::set_viewport(
   height : UInt32,
 ) -> Unit {
   let staging = self.staging
-  staging.reset()
+  staging.reset(1, 16)
   write_vec4(
     staging,
     Float::from_uint(width),
@@ -295,7 +288,7 @@ fn SceneRenderer::set_viewport(
     0.0,
     0.0,
   )
-  self.queue.write_buffer(self.globals, 0UL, staging.to_bytes())
+  staging.upload(self.queue, self.globals)
 }
 
 ///|
@@ -306,23 +299,19 @@ fn SceneRenderer::sync_atlas(
 ) -> Unit {
   self.sync_pages(
     self.atlas_textures,
-    self.atlas_layout,
-    Some(self.path_atlas_layout),
     atlas.page_size(),
     atlas.page_count(),
     page => atlas.page_version(page),
-    page => atlas.page_pixels(page),
+    page => atlas.upload_pixels(page, color=false),
     @wgpu.TEXTURE_FORMAT_R8_UNORM,
     1U,
   )
   self.sync_pages(
     self.color_atlas_textures,
-    self.color_atlas_layout,
-    None,
     atlas.page_size(),
     atlas.color_page_count(),
     page => atlas.color_page_version(page),
-    page => atlas.color_page_pixels(page),
+    page => atlas.upload_pixels(page, color=true),
     @wgpu.TEXTURE_FORMAT_RGBA8_UNORM,
     4U,
   )
@@ -332,54 +321,57 @@ fn SceneRenderer::sync_atlas(
 fn SceneRenderer::sync_pages(
   self : SceneRenderer,
   textures : Array[AtlasTexture],
-  layout : @wgpu.BindGroupLayout,
-  path_layout : @wgpu.BindGroupLayout?,
   page_size : Int32,
   page_count : Int32,
   version : (Int32) -> Int32,
-  pixels : (Int32) -> Bytes,
+  pixels : (Int32) -> (Bytes, Int32),
   format : UInt32,
   bytes_per_pixel : UInt32,
 ) -> Unit {
   let size = page_size.reinterpret_as_uint()
-  for _ in textures.length()..<page_count {
-    let texture = self.device.create_texture_u32(
-      size,
-      size,
-      1U,
-      @wgpu.TextureUsage::from_u64(
-        @wgpu.TEXTURE_USAGE_TEXTURE_BINDING | @wgpu.TEXTURE_USAGE_COPY_DST,
-      ),
-      @wgpu.TextureDimension::from_u32(@wgpu.TEXTURE_DIMENSION_2D),
-      @wgpu.TextureFormat::from_u32(format),
-    )
-    let view = texture.create_view()
-    let builder = @wgpu.BindGroupBuilder::new(max_entries=1UL)
-    builder.add_texture_view(0U, view) |> ignore
-    let bind_group = builder.finish(self.device, layout)
-    let path_bind_group = match path_layout {
-      Some(path_layout) => {
-        let builder = @wgpu.BindGroupBuilder::new(max_entries=1UL)
-        builder.add_texture_view(0U, view) |> ignore
-        Some(builder.finish(self.device, path_layout))
-      }
-      None => None
-    }
-    // 版本 -1 保证新页在下面的循环里一定会上传
-    textures.push({ texture, view, bind_group, path_bind_group, version: -1, })
-  }
-  for page, gpu in textures {
+  for page in 0..<page_count {
     let current = version(page)
-    if gpu.version != current {
-      self.queue.write_texture_2d_bytes_per_pixel(
-        gpu.texture,
-        size,
-        size,
-        bytes_per_pixel,
-        pixels(page),
-      )
-      gpu.version = current
+    if page < textures.length() && textures[page].version == current {
+      continue
     }
+    let (data, rows) = pixels(page)
+    let height = rows.reinterpret_as_uint()
+    if page == textures.length() || textures[page].height != height {
+      let texture = self.device.create_texture_u32(
+        size,
+        height,
+        1U,
+        @wgpu.TextureUsage::from_u64(
+          @wgpu.TEXTURE_USAGE_TEXTURE_BINDING | @wgpu.TEXTURE_USAGE_COPY_DST,
+        ),
+        @wgpu.TextureDimension::from_u32(@wgpu.TEXTURE_DIMENSION_2D),
+        @wgpu.TextureFormat::from_u32(format),
+      )
+      let view = texture.create_view()
+      let gpu : AtlasTexture = {
+        texture,
+        view,
+        height,
+        bind_group: None,
+        path_bind_group: None,
+        version: current,
+      }
+      if page == textures.length() {
+        textures.push(gpu)
+      } else {
+        textures[page].release()
+        textures[page] = gpu
+      }
+    }
+    let gpu = textures[page]
+    self.queue.write_texture_2d_bytes_per_pixel(
+      gpu.texture,
+      size,
+      height,
+      bytes_per_pixel,
+      data,
+    )
+    gpu.version = current
   }
 }
 
@@ -419,10 +411,21 @@ fn SceneRenderer::sync_images(
       )
     }
     let view = texture.create_view()
+    let sampler = match self.image_sampler {
+      Some(sampler) => sampler
+      None => {
+        let sampler = self.device.create_sampler_linear_clamp()
+        self.image_sampler = Some(sampler)
+        sampler
+      }
+    }
     let builder = @wgpu.BindGroupBuilder::new(max_entries=2UL)
     builder.add_texture_view(0U, view) |> ignore
-    builder.add_sampler(1U, self.image_sampler) |> ignore
-    let bind_group = builder.finish(self.device, self.image_layout)
+    builder.add_sampler(1U, sampler) |> ignore
+    let bind_group = builder.finish(
+      self.device,
+      self.images.unwrap().texture_layout(),
+    )
     self.image_textures.set(id, { texture, view, bind_group, })
   }
   if self.image_textures.length() > live.length() {
@@ -440,78 +443,211 @@ fn SceneRenderer::sync_images(
 }
 
 ///|
-/// 上传实例数据和图集，并在 `encoder` 里记录一个渲染通道：
-/// 先用 `background` 清空 `target`，再按绘制顺序逐批画出图元。
+/// 创建本帧要用的管线，再编码实例数据。窗口在申请交换链纹理前完成这一步，
+/// 管线创建失败时不占用 drawable，也不会留下未结束的 render pass。
+fn SceneRenderer::upload(
+  self : SceneRenderer,
+  scene : @scene.Scene,
+  atlas : @scene.Atlas,
+) -> Unit raise {
+  let staging = self.staging
+  let quads = scene.quads()
+  if !quads.is_empty() {
+    let buf = self.prepare(self.quads, "quad", 1U, QUAD_STRIDE, quads.length())
+    self.quads = Some(buf)
+    staging.reset(quads.length(), buf.stride)
+    encode_quads(staging, quads)
+    buf.upload(self.device, self.queue, self.globals, staging, quads.length())
+  }
+  let shadows = scene.shadows()
+  if !shadows.is_empty() {
+    let buf = self.prepare(
+      self.shadows,
+      "shadow",
+      2U,
+      SHADOW_STRIDE,
+      shadows.length(),
+    )
+    self.shadows = Some(buf)
+    staging.reset(shadows.length(), buf.stride)
+    encode_shadows(staging, shadows)
+    buf.upload(self.device, self.queue, self.globals, staging, shadows.length())
+  }
+  let sprites = scene.sprites()
+  if !sprites.is_empty() {
+    let buf = self.prepare(
+      self.sprites,
+      "sprite",
+      3U,
+      SPRITE_STRIDE,
+      sprites.length(),
+    )
+    self.sprites = Some(buf)
+    staging.reset(sprites.length(), buf.stride)
+    encode_sprites(staging, sprites)
+    buf.upload(self.device, self.queue, self.globals, staging, sprites.length())
+  }
+  let paths = scene.path_sprites()
+  if !paths.is_empty() {
+    let buf = self.prepare(
+      self.path_sprites,
+      "path_sprite",
+      6U,
+      PATH_SPRITE_STRIDE,
+      paths.length(),
+    )
+    self.path_sprites = Some(buf)
+    staging.reset(paths.length(), buf.stride)
+    encode_path_sprites(staging, paths)
+    buf.upload(self.device, self.queue, self.globals, staging, paths.length())
+  }
+  let colors = scene.polychrome_sprites()
+  if !colors.is_empty() {
+    let buf = self.prepare(
+      self.poly_sprites,
+      "poly_sprite",
+      4U,
+      POLY_SPRITE_STRIDE,
+      colors.length(),
+    )
+    self.poly_sprites = Some(buf)
+    staging.reset(colors.length(), buf.stride)
+    encode_poly_sprites(staging, colors)
+    buf.upload(self.device, self.queue, self.globals, staging, colors.length())
+  }
+  let images = scene.images()
+  if !images.is_empty() {
+    let buf = self.prepare(
+      self.images,
+      "image",
+      5U,
+      IMAGE_STRIDE,
+      images.length(),
+    )
+    self.images = Some(buf)
+    staging.reset(images.length(), buf.stride)
+    encode_images(staging, images)
+    buf.upload(self.device, self.queue, self.globals, staging, images.length())
+  }
+  self.sync_atlas(atlas)
+  if !images.is_empty() || self.image_textures.length() > 0 {
+    self.sync_images(atlas)
+  }
+}
+
+///|
+fn InstanceBuffer::bind(self : InstanceBuffer, pass : @wgpu.RenderPass) -> Unit {
+  pass.set_pipeline(self.pipeline)
+  pass.set_bind_group0(self.bind_group)
+}
+
+///|
+let no_dynamic_offsets : Array[UInt32] = []
+
+///|
+/// 矩形与同页精灵交替出现时，把后续矩形提前到精灵之前绘制。只跨过与
+/// 矩形完全分离的精灵，两类实例各自的顺序不变。遇到变换、交叠或换页
+/// 就停止。返回合并区间的右端（不含），不能合并时只消费起始矩形批。
+fn gather_disjoint_batches(
+  scene : @scene.Scene,
+  batches : ArrayView[@scene.PrimitiveBatch],
+  start : Int32,
+) -> Int32 {
+  guard start + 3 < batches.length() &&
+    batches[start + 1].kind is MonochromeSprite(page) else {
+    return start + 1
+  }
+  let sprites = scene.sprites()
+  let quads = scene.quads()
+  let first = sprites[batches[start + 1].start].bounds
+  let mut left = first.x
+  let mut top = first.y
+  let mut right = first.right()
+  let mut bottom = first.bottom()
+  // 换行后仅保留前面所有行的下边界。后来的矩形若向上跨过它，停止合批。
+  let mut previous_bottom : Float? = None
+  let mut end = start + 1
+  for i = start + 2; i + 1 < batches.length(); i = i + 2 {
+    let next = batches[i]
+    guard next.kind is Quad &&
+      batches[i + 1].kind is MonochromeSprite(p) &&
+      p == page else {
+      break
+    }
+    // 每批只扫描一次。包围盒可能偏大，只会少合并几批。
+    let previous = batches[i - 1]
+    let head = sprites[previous.start].bounds
+    if head.y >= bottom + 1.0 {
+      previous_bottom = Some(bottom)
+      left = head.x
+      top = head.y
+      right = head.right()
+      bottom = head.bottom()
+    }
+    for j in previous.start..<(previous.start + previous.len) {
+      let sprite = sprites[j]
+      guard sprite.transform.is_identity() else { return end }
+      let b = sprite.bounds
+      left = left.min(b.x)
+      top = top.min(b.y)
+      right = right.max(b.right())
+      bottom = bottom.max(b.bottom())
+    }
+    for j in next.start..<(next.start + next.len) {
+      let quad = quads[j]
+      guard quad.transform.is_identity() else { return end }
+      let b = quad.bounds
+      if previous_bottom is Some(y) && b.y < y + 1.0 {
+        return end
+      }
+      // 留一个设备像素的间隔，避免边界取整改变混合结果。
+      guard b.x >= right + 1.0 ||
+        b.y >= bottom + 1.0 ||
+        b.right() + 1.0 <= left ||
+        b.bottom() + 1.0 <= top else {
+        return end
+      }
+    }
+    end = i + 2
+  }
+  end
+}
+
+///|
+/// 同一套遮挡判断和批次顺序同时供窗口和离屏渲染使用。
+fn draw_batches(
+  scene : @scene.Scene,
+  draw : (@scene.PrimitiveKind, Int32, Int32) -> Unit,
+) -> Unit {
+  let batches = scene.batches()
+  let mut i = 0
+  while i < batches.length() {
+    let batch = batches[i]
+    i += 1
+    if batch.kind is Quad {
+      let end = gather_disjoint_batches(scene, batches, i - 1)
+      if end > i {
+        let last = batches[end - 2]
+        draw(Quad, batch.start, last.start + last.len - batch.start)
+        let first = batches[i]
+        let last = batches[end - 1]
+        draw(first.kind, first.start, last.start + last.len - first.start)
+        i = end
+        continue
+      }
+    }
+    draw(batch.kind, batch.start, batch.len)
+  }
+}
+
+///|
 fn SceneRenderer::encode(
   self : SceneRenderer,
   encoder : @wgpu.CommandEncoder,
   target : @wgpu.TextureView,
   scene : @scene.Scene,
-  atlas : @scene.Atlas,
   background : @scene.Rgba,
 ) -> Unit {
-  let quads = scene.quads()
-  self.staging.reset()
-  encode_quads(self.staging, quads)
-  self.quads.upload(
-    self.device,
-    self.queue,
-    self.globals,
-    self.staging.to_bytes(),
-    quads.length(),
-  )
-  let shadows = scene.shadows()
-  self.staging.reset()
-  encode_shadows(self.staging, shadows)
-  self.shadows.upload(
-    self.device,
-    self.queue,
-    self.globals,
-    self.staging.to_bytes(),
-    shadows.length(),
-  )
-  let sprites = scene.sprites()
-  self.staging.reset()
-  encode_sprites(self.staging, sprites)
-  self.sprites.upload(
-    self.device,
-    self.queue,
-    self.globals,
-    self.staging.to_bytes(),
-    sprites.length(),
-  )
-  let path_sprites = scene.path_sprites()
-  self.staging.reset()
-  encode_path_sprites(self.staging, path_sprites)
-  self.path_sprites.upload(
-    self.device,
-    self.queue,
-    self.globals,
-    self.staging.to_bytes(),
-    path_sprites.length(),
-  )
-  let poly_sprites = scene.polychrome_sprites()
-  self.staging.reset()
-  encode_poly_sprites(self.staging, poly_sprites)
-  self.poly_sprites.upload(
-    self.device,
-    self.queue,
-    self.globals,
-    self.staging.to_bytes(),
-    poly_sprites.length(),
-  )
-  let images = scene.images()
-  self.staging.reset()
-  encode_images(self.staging, images)
-  self.images.upload(
-    self.device,
-    self.queue,
-    self.globals,
-    self.staging.to_bytes(),
-    images.length(),
-  )
-  self.sync_atlas(atlas)
-  self.sync_images(atlas)
   let pass = encoder.begin_render_pass_color_clear(
     target,
     background.r,
@@ -519,54 +655,63 @@ fn SceneRenderer::encode(
     background.b,
     background.a,
   )
-  for batch in scene.batches() {
-    match batch.kind {
-      Quad => {
-        pass.set_pipeline(self.quad_pipeline)
-        pass.set_bind_group(0U, self.quads.bind_group, [])
-      }
-      Shadow => {
-        pass.set_pipeline(self.shadow_pipeline)
-        pass.set_bind_group(0U, self.shadows.bind_group, [])
-      }
-      MonochromeSprite(page) => {
-        pass.set_pipeline(self.sprite_pipeline)
-        pass.set_bind_group(0U, self.sprites.bind_group, [])
-        pass.set_bind_group(1U, self.atlas_textures[page].bind_group, [])
-      }
+  draw_batches(scene, (kind, start, count) => {
+    match kind {
+      Quad => self.quads.unwrap().bind(pass)
+      Shadow => self.shadows.unwrap().bind(pass)
+      MonochromeSprite(page) => self.bind_sprite(pass, page)
       PathSprite(page) => {
-        // 路径精灵和单色精灵用同一套单通道图集页，绑定组换成它自己管线的
-        pass.set_pipeline(self.path_sprite_pipeline)
-        pass.set_bind_group(0U, self.path_sprites.bind_group, [])
-        // 单通道页创建时都配了路径精灵管线的绑定组
+        let buf = self.path_sprites.unwrap()
+        buf.bind(pass)
         pass.set_bind_group(
           1U,
-          self.atlas_textures[page].path_bind_group.unwrap(),
-          [],
+          self.atlas_textures[page].binding(self.device, buf, path=true),
+          no_dynamic_offsets,
         )
       }
       PolychromeSprite(page) => {
-        pass.set_pipeline(self.poly_sprite_pipeline)
-        pass.set_bind_group(0U, self.poly_sprites.bind_group, [])
-        pass.set_bind_group(1U, self.color_atlas_textures[page].bind_group, [])
+        let buf = self.poly_sprites.unwrap()
+        buf.bind(pass)
+        pass.set_bind_group(
+          1U,
+          self.color_atlas_textures[page].binding(self.device, buf),
+          no_dynamic_offsets,
+        )
       }
       Image(id) => {
-        // 场景引用了图集里没有的图片（已移除）：跳过这一批
-        guard self.image_textures.get(id) is Some(texture) else { continue }
-        pass.set_pipeline(self.image_pipeline)
-        pass.set_bind_group(0U, self.images.bind_group, [])
-        pass.set_bind_group(1U, texture.bind_group, [])
+        guard self.image_textures.get(id) is Some(texture) else { return }
+        self.images.unwrap().bind(pass)
+        pass.set_bind_group(1U, texture.bind_group, no_dynamic_offsets)
       }
     }
-    pass.draw(
-      4U,
-      batch.len.reinterpret_as_uint(),
-      0U,
-      batch.start.reinterpret_as_uint(),
-    )
-  }
+    draw_instances(pass, start, count)
+  })
   pass.end()
   pass.release()
+}
+
+///|
+fn SceneRenderer::bind_sprite(
+  self : SceneRenderer,
+  pass : @wgpu.RenderPass,
+  page : Int32,
+) -> Unit {
+  let buf = self.sprites.unwrap()
+  buf.bind(pass)
+  pass.set_bind_group(
+    1U,
+    self.atlas_textures[page].binding(self.device, buf),
+    no_dynamic_offsets,
+  )
+}
+
+///|
+fn draw_instances(
+  pass : @wgpu.RenderPass,
+  start : Int32,
+  count : Int32,
+) -> Unit {
+  pass.draw(4U, count.reinterpret_as_uint(), 0U, start.reinterpret_as_uint())
 }
 
 ///|
@@ -580,23 +725,23 @@ fn SceneRenderer::release(self : SceneRenderer) -> Unit {
   for texture in self.image_textures.values() {
     texture.release()
   }
-  self.image_sampler.release()
-  self.image_layout.release()
-  self.atlas_layout.release()
-  self.path_atlas_layout.release()
-  self.color_atlas_layout.release()
-  self.quads.release()
-  self.shadows.release()
-  self.sprites.release()
-  self.path_sprites.release()
-  self.poly_sprites.release()
-  self.images.release()
-  self.quad_pipeline.release()
-  self.shadow_pipeline.release()
-  self.sprite_pipeline.release()
-  self.path_sprite_pipeline.release()
-  self.poly_sprite_pipeline.release()
-  self.image_pipeline.release()
+  if self.image_sampler is Some(sampler) {
+    sampler.release()
+  }
+  for
+    buf in [
+      self.quads,
+      self.shadows,
+      self.sprites,
+      self.path_sprites,
+      self.poly_sprites,
+      self.images,
+    ] {
+    if buf is Some(buf) {
+      buf.release()
+    }
+  }
+  self.shader.release()
   self.globals.release()
   self.queue.release()
 }

@@ -20,6 +20,12 @@ pub suberror RendererError {
 }
 
 // Types and methods
+type MetalRenderer
+pub fn MetalRenderer::draw(Self, @scene.Scene, @scene.Atlas, @scene.Rgba) -> Unit raise
+pub fn[W : @windowing.HasWindowHandle + @windowing.HasDisplayHandle] MetalRenderer::new(W, UInt32, UInt32) -> Self raise
+pub fn MetalRenderer::release(Self) -> Unit
+pub fn MetalRenderer::resize(Self, UInt32, UInt32) -> Unit raise
+
 type Renderer
 pub fn Renderer::draw(Self, @scene.Scene, @scene.Atlas, @scene.Rgba) -> Unit raise
 pub fn Renderer::format(Self) -> @wgpu_mbt.TextureFormat

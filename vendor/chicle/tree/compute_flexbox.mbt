@@ -43,8 +43,10 @@ priv struct FlexConstants {
   has_definite_cross_size : Bool
   cross_axis_available_space_is_definite : Bool
   /// 虚拟的装子项的容器的尺寸（边框盒、内容盒）
-  mut container_size : Size[Double]
-  mut inner_container_size : Size[Double]
+  mut container_w : Double
+  mut container_h : Double
+  mut inner_container_w : Double
+  mut inner_container_h : Double
 }
 
 ///|
@@ -70,6 +72,8 @@ priv struct FlexItem {
   mut flex_basis_is_definite : Bool
   /// 子项的主轴下限：样式给了就是它，没给就是内容定的自动下限
   mut resolved_minimum_main_size : Double
+  /// 确定自动最小宽度时已取得的固有尺寸。仅在这次布局内交给最终定位。
+  mut intrinsic : Size[Double]?
   /// `position: relative` 的偏移（容器坐标里的宽、高）
   relative_inset : Size[Double]
   mut margin : Rect[Double]
@@ -84,11 +88,15 @@ priv struct FlexItem {
   mut frozen : Bool
   mut content_flex_fraction : Double
   /// 假定的尺寸：不伸缩时子项的内容盒、边框盒
-  mut hypothetical_inner_size : Size[Double]
-  mut hypothetical_outer_size : Size[Double]
+  mut hyp_inner_w : Double
+  mut hyp_inner_h : Double
+  mut hyp_outer_w : Double
+  mut hyp_outer_h : Double
   /// 目标尺寸：伸缩以后子项的内容盒、边框盒
-  mut target_size : Size[Double]
-  mut outer_target_size : Size[Double]
+  mut target_w : Double
+  mut target_h : Double
+  mut outer_target_w : Double
+  mut outer_target_h : Double
   /// 子项底边到基线的距离，相对容器的内容盒
   mut baseline : Double
   mut offset_main : Double
@@ -270,6 +278,9 @@ fn resolve_size_style(
   adjust_width : Double,
   adjust_height : Double,
 ) -> Size[Double?] {
+  if size.width is DimAuto && size.height is DimAuto {
+    return no_known_dimensions
+  }
   let mut width = resolve_dimension_opt(size.width, parent.width)
   let mut height = resolve_dimension_opt(size.height, parent.height)
   match ratio {
@@ -281,10 +292,14 @@ fn resolve_size_style(
       }
     None => ()
   }
-  Size(
-    width=opt_add_f(width, adjust_width),
-    height=opt_add_f(height, adjust_height),
-  )
+  let width = opt_add_f(width, adjust_width)
+  let height = opt_add_f(height, adjust_height)
+  // 两个方向都没定（尺寸样式是 auto、百分比又解析不了）的占多数，共用同一个
+  if width is None && height is None {
+    no_known_dimensions
+  } else {
+    Size(width~, height~)
+  }
 }
 
 ///|
@@ -389,24 +404,45 @@ fn[C] fx_compute_constants(
   } else {
     Point(x=scrollbar_gutter_x, y=scrollbar_gutter_y)
   }
-  let content_box_inset = Rect(
-    left=padding.left + border.left,
-    right=padding.right + border.right + scrollbar_gutter_x,
-    top=padding.top + border.top,
-    bottom=padding.bottom + border.bottom + scrollbar_gutter_y,
-  )
+  let inset_left = padding.left + border.left
+  let inset_right = padding.right + border.right + scrollbar_gutter_x
+  let inset_top = padding.top + border.top
+  let inset_bottom = padding.bottom + border.bottom + scrollbar_gutter_y
+  // 没有内边距、边框和滚动条槽（多数容器）时共用同一个全零的 `Rect`
+  let content_box_inset = if same_bits(inset_left, 0.0) &&
+    same_bits(inset_right, 0.0) &&
+    same_bits(inset_top, 0.0) &&
+    same_bits(inset_bottom, 0.0) {
+    zero_rect
+  } else {
+    Rect(left=inset_left, right=inset_right, top=inset_top, bottom=inset_bottom)
+  }
   let node_outer_size = known_dimensions
-  // `fx_opt_size_sub(node_outer_size, fx_size_opts(fx_rect_sum_axes(content_box_inset)))`
+  // `fx_opt_size_sub(node_outer_size, fx_size_opts(fx_rect_sum_axes(content_box_inset)))`；
+  // 减去的是 `+0.0` 时数值一位不差，沿用原来的对象
+  let inset_width = content_box_inset.left + content_box_inset.right
+  let inset_height = content_box_inset.top + content_box_inset.bottom
   let inner_width = match node_outer_size.width {
-    Some(w) => Some(w - (content_box_inset.left + content_box_inset.right))
+    Some(w) =>
+      if same_bits(inset_width, 0.0) {
+        node_outer_size.width
+      } else {
+        Some(w - inset_width)
+      }
     None => None
   }
   let inner_height = match node_outer_size.height {
-    Some(h) => Some(h - (content_box_inset.top + content_box_inset.bottom))
+    Some(h) =>
+      if same_bits(inset_height, 0.0) {
+        node_outer_size.height
+      } else {
+        Some(h - inset_height)
+      }
     None => None
   }
-  let node_inner_size = if inner_width is None && inner_height is None {
-    no_known_dimensions
+  let node_inner_size = if physical_equal(inner_width, node_outer_size.width) &&
+    physical_equal(inner_height, node_outer_size.height) {
+    node_outer_size
   } else {
     Size(width=inner_width, height=inner_height)
   }
@@ -450,9 +486,231 @@ fn[C] fx_compute_constants(
     has_definite_main_size,
     has_definite_cross_size,
     cross_axis_available_space_is_definite,
-    container_size: zero_size,
-    inner_container_size: zero_size,
+    container_w: 0.0,
+    container_h: 0.0,
+    inner_container_w: 0.0,
+    inner_container_h: 0.0,
   }
+}
+
+///|
+/// 只接受无额外样式约束、最小和最大内容宽度相同的测量叶子。
+fn[C] fx_intrinsic_leaf(
+  view : ChicleView[C],
+  node_id : NodeId,
+) -> Size[Double]? {
+  let tree = view.tree
+  let children = tree.children[node_id]
+  guard children.length() == 1 && view.intrinsic is Some(intrinsic) else {
+    return None
+  }
+  let id = children[0]
+  let style = tree.nodes[id].style
+  guard tree.node_context_data[id] is Some(context) &&
+    tree.children[id].is_empty() &&
+    !(style.display is DisplayNone) &&
+    has_default_flex_item_style(style) else {
+    return None
+  }
+  intrinsic(context)
+}
+
+///|
+/// 横向 flex 子项只有一个固有尺寸的叶子时，若盒子本身不增加或限制宽度，
+/// 最小内容宽度就是叶子的宽度。保留完整尺寸，最终定位时不必再次测量。
+fn[C] fx_intrinsic_content_size(
+  view : ChicleView[C],
+  id : NodeId,
+  style : Style,
+) -> Size[Double]? {
+  guard view.intrinsic is Some(_) &&
+    style.display is DisplayFlex &&
+    style.flex_direction is FlexRow &&
+    style.flex_wrap is FlexNoWrap &&
+    style.align_items is Some(align) &&
+    !(align is ItemsStretch || align is ItemsBaseline) &&
+    style.aspect_ratio is None &&
+    style.min_size.width is DimAuto &&
+    style.max_size.width is DimAuto &&
+    !(style.overflow.y is OverflowScroll) &&
+    rect_is_zero(style.padding) &&
+    rect_is_zero(style.border) else {
+    return None
+  }
+  fx_intrinsic_leaf(view, id)
+}
+
+///|
+/// 纵向 flex 求子项的最小内容高度。单行的交叉尺寸由最高的子项决定，
+/// 高度都确定且不参加基线对齐时，与横向伸缩和文字测量无关。
+fn[C] fx_fixed_content_height(
+  tree : ChicleTree[C],
+  id : NodeId,
+  style : Style,
+) -> Double? {
+  let children = tree.children[id]
+  guard !children.is_empty() &&
+    style.display is DisplayFlex &&
+    (style.flex_direction is FlexRow || style.flex_direction is FlexRowReverse) &&
+    style.flex_wrap is FlexNoWrap &&
+    style.aspect_ratio is None &&
+    style.max_size.height is DimAuto &&
+    style.min_size.height is DimAuto &&
+    !(style.overflow.x is OverflowScroll) &&
+    dimension_is_length_zero(style.padding.top) &&
+    dimension_is_length_zero(style.padding.bottom) &&
+    dimension_is_length_zero(style.border.top) &&
+    dimension_is_length_zero(style.border.bottom) else {
+    return None
+  }
+  let mut height = 0.0
+  for child in children {
+    let s = tree.nodes[child].style
+    if s.position is PosAbsolute || s.display is DisplayNone {
+      continue
+    }
+    guard s.size.height is DimLength(h) &&
+      s.aspect_ratio is None &&
+      s.min_size.height is DimAuto &&
+      s.max_size.height is DimAuto &&
+      !(s.align_self.unwrap_or(style.align_items.unwrap_or(ItemsStretch))
+      is ItemsBaseline) &&
+      dimension_is_length_zero(s.padding.top) &&
+      dimension_is_length_zero(s.padding.bottom) &&
+      dimension_is_length_zero(s.border.top) &&
+      dimension_is_length_zero(s.border.bottom) &&
+      s.margin.top is DimLength(top) &&
+      s.margin.bottom is DimLength(bottom) else {
+      return None
+    }
+    height = fx_maxf(height, fx_maxf(h, 0.0) + (top + bottom))
+  }
+  Some(height)
+}
+
+///|
+/// 单个不伸缩的叶子在横向 flex 内容盒里的位置。负的剩余空间也要参与对齐。
+fn fx_intrinsic_position(
+  child : NodeData,
+  size : Size[Double],
+  left : Double,
+  top : Double,
+  inner_width : Double,
+  inner_height : Double,
+  align : AlignItems,
+  justify : AlignContent,
+  reverse : Bool,
+) -> Point[Double] {
+  let remaining = inner_width - size.width
+  let mode = fx_apply_alignment_fallback(remaining, 1, justify)
+  let x = left +
+    fx_compute_alignment_offset(remaining, 1, 0.0, mode, reverse, true)
+  let free = inner_height - size.height
+  let offset = match align {
+    ItemsEnd | ItemsFlexEnd => free
+    ItemsCenter => free / 2.0
+    _ => 0.0
+  }
+  point_reusing(x, top + offset, child.unrounded_layout.location)
+}
+
+///|
+fn fx_store_intrinsic_leaf(
+  child : NodeData,
+  size : Size[Double],
+  location : Point[Double],
+) -> Unit {
+  child.first_baselines = no_first_baselines
+  child.cached_baseline = None
+  child.set_own_margin_states(0.0, 0.0)
+  child.margins_can_collapse_through = size.height == 0.0 &&
+    child.style.display is DisplayBlock
+  child.unrounded_layout = {
+    order: 0,
+    location,
+    size,
+    content_size: size,
+    scrollbar_size: zero_size,
+    border: zero_rect,
+    padding: zero_rect,
+  }
+}
+
+///|
+/// 单个固有尺寸的叶子（例如标签）在横向 flex 中的基准宽度和自动最小宽度
+/// 相同，又不能伸长，因此分配后宽度一定不变。不拉伸时高度也已知，可以省去
+/// 构造弹性项、分行、重复测量和解伸缩。位置仍由通用对齐规则和最终取整决定。
+fn[C] fx_intrinsic_child(
+  view : ChicleView[C],
+  node_id : NodeId,
+  inputs : LayoutInput,
+  c : FlexConstants,
+) -> Bool {
+  let tree = view.tree
+  let children = tree.children[node_id]
+  guard c.dir.is_row &&
+    !c.is_wrap &&
+    !(c.align_items is ItemsStretch || c.align_items is ItemsBaseline) &&
+    c.min_size.height is None &&
+    c.max_size.height is None &&
+    c.scrollbar_gutter.y == 0.0 &&
+    fx_intrinsic_leaf(view, node_id) is Some(size) else {
+    return false
+  }
+  let id = children[0]
+  let child = tree.nodes[id]
+  let inset = c.content_box_inset
+  let px = inset.left + inset.right
+  let py = inset.top + inset.bottom
+  let width = match c.node_inner_size.width {
+    Some(inner) => inner + px
+    None =>
+      fx_maxf(
+        fx_clamp(size.width + px, c.min_size.width, c.max_size.width),
+        px - c.scrollbar_gutter.x,
+      )
+  }
+  let height = match c.node_outer_size.height {
+    Some(h) => fx_maxf(h, py)
+    None => size.height + py
+  }
+  // 尺寸请求也留下子项的测量结果，父节点还要从它读基线和内容范围。
+  let mut location = zero_point
+  if inputs.run_mode is PerformLayout {
+    location = fx_intrinsic_position(
+      child,
+      size,
+      inset.left,
+      inset.top,
+      c.node_inner_size.width.unwrap_or(fx_maxf(width - px, 0.0)),
+      match c.node_outer_size.height {
+        Some(h) => fx_maxf(h - py, 0.0)
+        None => size.height
+      },
+      c.align_items,
+      c.justify_content,
+      c.dir.is_reverse,
+    )
+    tree.set_first_baselines(
+      node_id,
+      Point(x=None, y=Some(location.y + size.height)),
+    )
+  }
+  fx_store_intrinsic_leaf(child, size, location)
+  let only_width = inputs.run_mode is ComputeSize &&
+    inputs.axis is RequestedHorizontal
+  fx_set_container_layout(
+    tree,
+    node_id,
+    width,
+    if only_width {
+      0.0
+    } else {
+      height
+    },
+    c,
+  )
+  true
 }
 
 ///|
@@ -469,6 +727,9 @@ fn[C] fx_compute_preliminary(
   let tree = view.tree
   let dir = constants.dir
   let run_mode = inputs.run_mode
+  if fx_intrinsic_child(view, node_id, inputs, constants) {
+    return
+  }
 
   // 9.1 Initial Setup
   let flex_items = fx_generate_items(tree, node_id, constants)
@@ -489,16 +750,8 @@ fn[C] fx_compute_preliminary(
     Some(inner_main_size) => {
       let outer_main_size = inner_main_size +
         fx_rect_main_sum(constants.content_box_inset, dir)
-      constants.inner_container_size = fx_size_with_main(
-        constants.inner_container_size,
-        dir,
-        inner_main_size,
-      )
-      constants.container_size = fx_size_with_main(
-        constants.container_size,
-        dir,
-        outer_main_size,
-      )
+      constants.set_inner_container_main(dir, inner_main_size)
+      constants.set_container_main(dir, outer_main_size)
     }
     None => {
       fx_determine_container_main_size(
@@ -507,12 +760,12 @@ fn[C] fx_compute_preliminary(
       constants.node_inner_size = fx_size_with_main(
         constants.node_inner_size,
         dir,
-        Some(fx_size_main(constants.inner_container_size, dir)),
+        Some(constants.inner_container_main(dir)),
       )
       constants.node_outer_size = fx_size_with_main(
         constants.node_outer_size,
         dir,
-        Some(fx_size_main(constants.container_size, dir)),
+        Some(constants.container_main(dir)),
       )
       let gap_dimension = if dir.is_row {
         tree.nodes[node_id].style.gap.width
@@ -521,7 +774,7 @@ fn[C] fx_compute_preliminary(
       }
       let new_gap = @util.resolve_dimension_width_basis(
         gap_dimension,
-        fx_size_main(constants.inner_container_size, dir),
+        constants.inner_container_main(dir),
       )
       constants.gap = fx_size_with_main(constants.gap, dir, new_gap)
     }
@@ -535,7 +788,7 @@ fn[C] fx_compute_preliminary(
       RequestedBoth => false
     }
     if main_axis_is_requested_axis {
-      let main_size = fx_size_main(constants.container_size, dir)
+      let main_size = constants.container_main(dir)
       fx_set_container_layout(
         tree,
         node_id,
@@ -584,8 +837,8 @@ fn[C] fx_compute_preliminary(
     fx_set_container_layout(
       tree,
       node_id,
-      constants.container_size.width,
-      constants.container_size.height,
+      constants.container_w,
+      constants.container_h,
       constants,
     )
     return
@@ -649,8 +902,8 @@ fn[C] fx_compute_preliminary(
   fx_set_container_layout(
     tree,
     node_id,
-    constants.container_size.width,
-    constants.container_size.height,
+    constants.container_w,
+    constants.container_h,
     constants,
   )
 }
@@ -759,6 +1012,7 @@ fn[C] fx_generate_items(
       flex_grow: child_style.flex_grow,
       flex_basis_is_definite: false,
       resolved_minimum_main_size: 0.0,
+      intrinsic: None,
       relative_inset,
       margin,
       margin_is_auto,
@@ -769,10 +1023,14 @@ fn[C] fx_generate_items(
       violation: 0.0,
       frozen: false,
       content_flex_fraction: 0.0,
-      hypothetical_inner_size: zero_size,
-      hypothetical_outer_size: zero_size,
-      target_size: zero_size,
-      outer_target_size: zero_size,
+      hyp_inner_w: 0.0,
+      hyp_inner_h: 0.0,
+      hyp_outer_w: 0.0,
+      hyp_outer_h: 0.0,
+      target_w: 0.0,
+      target_h: 0.0,
+      outer_target_w: 0.0,
+      outer_target_h: 0.0,
       baseline: 0.0,
       offset_main: 0.0,
       offset_cross: 0.0,
@@ -798,6 +1056,12 @@ fn fx_resolve_relative_inset(
   inset : Rect[Dimension],
   basis : Size[Double?],
 ) -> Size[Double] {
+  if inset.left is DimAuto &&
+    inset.right is DimAuto &&
+    inset.top is DimAuto &&
+    inset.bottom is DimAuto {
+    return zero_size
+  }
   let x = match resolve_dimension_opt(inset.left, basis.width) {
     Some(start) => start
     None =>
@@ -825,30 +1089,47 @@ fn fx_determine_available_space(
   outer_available_space : Size[AvailableSpace],
   constants : FlexConstants,
 ) -> Size[AvailableSpace] {
-  // `fx_avail_size_max(..., Size::zero())`：确定的值至少是 0
+  // `fx_avail_size_max(..., Size::zero())`：确定的值至少是 0。算出来的值和调用方给的
+  // 每一位都相同（没有内边距和边框、值不是负的）时沿用调用方给的对象
   let inset = constants.content_box_inset
   let inset_width = inset.left + inset.right
   let inset_height = inset.top + inset.bottom
-  Size(
-    width=match known_dimensions.width {
-      Some(w) => @geometry.AvailDefinite(fx_maxf(w - inset_width, 0.0))
-      None =>
-        match outer_available_space.width {
-          @geometry.AvailDefinite(v) =>
-            @geometry.AvailDefinite(fx_maxf(v - inset_width, 0.0))
-          space => space
+  let width = match known_dimensions.width {
+    Some(w) => @geometry.AvailDefinite(fx_maxf(w - inset_width, 0.0))
+    None =>
+      match outer_available_space.width {
+        @geometry.AvailDefinite(v) => {
+          let inner = fx_maxf(v - inset_width, 0.0)
+          if same_bits(inner, v) {
+            outer_available_space.width
+          } else {
+            @geometry.AvailDefinite(inner)
+          }
         }
-    },
-    height=match known_dimensions.height {
-      Some(h) => @geometry.AvailDefinite(fx_maxf(h - inset_height, 0.0))
-      None =>
-        match outer_available_space.height {
-          @geometry.AvailDefinite(v) =>
-            @geometry.AvailDefinite(fx_maxf(v - inset_height, 0.0))
-          space => space
+        space => space
+      }
+  }
+  let height = match known_dimensions.height {
+    Some(h) => @geometry.AvailDefinite(fx_maxf(h - inset_height, 0.0))
+    None =>
+      match outer_available_space.height {
+        @geometry.AvailDefinite(v) => {
+          let inner = fx_maxf(v - inset_height, 0.0)
+          if same_bits(inner, v) {
+            outer_available_space.height
+          } else {
+            @geometry.AvailDefinite(inner)
+          }
         }
-    },
-  )
+        space => space
+      }
+  }
+  if physical_equal(width, outer_available_space.width) &&
+    physical_equal(height, outer_available_space.height) {
+    outer_available_space
+  } else {
+    Size(width~, height~)
+  }
 }
 
 ///|
@@ -927,145 +1208,27 @@ fn[C] fx_determine_flex_base_size(
       child.max_size,
       child.aspect_ratio,
     )
-    let child_min_cross = fx_size_cross(transferred_min_size, dir)
-    let child_max_cross = fx_size_cross(transferred_max_size, dir)
-
-    // 交叉轴上的可用空间，扣掉子项的外边距，再按上下限夹取
-    let cross_axis_available_space = match cross_available {
-      @geometry.AvailDefinite(val) =>
-        @geometry.AvailDefinite(
-          fx_clamp(
-            fx_maxf(
-              (match cross_axis_parent_size {
-                Some(v) => v
-                None => val
-              }) -
-              fx_rect_cross_sum(child.margin, dir),
-              0.0,
-            ),
-            child_min_cross,
-            child_max_cross,
-          ),
-        )
-      @geometry.AvailMinContent =>
-        match child_min_cross {
-          Some(min) => @geometry.AvailDefinite(min)
-          None => @geometry.AvailMinContent
-        }
-      @geometry.AvailMaxContent =>
-        match child_max_cross {
-          Some(max) => @geometry.AvailDefinite(max)
-          None => @geometry.AvailMaxContent
-        }
-    }
-
-    // 交给子项的已知尺寸：交叉轴上样式给了就是它（按上下限夹过）；`align-self:
-    // stretch` 而且交叉轴上没有 auto 的外边距时，拉伸到交叉轴上的可用空间。主轴上
-    // 没有已知尺寸
-    let mut child_cross_size_is_definite = fx_size_cross(child.size, dir)
-      is Some(_)
-    let mut known_cross = fx_opt_clamp(
-      fx_size_cross(child.size, dir),
-      child_min_cross,
-      child_max_cross,
-    )
-    if child.align_self is ItemsStretch &&
-      !fx_rect_cross_start(child.margin_is_auto, dir) &&
-      !fx_rect_cross_end(child.margin_is_auto, dir) &&
-      known_cross is None {
-      known_cross = fx_avail_into_opt(cross_axis_available_space)
-      // 拉伸出来的交叉轴尺寸，只有不折行、容器的交叉轴尺寸确定时才算确定的
-      child_cross_size_is_definite = !constants.is_wrap &&
-        constants.has_definite_cross_size &&
-        cross_axis_parent_size is Some(_)
-    }
-    let child_known_dimensions = if known_cross is None {
-      no_known_dimensions
-    } else {
-      fx_opt_size_from_cross(dir, known_cross)
-    }
-
-    // `box-sizing: content-box` 的尺寸要加上内边距和边框（主轴上的）
-    let box_sizing_adjustment_main = if child_style.box_sizing is ContentBox {
-      let padding = @util.resolve_rect_width_basis(
-        child_style.padding,
-        fx_parent_available(constants.node_inner_size),
-      )
-      let border = @util.resolve_rect_width_basis(
-        child_style.border,
-        fx_parent_available(constants.node_inner_size),
-      )
-      fx_rect_main_sum(fx_rect_add(padding, border), dir)
-    } else {
-      0.0
-    }
-    let flex_basis_style = child_style.flex_basis
-    let main_size = fx_size_main(child.size, dir)
-
-    // A. flex-basis 是确定的值（`auto` 时看主轴上的尺寸样式）：它就是基准尺寸
-    let flex_basis_value : Double = match
-      opt_add_f(
-        resolve_dimension_opt(flex_basis_style, percent_resolution_main_size),
-        box_sizing_adjustment_main,
-      ) {
-      Some(v) => {
-        child.flex_basis_is_definite = true
-        v
-      }
-      None =>
-        match (if flex_basis_style is DimAuto { main_size } else { None }) {
-          Some(v) => {
-            child.flex_basis_is_definite = true
-            v
-          }
-          None =>
-            // B. 有宽高比、flex-basis 是内容、交叉轴尺寸确定：基准尺寸由交叉轴尺寸
-            // 换算，也是确定的
-            match (child.aspect_ratio, known_cross) {
-              (Some(ratio), Some(cross)) if child_cross_size_is_definite => {
-                child.flex_basis_is_definite = true
-                if dir.is_row {
-                  cross * ratio
-                } else {
-                  cross / ratio
-                }
-              }
-              // E. 其余：按最大内容宽度（调用方要最小内容宽度时按最小内容宽度）量
-              // 主轴尺寸。求内容尺寸时不看子项自己的尺寸样式
-              _ =>
-                view.measure_child_size(
-                  child.node,
-                  child_known_dimensions,
-                  child_parent_size,
-                  if dir.is_row {
-                    Size(
-                      width=basis_main_space,
-                      height=cross_axis_available_space,
-                    )
-                  } else {
-                    Size(
-                      width=cross_axis_available_space,
-                      height=basis_main_space,
-                    )
-                  },
-                  ContentSize,
-                  main_axis,
-                  no_collapse_margins,
-                )
-            }
-        }
-    }
-
-    // 基准尺寸至少是主轴上的内边距加边框
     let padding_border_main = fx_item_padding_border_main(child, dir)
-    child.flex_basis = fx_maxf(flex_basis_value, padding_border_main)
-    child.inner_flex_basis = child.flex_basis -
-      fx_rect_main_sum(child.padding, dir) -
-      fx_rect_main_sum(child.border, dir)
+    let main_size = fx_size_main(child.size, dir)
+    let basis = match child_style.flex_basis {
+      DimAuto => main_size
+      dim =>
+        opt_add_f(
+          resolve_dimension_opt(dim, percent_resolution_main_size),
+          if child_style.box_sizing is ContentBox {
+            padding_border_main
+          } else {
+            0.0
+          },
+        )
+    }
+    if basis is Some(v) {
+      child.flex_basis = v
+      child.flex_basis_is_definite = true
+    }
 
-    // 主轴的下限：样式给了就是它；主轴那一维是滚动容器（`hidden`、`scroll`）时是 0；
-    // 其余是自动下限，由内容定。只看主轴那一维的 overflow（Taffy 的
-    // `overflow.map(maybe_into_automatic_min_size).main(dir)`）
+    // 自动下限只有在该方向不滚动、也不能从固有尺寸推出时才需要量。
+    let mut measure_min = false
     let main_overflow = if dir.is_row {
       child.overflow.x
     } else {
@@ -1076,37 +1239,149 @@ fn[C] fx_determine_flex_base_size(
       None =>
         if fx_is_scroll_container(main_overflow) {
           0.0
+        } else if dir.is_row &&
+          fx_intrinsic_content_size(view, child.node, child_style) is Some(size) {
+          if child_style.min_size.height is DimAuto &&
+            child_style.max_size.height is DimAuto &&
+            !fx_is_scroll_container(child.overflow.y) {
+            child.intrinsic = Some(size)
+          }
+          fx_maxf(fx_min(size.width, main_size), padding_border_main)
+        } else if !dir.is_row &&
+          fx_fixed_content_height(tree, child.node, child_style) is Some(h) {
+          fx_maxf(fx_min(h, main_size), padding_border_main)
         } else {
-          // 按最小内容宽度量一次主轴尺寸
-          let min_content_main_size = view.measure_child_size(
-            child.node,
-            child_known_dimensions,
-            child_parent_size,
-            if dir.is_row {
-              Size(
-                width=@geometry.AvailMinContent,
-                height=cross_axis_available_space,
-              )
-            } else {
-              Size(
-                width=cross_axis_available_space,
-                height=@geometry.AvailMinContent,
-              )
-            },
-            ContentSize,
-            main_axis,
-            no_collapse_margins,
-          )
-          // 不超过子项自己的主轴尺寸和经宽高比换算的上限，至少是内边距加边框
-          fx_maxf(
-            fx_min(
-              fx_min(min_content_main_size, main_size),
-              fx_size_main(transferred_max_size, dir),
-            ),
-            padding_border_main,
-          )
+          measure_min = true
+          0.0
         }
     }
+    // 不限宽和最小内容宽度相同，未指定基准时直接用它。按内容得到的
+    // 基准仍是不确定的，后代的百分比不能因这次复用而改用它解析。
+    if basis is None && child.intrinsic is Some(size) {
+      child.flex_basis = size.width
+    } else if basis is None || measure_min {
+      let child_min_cross = fx_size_cross(transferred_min_size, dir)
+      let child_max_cross = fx_size_cross(transferred_max_size, dir)
+
+      // 交叉轴上的可用空间，扣掉子项的外边距，再按上下限夹取
+      let cross_axis_available_space = match cross_available {
+        @geometry.AvailDefinite(val) =>
+          @geometry.AvailDefinite(
+            fx_clamp(
+              fx_maxf(
+                (match cross_axis_parent_size {
+                  Some(v) => v
+                  None => val
+                }) -
+                fx_rect_cross_sum(child.margin, dir),
+                0.0,
+              ),
+              child_min_cross,
+              child_max_cross,
+            ),
+          )
+        @geometry.AvailMinContent =>
+          match child_min_cross {
+            Some(min) => @geometry.AvailDefinite(min)
+            None => @geometry.AvailMinContent
+          }
+        @geometry.AvailMaxContent =>
+          match child_max_cross {
+            Some(max) => @geometry.AvailDefinite(max)
+            None => @geometry.AvailMaxContent
+          }
+      }
+
+      // 交给子项的已知尺寸：交叉轴上样式给了就是它（按上下限夹过）；`align-self:
+      // stretch` 而且交叉轴上没有 auto 的外边距时，拉伸到交叉轴上的可用空间。主轴上
+      // 没有已知尺寸
+      let mut child_cross_size_is_definite = fx_size_cross(child.size, dir)
+        is Some(_)
+      let mut known_cross = fx_opt_clamp(
+        fx_size_cross(child.size, dir),
+        child_min_cross,
+        child_max_cross,
+      )
+      if child.align_self is ItemsStretch &&
+        !fx_rect_cross_start(child.margin_is_auto, dir) &&
+        !fx_rect_cross_end(child.margin_is_auto, dir) &&
+        known_cross is None {
+        known_cross = fx_avail_into_opt(cross_axis_available_space)
+        // 拉伸出来的交叉轴尺寸，只有不折行、容器的交叉轴尺寸确定时才算确定的
+        child_cross_size_is_definite = !constants.is_wrap &&
+          constants.has_definite_cross_size &&
+          cross_axis_parent_size is Some(_)
+      }
+      let child_known_dimensions = if known_cross is None {
+        no_known_dimensions
+      } else {
+        fx_opt_size_from_cross(dir, known_cross)
+      }
+
+      if basis is None {
+        // 交叉轴尺寸确定且有宽高比时，换算出的基准尺寸也是确定的。
+        child.flex_basis = match (child.aspect_ratio, known_cross) {
+          (Some(ratio), Some(cross)) if child_cross_size_is_definite => {
+            child.flex_basis_is_definite = true
+            if dir.is_row {
+              cross * ratio
+            } else {
+              cross / ratio
+            }
+          }
+          // E. 其余：按最大内容宽度（调用方要最小内容宽度时按最小内容宽度）量
+          // 主轴尺寸。求内容尺寸时不看子项自己的尺寸样式
+          _ =>
+            view.measure_child_size(
+              child.node,
+              child_known_dimensions,
+              child_parent_size,
+              if dir.is_row {
+                Size(width=basis_main_space, height=cross_axis_available_space)
+              } else {
+                Size(width=cross_axis_available_space, height=basis_main_space)
+              },
+              ContentSize,
+              main_axis,
+              no_collapse_margins,
+            )
+        }
+      }
+      if measure_min {
+        // 按最小内容宽度量一次主轴尺寸
+        let min_content_main_size = view.measure_child_size(
+          child.node,
+          child_known_dimensions,
+          child_parent_size,
+          if dir.is_row {
+            Size(
+              width=@geometry.AvailMinContent,
+              height=cross_axis_available_space,
+            )
+          } else {
+            Size(
+              width=cross_axis_available_space,
+              height=@geometry.AvailMinContent,
+            )
+          },
+          ContentSize,
+          main_axis,
+          no_collapse_margins,
+        )
+        // 不超过子项自己的主轴尺寸和经宽高比换算的上限，至少是内边距加边框
+        child.resolved_minimum_main_size = fx_maxf(
+          fx_min(
+            fx_min(min_content_main_size, main_size),
+            fx_size_main(transferred_max_size, dir),
+          ),
+          padding_border_main,
+        )
+      }
+    }
+    child.flex_basis = fx_maxf(child.flex_basis, padding_border_main)
+    child.inner_flex_basis = child.flex_basis -
+      fx_rect_main_sum(child.padding, dir) -
+      fx_rect_main_sum(child.border, dir)
 
     // 假定的主轴尺寸：基准尺寸按上下限夹取。经宽高比换算的下限只参与这里的夹取
     let hypothetical_inner_min_main = fx_maxf(
@@ -1122,16 +1397,8 @@ fn[C] fx_determine_flex_base_size(
     )
     let hypothetical_outer_size = hypothetical_inner_size +
       fx_rect_main_sum(child.margin, dir)
-    child.hypothetical_inner_size = fx_size_with_main(
-      child.hypothetical_inner_size,
-      dir,
-      hypothetical_inner_size,
-    )
-    child.hypothetical_outer_size = fx_size_with_main(
-      child.hypothetical_outer_size,
-      dir,
-      hypothetical_outer_size,
-    )
+    child.set_hyp_inner_main(dir, hypothetical_inner_size)
+    child.set_hyp_outer_main(dir, hypothetical_outer_size)
   }
 }
 
@@ -1197,7 +1464,7 @@ fn fx_collect_flex_lines(
         for idx in start..<line_count {
           let gap_contribution = if idx == start { 0.0 } else { main_axis_gap }
           line_length = line_length +
-            fx_size_main(flex_items[idx].hypothetical_outer_size, dir) +
+            flex_items[idx].hyp_outer_main(dir) +
             gap_contribution
           if line_length > main_axis_available_space && idx != start {
             index = idx

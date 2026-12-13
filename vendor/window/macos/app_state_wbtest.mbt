@@ -192,8 +192,11 @@ test "queue_unique_window_id_is_deduplicated" {
   assert_true(ids == [8])
 }
 
+// 事件派发会间接调用 AppKit 的唤醒、计时和退出接口。仅测试队列和状态的用例在所有平台执行。
+
 ///|
 test "wait_cause_matches_control_flow" {
+  guard @host.MACOS else { return }
   reset_app_state_runtime_for_test()
   let start = runtime_now_ms() - (100 : Int32).to_int64()
   app_state_set_start_time_for_test(Some(start))
@@ -215,6 +218,7 @@ test "wait_cause_matches_control_flow" {
 
 ///|
 test "did_finish_launching_notification_is_deduplicated_in_queue" {
+  guard @host.MACOS else { return }
   reset_app_state_runtime_for_test()
   app_state_queue_deferred_callback_for_test(DidFinishLaunching)
 
@@ -226,6 +230,7 @@ test "did_finish_launching_notification_is_deduplicated_in_queue" {
 
 ///|
 test "will_terminate_notification_is_deduplicated_in_queue" {
+  guard @host.MACOS else { return }
   reset_app_state_runtime_for_test()
   app_state_queue_deferred_callback_for_test(WillTerminate)
 
@@ -237,6 +242,7 @@ test "will_terminate_notification_is_deduplicated_in_queue" {
 
 ///|
 test "will_terminate_notification_noops_after_handled" {
+  guard @host.MACOS else { return }
   reset_app_state_runtime_for_test()
   app_state_set_will_terminate_handled_for_test(true)
 
@@ -246,6 +252,7 @@ test "will_terminate_notification_noops_after_handled" {
 
 ///|
 test "will_terminate_callback_bypasses_registered_dispatch_handler" {
+  guard @host.MACOS else { return }
   reset_app_state_runtime_for_test()
   app_state_set_will_terminate_handled_for_test(true)
   let seen : Ref[Array[String]] = Ref([])
@@ -260,6 +267,7 @@ test "will_terminate_callback_bypasses_registered_dispatch_handler" {
 
 ///|
 test "will_terminate_clears_dispatch_handler" {
+  guard @host.MACOS else { return }
   reset_app_state_runtime_for_test()
   app_state_set_dispatch_callback_for_test(fn(_callback) {  })
 
@@ -270,6 +278,7 @@ test "will_terminate_clears_dispatch_handler" {
 
 ///|
 test "will_terminate_does_not_set_exit_flag" {
+  guard @host.MACOS else { return }
   reset_app_state_runtime_for_test()
   assert_false(app_state_exiting())
 
@@ -280,6 +289,7 @@ test "will_terminate_does_not_set_exit_flag" {
 
 ///|
 test "callbacks_requiring_running_are_ignored_when_not_running" {
+  guard @host.MACOS else { return }
   reset_app_state_runtime_for_test()
   app_state_queue_proxy_wake_up()
   assert_eq(app_state_deferred_callback_count_for_test(), 0)
@@ -287,6 +297,7 @@ test "callbacks_requiring_running_are_ignored_when_not_running" {
 
 ///|
 test "internal_exit_preserves_stop_on_launch_flag" {
+  guard @host.MACOS else { return }
   reset_app_state_runtime_for_test()
   app_state_set_stop_on_launch(true)
   app_state_set_running(true)
@@ -336,6 +347,7 @@ test "dispatch_registered_deferred_callbacks_dispatches_lifecycle_while_not_runn
 
 ///|
 test "did_finish_launching_keeps_stop_on_launch_until_init_dispatch" {
+  guard @host.MACOS else { return }
   reset_app_state_runtime_for_test()
   app_state_set_stop_on_launch(true)
 
@@ -347,6 +359,7 @@ test "did_finish_launching_keeps_stop_on_launch_until_init_dispatch" {
 
 ///|
 test "did_finish_launching_and_dispatch_runs_init_before_stop_on_launch" {
+  guard @host.MACOS else { return }
   reset_app_state_runtime_for_test()
   launch_init_callback_order_for_test.val = []
   launch_init_stop_flag_seen_for_test.val = []
@@ -367,6 +380,7 @@ test "did_finish_launching_and_dispatch_runs_init_before_stop_on_launch" {
 
 ///|
 test "reentrant_redraw_requested_is_dropped" {
+  guard @host.MACOS else { return }
   reset_app_state_runtime_for_test()
   app_state_set_running(true)
   app_state_set_handler_in_use(true)
@@ -383,6 +397,7 @@ test "reentrant_redraw_requested_is_dropped" {
 
 ///|
 test "reentrant_non_redraw_window_event_is_queued" {
+  guard @host.MACOS else { return }
   reset_app_state_runtime_for_test()
   app_state_set_running(true)
   app_state_set_handler_in_use(true)
@@ -399,6 +414,7 @@ test "reentrant_non_redraw_window_event_is_queued" {
 
 ///|
 test "before_waiting_dispatches_redraws_then_about_to_wait" {
+  guard @host.MACOS else { return }
   reset_app_state_runtime_for_test()
   app_state_set_running(true)
   let seen : Ref[Array[String]] = Ref([])
@@ -418,6 +434,7 @@ test "before_waiting_dispatches_redraws_then_about_to_wait" {
 
 ///|
 test "after_waiting_dispatches_new_events_with_wait_cause" {
+  guard @host.MACOS else { return }
   reset_app_state_runtime_for_test()
   app_state_set_running(true)
   let captured_causes : Ref[Array[@core.StartCause]] = Ref([])
@@ -441,6 +458,7 @@ test "after_waiting_dispatches_new_events_with_wait_cause" {
 
 ///|
 test "queue_did_finish_launching_dispatches_init_when_handler_registered" {
+  guard @host.MACOS else { return }
   reset_app_state_runtime_for_test()
   launch_init_callback_order_for_test.val = []
   launch_init_stop_flag_seen_for_test.val = []
@@ -473,6 +491,7 @@ test "handler_ready_requires_registered_dispatch_handler" {
 
 ///|
 test "before_waiting_noops_without_dispatch_handler" {
+  guard @host.MACOS else { return }
   reset_app_state_runtime_for_test()
   app_state_set_running(true)
   app_state_set_handler_in_use(false)
@@ -487,6 +506,7 @@ test "before_waiting_noops_without_dispatch_handler" {
 
 ///|
 test "after_waiting_noops_without_dispatch_handler" {
+  guard @host.MACOS else { return }
   reset_app_state_runtime_for_test()
   app_state_set_running(true)
   app_state_set_handler_in_use(false)
@@ -500,6 +520,7 @@ test "after_waiting_noops_without_dispatch_handler" {
 
 ///|
 test "running_callbacks_are_dropped_when_dispatch_handler_absent" {
+  guard @host.MACOS else { return }
   reset_app_state_runtime_for_test()
   app_state_set_running(true)
   app_state_set_handler_in_use(false)
@@ -512,6 +533,7 @@ test "running_callbacks_are_dropped_when_dispatch_handler_absent" {
 
 ///|
 test "did_finish_launching_updates_state_without_dispatch_handler" {
+  guard @host.MACOS else { return }
   reset_app_state_runtime_for_test()
   assert_false(app_state_is_launched())
   assert_false(app_state_is_running())
@@ -525,6 +547,7 @@ test "did_finish_launching_updates_state_without_dispatch_handler" {
 
 ///|
 test "nested_proxy_wake_is_deferred_until_explicit_drain" {
+  guard @host.MACOS else { return }
   reset_app_state_runtime_for_test()
   app_state_set_running(true)
   let seen : Ref[Array[String]] = Ref([])
@@ -549,6 +572,7 @@ test "nested_proxy_wake_is_deferred_until_explicit_drain" {
 
 ///|
 test "nested_redraw_is_dropped_while_handler_is_in_use" {
+  guard @host.MACOS else { return }
   reset_app_state_runtime_for_test()
   app_state_set_running(true)
   let seen : Ref[Array[String]] = Ref([])
@@ -572,6 +596,7 @@ test "nested_redraw_is_dropped_while_handler_is_in_use" {
 
 ///|
 test "before_waiting_drains_deferred_callbacks_before_about_to_wait" {
+  guard @host.MACOS else { return }
   reset_app_state_runtime_for_test()
   app_state_set_running(true)
   let seen : Ref[Array[String]] = Ref([])
@@ -606,6 +631,7 @@ test "dispatch_registered_deferred_callbacks_keeps_queue_when_handler_is_cleared
 
 ///|
 test "moved_event_is_deduplicated_when_position_is_unchanged" {
+  guard @host.MACOS else { return }
   reset_app_state_runtime_for_test()
   app_state_set_running(true)
   app_state_set_handler_in_use(true)
@@ -619,6 +645,7 @@ test "moved_event_is_deduplicated_when_position_is_unchanged" {
 
 ///|
 test "moved_event_is_queued_again_when_position_changes" {
+  guard @host.MACOS else { return }
   reset_app_state_runtime_for_test()
   app_state_set_running(true)
   app_state_set_handler_in_use(true)

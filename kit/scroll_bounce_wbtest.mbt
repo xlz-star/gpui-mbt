@@ -78,7 +78,7 @@ fn bounce_page(
         "bounce",
         handle,
         bounce_viewport("viewport", handle, 200.0, 600.0, bounce_color, probe),
-      ),
+      ).enabled(true),
     ),
   )
   .into_any()
@@ -121,7 +121,7 @@ fn bounce_nested(
       )
       .child(@ui.div().w_full().h(600.0))
       .into_any(),
-    ),
+    ).enabled(true),
   )
   .into_any()
 }
@@ -437,7 +437,7 @@ test "弹簧：阻力把没用完的距离还回来，跟踪和时间尺度各�
 }
 
 ///|
-test "下拉框：弹出的列表默认回弹，scroll_bounce(false) 传给它的列表" {
+test "下拉框：scroll_bounce 开关传给弹出列表" {
   let app = @ui.App::new()
   setup(app)
   Theme::change(Light, app)

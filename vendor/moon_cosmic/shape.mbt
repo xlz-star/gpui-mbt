@@ -114,6 +114,19 @@ pub fn ShapeLine::empty() -> ShapeLine {
 }
 
 ///|
+/// 制表符、可打印 ASCII 和基本区汉字的任意组合都不含 R / AL / AN 或
+/// 显式控制符，段落和各字符的双向级别一定是 0。
+fn text_is_bidi_ltr_trivial(text : String) -> Bool {
+  for i in 0..<text.length() {
+    let c = text.code_unit_at(i).to_int()
+    if c != 9 && (c < 0x20 || c > 0x7E) && (c < 0x4E00 || c > 0x9FFF) {
+      return false
+    }
+  }
+  true
+}
+
+///|
 fn is_tab(code : Int32) -> Bool {
   code == 9
 }
@@ -155,18 +168,14 @@ fn shape_script_in_array(
 }
 
 ///|
-fn collect_run_fallback_scripts(
-  run_tokens : Array[@moon_swash.Token],
-) -> Array[@moon_swash.Script] {
-  let scripts : Array[@moon_swash.Script] = []
-  for tok in run_tokens {
-    let script = @moon_swash.CharInfo::from_char(tok.ch()).properties().script()
-    if shape_script_needs_fallback_stage(script) &&
-      !shape_script_in_array(scripts, script) {
-      scripts.push(script)
-    }
+fn add_fallback_script(
+  scripts : Array[@moon_swash.Script],
+  script : @moon_swash.Script,
+) -> Unit {
+  if shape_script_needs_fallback_stage(script) &&
+    !shape_script_in_array(scripts, script) {
+    scripts.push(script)
   }
-  scripts
 }
 
 ///|
@@ -229,6 +238,10 @@ fn slice_text_utf16(text : String, start : Int32, end : Int32) -> String {
   let s = clamp_text_index(start, text_len)
   let e = clamp_text_index(end, text_len)
   let to = if e < s { s } else { e }
+  if s == 0 && to == text_len {
+    // 整段文本：字符串不可变，直接用，不必复制
+    return text
+  }
   let sb = StringBuilder(capacity=(to - s) * 2)
   sb.write_view(text[:].clamped_view(start=s, end=to))
   sb.to_string()
@@ -386,7 +399,8 @@ fn reorder_run_glyphs_for_bidi(
   line_rtl : Bool,
   run_rtl : Bool,
 ) -> Array[ShapeGlyph] {
-  if run_glyphs.length() < 2 {
+  // 行和片段都从左到右：不反转字形、不换词序，也没有 RTL 标记簇要整理
+  if run_glyphs.length() < 2 || (!line_rtl && !run_rtl) {
     return run_glyphs
   }
 
@@ -495,6 +509,37 @@ fn merge_fallback_glyphs(
   fallback_glyphs : Array[ShapeGlyph],
   fallback_missing : Array[Int32],
 ) -> Array[ShapeGlyph] {
+  // 两次塑形的簇逐一对应且互不重叠时，一个缺字只替换一个字形。先核对
+  // 全段再原地替换，避免长段中文回退时每替换一个字就重建整段数组。
+  if run_glyphs.length() == fallback_glyphs.length() {
+    let mut previous_end = 0
+    let mut aligned = true
+    for i, g in run_glyphs {
+      let f = fallback_glyphs[i]
+      if g.start < previous_end ||
+        g.end <= g.start ||
+        g.start != f.start ||
+        g.end != f.end {
+        aligned = false
+        break
+      }
+      previous_end = g.end
+    }
+    if aligned {
+      missing.clear()
+      for i, g in run_glyphs {
+        if g.glyph_id == 0 {
+          let f = fallback_glyphs[i]
+          if f.glyph_id == 0 {
+            missing.push(g.start)
+          } else {
+            run_glyphs[i] = f
+          }
+        }
+      }
+      return run_glyphs
+    }
+  }
   let mut merged = run_glyphs
   let mut fb_i = 0
   while fb_i < fallback_glyphs.length() {
@@ -536,26 +581,21 @@ fn shape_clamp_double(v : Double, lo : Double, hi : Double) -> Double {
 
 ///|
 /// 塑形用的变体坐标：字重，以及（gpui-mbt 补丁）设置了光学字号时的 `opsz`。
+/// 字体的轴范围加载时已经查好，见 `FontEntry`。
 fn shape_variation_settings_for_font(
-  font : @moon_swash.FontRef,
+  entry : FontEntry,
   attrs : Attrs,
 ) -> Array[@moon_swash.VariationSetting] {
   let settings : Array[@moon_swash.VariationSetting] = []
-  let variations = font.variations()
-  if variations.find_by_tag(SHAPE_WEIGHT_AXIS_TAG) is Some(axis) {
+  if entry.wght_axis is Some((lo, hi)) {
     let w = attrs.weight_value().value().to_double()
-    let value = shape_clamp_double(w, axis.min_value(), axis.max_value())
-    settings.push(Setting(SHAPE_WEIGHT_AXIS_TAG, value))
+    settings.push(Setting(SHAPE_WEIGHT_AXIS_TAG, shape_clamp_double(w, lo, hi)))
   }
   let optical_size = attrs.optical_size_value().to_double()
-  if optical_size > 0.0 &&
-    variations.find_by_tag(OPTICAL_SIZE_AXIS_TAG) is Some(axis) {
-    let value = shape_clamp_double(
-      optical_size,
-      axis.min_value(),
-      axis.max_value(),
+  if optical_size > 0.0 && entry.opsz_axis is Some((lo, hi)) {
+    settings.push(
+      Setting(OPTICAL_SIZE_AXIS_TAG, shape_clamp_double(optical_size, lo, hi)),
     )
-    settings.push(Setting(OPTICAL_SIZE_AXIS_TAG, value))
   }
   settings
 }
@@ -565,9 +605,10 @@ const OPTICAL_SIZE_AXIS_TAG : UInt32 = 0x6F70737AU // "opsz"
 
 ///|
 fn attrs_letter_spacing(attrs : Attrs) -> Float {
-  match attrs.letter_spacing_opt() {
+  // 直接读字段，不经 `letter_spacing_opt()`（它每次都会新建 `Some`）
+  match attrs.letter_spacing_opt {
     None => 0.0F
-    Some(v) => v
+    Some(ls) => ls.value()
   }
 }
 
@@ -589,6 +630,8 @@ fn shape_run_missing_tokens(
 fn shape_run_with_font(
   font_system : FontSystem,
   attrs_list : AttrsList,
+  run_attrs : Attrs,
+  has_spans : Bool,
   levels : Array[Int32],
   text_len : Int32,
   line_rtl : Bool,
@@ -601,56 +644,17 @@ fn shape_run_with_font(
     None => return ([], shape_run_missing_tokens(run_tokens))
     Some(v) => v
   }
-  let (font_ascent, font_descent, underline_metrics, strikethrough_metrics) = {
-    let metrics = entry.font.metrics([])
-    let upem = metrics.units_per_em.to_int()
-    if upem <= 0 {
-      (
-        0.0F,
-        0.0F,
-        DecorationMetrics::new(-0.125F, 1.0F / 14.0F),
-        DecorationMetrics::new(0.3F, 1.0F / 14.0F),
-      )
-    } else {
-      let upem_d = upem.to_double()
-      let scale = 1.0 / upem_d
-      let stroke = if metrics.stroke_size == 0.0 {
-        1.0 / 14.0
-      } else {
-        metrics.stroke_size / upem_d
-      }
-      (
-        Float::from_double(metrics.ascent * scale),
-        Float::from_double(metrics.descent * scale),
-        DecorationMetrics::new(
-          Float::from_double(metrics.underline_offset / upem_d),
-          Float::from_double(stroke),
-        ),
-        DecorationMetrics::new(
-          Float::from_double(metrics.strikeout_offset / upem_d),
-          Float::from_double(stroke),
-        ),
-      )
-    }
-  }
-  let run_attrs = if run_tokens.length() == 0 {
-    attrs_list.defaults()
-  } else {
-    attrs_for_position(
-      attrs_list,
-      run_tokens[0].offset().reinterpret_as_int(),
-      text_len,
-    )
-  }
+  let font_ascent = entry.shape_metrics.ascent
+  let font_descent = entry.shape_metrics.descent
+  let underline_metrics = entry.shape_metrics.underline
+  let strikethrough_metrics = entry.shape_metrics.strikethrough
   let font = entry.font
-  let cmap = @moon_swash.Charmap::from_font(font)
   let feature_settings = attrs_feature_settings(run_attrs)
-  let variation_settings = shape_variation_settings_for_font(font, run_attrs)
+  let variation_settings = shape_variation_settings_for_font(entry, run_attrs)
   let shaper = font_system.shape_context
     .builder(font)
     .script(script)
     .direction(if run_rtl { RightToLeft } else { LeftToRight })
-    .language(None)
     .size(1.0)
     .features(feature_settings.iter())
     .variations(variation_settings.iter())
@@ -658,14 +662,19 @@ fn shape_run_with_font(
 
   let parser = @moon_swash.Parser(script, run_tokens.iter())
   let cluster = @moon_swash.CharCluster()
+  // 映射函数建一次，不要每个簇建一个闭包
+  let map_glyph = fn(ch : Char) {
+    entry.map_char(ch.to_int().reinterpret_as_uint())
+  }
   while parser.next(cluster) {
-    cluster.map(fn(ch) { cmap.map(ch.to_int().reinterpret_as_uint()) })
-    |> ignore
+    cluster.map(map_glyph) |> ignore
     shaper.add_cluster(cluster)
   }
 
-  let out : Array[ShapeGlyph] = []
+  let out : Array[ShapeGlyph] = Array(capacity=run_tokens.length())
   let missing : Array[Int32] = []
+  // 单字形的簇不用起点/终点数组，共用一个空数组，不会被写入
+  let no_positions : Array[Int32] = []
   shaper.shape_with(fn(gc) {
     let source = gc.source()
     let source_start = source_start_index(source)
@@ -673,41 +682,88 @@ fn shape_run_with_font(
     let shaped = gc.glyphs()
     let shaped_count = shaped.length()
     if shaped_count != 0 {
-      let starts_fallback = build_cluster_starts(
-        source,
-        gc.components(),
-        shaped_count,
-        run_rtl,
-      )
-      let starts : Array[Int32] = []
-      // Reference alignment:
-      // use per-glyph source marker first (analogous to HarfBuzz cluster index),
-      // and fall back to component-based starts only when marker is out of range.
-      for i in 0..<shaped_count {
-        let data_start = shaped[i].data().reinterpret_as_int()
-        if data_start >= source_start && data_start <= source_end {
-          let fallback_start = starts_fallback[i]
-          if data_start < fallback_start {
-            starts.push(data_start)
+      // 只有一个字形的簇（最常见）不必建起点/终点数组：起点和终点由簇的
+      // 范围直接得出，和下面通用路径的结果相同。
+      let single = shaped_count == 1
+      let starts : Array[Int32] = if single {
+        no_positions
+      } else {
+        let starts_fallback = build_cluster_starts(
+          source,
+          gc.components(),
+          shaped_count,
+          run_rtl,
+        )
+        let starts : Array[Int32] = []
+        // Reference alignment:
+        // use per-glyph source marker first (analogous to HarfBuzz cluster index),
+        // and fall back to component-based starts only when marker is out of range.
+        for i in 0..<shaped_count {
+          let data_start = shaped[i].data().reinterpret_as_int()
+          if data_start >= source_start && data_start <= source_end {
+            let fallback_start = starts_fallback[i]
+            if data_start < fallback_start {
+              starts.push(data_start)
+            } else {
+              starts.push(fallback_start)
+            }
           } else {
-            starts.push(fallback_start)
+            starts.push(starts_fallback[i])
           }
-        } else {
-          starts.push(starts_fallback[i])
         }
+        starts
       }
-      let ends = build_cluster_ends(starts, source_end, run_rtl)
+      let ends : Array[Int32] = if single {
+        no_positions
+      } else {
+        build_cluster_ends(starts, source_end, run_rtl)
+      }
+      let single_start = if single {
+        let components = gc.components()
+        let fallback_start = if components.length() == 0 {
+          source_start
+        } else {
+          source_start_index(
+            components[if run_rtl { components.length() - 1 } else { 0 }],
+          )
+        }
+        let data_start = shaped[0].data().reinterpret_as_int()
+        if data_start >= source_start &&
+          data_start <= source_end &&
+          data_start < fallback_start {
+          data_start
+        } else {
+          fallback_start
+        }
+      } else {
+        0
+      }
       for i in 0..<shaped_count {
         let g = shaped[i]
-        let (start, end) = clamp_range_to_source(
-          starts[i],
-          ends[i],
-          source_start,
-          source_end,
-        )
-        let attrs = attrs_for_position(attrs_list, start, text_len)
-        let lev = if levels.get(start) is Some(v) {
-          v
+        let start0 = if single { single_start } else { starts[i] }
+        let end0 = if single { source_end } else { ends[i] }
+        // 与 `clamp_range_to_source` 相同
+        let start = if start0 < source_start {
+          source_start
+        } else if start0 > source_end {
+          source_end
+        } else {
+          start0
+        }
+        let end = if end0 < start {
+          start
+        } else if end0 > source_end {
+          source_end
+        } else {
+          end0
+        }
+        let attrs = if has_spans {
+          attrs_for_position(attrs_list, start, text_len)
+        } else {
+          run_attrs
+        }
+        let lev = if start >= 0 && start < levels.length() {
+          levels[start]
         } else if line_rtl {
           1
         } else {
@@ -754,13 +810,16 @@ pub fn ShapeLine::build(
   shaping : Shaping,
   tab_width : Int32,
 ) -> ShapeLine {
-  let bidi_info = if shaping is Advanced {
-    BidiInfo::new(text)
+  let (rtl, levels) = if text_is_bidi_ltr_trivial(text) {
+    (false, Array::make(text.length(), 0))
   } else {
-    BidiInfo::new_with_para_level(text, Some(0))
+    let bidi_info = if shaping is Advanced {
+      BidiInfo::new(text)
+    } else {
+      BidiInfo::new_with_para_level(text, Some(0))
+    }
+    (bidi_info.rtl(), bidi_info.adjusted_levels())
   }
-  let rtl = bidi_info.rtl()
-  let levels = bidi_info.adjusted_levels()
   let glyphs : Array[ShapeGlyph] = []
   let len = text.length()
   for i in 0..<len {
@@ -850,9 +909,13 @@ pub fn ShapeLine::build_with_font_system(
   // Use swash's shaping engine for clusters/ligatures/marks. We intentionally use
   // size=1.0 so the returned advances/offsets are in "em" units (like upstream),
   // which are later multiplied by `font_size` during layout.
-  let bidi_info = BidiInfo::new(text)
-  let rtl = bidi_info.rtl()
-  let levels = bidi_info.adjusted_levels()
+  let trivial_ltr = text_is_bidi_ltr_trivial(text)
+  let (rtl, levels) = if trivial_ltr {
+    (false, [])
+  } else {
+    let bidi_info = BidiInfo::new(text)
+    (bidi_info.rtl(), bidi_info.adjusted_levels())
+  }
   let runs : Array[
     (
       @moon_swash.Script,
@@ -867,11 +930,21 @@ pub fn ShapeLine::build_with_font_system(
   let mut cur_level = if rtl { 1 } else { 0 }
   let mut cur_rtl = rtl
   let mut cur_scripts : Array[@moon_swash.Script] = []
-  let mut cur_tokens : Array[@moon_swash.Token] = []
+  let mut cur_tokens : Array[@moon_swash.Token] = Array(
+    capacity=if trivial_ltr { text.length() } else { 0 },
+  )
   let has_spans = attrs_list.spans_iter().length() > 0
-  let mut cur_attrs = shape_attrs_key(attrs_list.defaults())
+  let mut cur_attrs = attrs_list.defaults()
+  let mut has_tab = false
   for ch0 in text {
-    let script0 = @moon_swash.CharInfo::from_char(ch0).properties().script()
+    let ch = if ch0 == '\t' {
+      has_tab = true
+      ' '
+    } else {
+      ch0
+    }
+    let info = @moon_swash.CharInfo::from_char(ch)
+    let script0 = info.properties().script()
     let len_u = utf16_len_of_char(ch0).reinterpret_as_uint()
     let i = off.reinterpret_as_int()
     let attrs_i = if has_spans {
@@ -879,24 +952,30 @@ pub fn ShapeLine::build_with_font_system(
     } else {
       cur_attrs
     }
-    let level_i = if levels.get(i) is Some(v) { v } else if rtl { 1 } else { 0 }
+    let level_i = if trivial_ltr {
+      0
+    } else if levels.get(i) is Some(v) {
+      v
+    } else if rtl {
+      1
+    } else {
+      0
+    }
     let run_rtl = level_i % 2 != 0
-    // Tabs are shaped as spaces (upstream behavior).
-    let ch = if ch0 == '\t' { ' ' } else { ch0 }
-    let info = @moon_swash.CharInfo::from_char(ch)
     let tok = @moon_swash.Token::Token(ch, off, len_u, info, off)
-    let primary = shape_primary_script_seed(script0)
+    // 只在片段开头解析主脚本的初始状态。
     if cur_tokens.length() == 0 {
+      let primary = shape_primary_script_seed(script0)
       cur_primary_script = primary.0
       cur_primary_pending = primary.1
       cur_level = level_i
       cur_rtl = run_rtl
-      cur_scripts = []
       cur_attrs = attrs_i
     } else if shape_levels_require_new_run(cur_level, level_i) ||
-      attrs_i != cur_attrs {
+      (has_spans && attrs_i != cur_attrs) {
       runs.push((cur_primary_script, cur_scripts, cur_rtl, cur_tokens))
       cur_tokens = []
+      let primary = shape_primary_script_seed(script0)
       cur_primary_script = primary.0
       cur_primary_pending = primary.1
       cur_level = level_i
@@ -908,24 +987,17 @@ pub fn ShapeLine::build_with_font_system(
       cur_primary_script = script0
       cur_primary_pending = false
     }
-    if shape_script_needs_fallback_stage(script0) &&
-      !shape_script_in_array(cur_scripts, script0) {
-      cur_scripts.push(script0)
-    }
+    add_fallback_script(cur_scripts, script0)
     cur_tokens.push(tok)
     off = off + len_u
   }
-  let glyphs : Array[ShapeGlyph] = []
+  let glyphs : Array[ShapeGlyph] = Array(capacity=cur_tokens.length())
   if cur_tokens.length() != 0 {
     runs.push((cur_primary_script, cur_scripts, cur_rtl, cur_tokens))
   }
   for run in runs {
     let script = run.0
-    let run_scripts = if run.1.length() == 0 {
-      collect_run_fallback_scripts(run.3)
-    } else {
-      run.1
-    }
+    let run_scripts = run.1
     let run_rtl = run.2
     let run_tokens = run.3
     let run_start = if run_tokens.length() == 0 {
@@ -939,32 +1011,67 @@ pub fn ShapeLine::build_with_font_system(
       let last = run_tokens[run_tokens.length() - 1]
       (last.offset() + last.len()).reinterpret_as_int()
     }
+    // 没有分段样式时，片段的样式表只剩默认样式，和整个样式表等价，不必再切一遍
     let cache_key = ShapeRunKey::new(
       slice_text_utf16(text, run_start, run_end),
-      attrs_list_for_utf16_range(attrs_list, run_start, run_end, text.length()),
+      if has_spans {
+        attrs_list_for_utf16_range(
+          attrs_list,
+          run_start,
+          run_end,
+          text.length(),
+        )
+      } else {
+        attrs_list
+      },
     )
     if font_system.shape_run_cache.get(cache_key) is Some(cache_glyphs) {
-      for g in cache_glyphs {
-        glyphs.push({ ..g, start: g.start + run_start, end: g.end + run_start, })
+      // 字形不可变：片段从文本开头起时，缓存里的字形原样共用
+      if run_start == 0 {
+        glyphs.append(cache_glyphs[:])
+      } else {
+        for g in cache_glyphs {
+          glyphs.push({
+            ..g,
+            start: g.start + run_start,
+            end: g.end + run_start,
+          })
+        }
       }
       continue
     }
 
     let run_attrs = attrs_for_position(attrs_list, run_start, text.length())
-    let run_codepoints : Array[UInt32] = []
-    for t in run_tokens {
-      run_codepoints.push(t.ch().to_int().reinterpret_as_uint())
-    }
-    let fallback_iter = font_fallback_iter_init(
-      font_system, run_attrs, run_scripts, run_codepoints,
-    )
-    let run_font_id = match font_fallback_next(font_system, fallback_iter) {
-      None => default_font_id
-      Some(id) => id
+    // 没有样式分段时，resolve 已给出第一候选。等宽字体还要按覆盖率排序。
+    // 只有首选字体不匹配或实际遇到缺字时才构造后续的回退列表。
+    let family = run_attrs.family_value()
+    let direct = !has_spans &&
+      !(family is Monospace) &&
+      is_default_candidate(
+        font_system.fonts[default_font_id],
+        family,
+        run_attrs.weight_value(),
+      )
+    let mut fallback : FontFallbackIterState? = None
+    let run_font_id = if direct {
+      default_font_id
+    } else {
+      let codepoints = if family is Monospace {
+        run_tokens.map(t => t.ch().to_int().reinterpret_as_uint())
+      } else {
+        []
+      }
+      let iter = font_fallback_iter_init(
+        font_system, run_attrs, run_scripts, codepoints,
+      )
+      fallback = Some(iter)
+      font_fallback_next(font_system, iter).unwrap_or(default_font_id)
     }
     let (default_glyphs, default_missing) = shape_run_with_font(
       font_system,
       attrs_list,
+      run_attrs,
+      has_spans,
       levels,
       text.length(),
       rtl,
@@ -976,6 +1083,21 @@ pub fn ShapeLine::build_with_font_system(
     let mut run_glyphs = default_glyphs
     let missing = default_missing
     if missing.length() > 0 {
+      let fallback_iter = match fallback {
+        Some(iter) => iter
+        None => {
+          let iter = font_fallback_iter_init(
+            font_system,
+            run_attrs,
+            run_scripts,
+            [],
+          )
+          // 第一候选已经塑形，下一次从后续候选开始。
+          font_fallback_next(font_system, iter) |> ignore
+          fallback = Some(iter)
+          iter
+        }
+      }
       while true {
         let alt_font_id = match font_fallback_next(font_system, fallback_iter) {
           None => break
@@ -984,6 +1106,8 @@ pub fn ShapeLine::build_with_font_system(
         let (fb_glyphs, fb_missing) = shape_run_with_font(
           font_system,
           attrs_list,
+          run_attrs,
+          has_spans,
           levels,
           text.length(),
           rtl,
@@ -1000,26 +1124,29 @@ pub fn ShapeLine::build_with_font_system(
         }
       }
     }
-    match
-      font_fallback_check_missing(
-        font_system,
-        fallback_iter,
-        slice_text_utf16(text, run_start, run_end),
-      ) {
-      None => ()
-      Some(info) => font_fallback_emit_missing_warning(font_system, info)
+    if fallback is Some(iter) &&
+      font_fallback_check_missing(font_system, iter, cache_key.text)
+      is Some(info) {
+      font_fallback_emit_missing_warning(font_system, info)
     }
     run_glyphs = reorder_run_glyphs_for_bidi(text, run_glyphs, rtl, run_rtl)
-    let cached_run_glyphs : Array[ShapeGlyph] = []
-    for g in run_glyphs {
-      glyphs.push(g)
-      cached_run_glyphs.push({
-        ..g,
-        start: g.start - run_start,
-        end: g.end - run_start,
-      })
+    // 片段从行首开始时索引已经相对片段，直接缓存它。整行另存，后面
+    // 调整制表符宽度时不会写到缓存里。
+    if run_start == 0 {
+      font_system.shape_run_cache.insert(cache_key, run_glyphs)
+      glyphs.append(run_glyphs[:])
+    } else {
+      let relative = Array(capacity=run_glyphs.length())
+      for g in run_glyphs {
+        glyphs.push(g)
+        relative.push({
+          ..g,
+          start: g.start - run_start,
+          end: g.end - run_start,
+        })
+      }
+      font_system.shape_run_cache.insert(cache_key, relative)
     }
-    font_system.shape_run_cache.insert(cache_key, cached_run_glyphs)
   }
 
   // If shaping produces no glyphs, fall back to the simple shaper to keep layout stable.
@@ -1033,6 +1160,9 @@ pub fn ShapeLine::build_with_font_system(
     )
   }
 
+  if !has_tab {
+    return { text, rtl, glyphs, }
+  }
   // Apply tab stops using each tab glyph's own advance as the tab unit.
   let mut x = 0.0
   for i in 0..<glyphs.length() {
@@ -1202,30 +1332,6 @@ fn source_start_index(source : @moon_swash.SourceRange) -> Int32 {
 ///|
 fn source_end_index(source : @moon_swash.SourceRange) -> Int32 {
   source.end().reinterpret_as_int()
-}
-
-///|
-fn clamp_range_to_source(
-  start0 : Int32,
-  end0 : Int32,
-  source_start : Int32,
-  source_end : Int32,
-) -> (Int32, Int32) {
-  let start1 = if start0 < source_start {
-    source_start
-  } else if start0 > source_end {
-    source_end
-  } else {
-    start0
-  }
-  let end1 = if end0 < start1 {
-    start1
-  } else if end0 > source_end {
-    source_end
-  } else {
-    end0
-  }
-  (start1, end1)
 }
 
 ///|

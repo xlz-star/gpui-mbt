@@ -1,0 +1,281 @@
+#ifdef __APPLE__
+#import <AppKit/AppKit.h>
+#import <Metal/Metal.h>
+#import <QuartzCore/QuartzCore.h>
+#include "moonbit.h"
+#include "metal_shaders.h"
+
+// 顺序与 WGSL 里六个 storage buffer 的绑定号一致，从 1 开始。
+enum { kFrames = 3, kKinds = 6 };
+static NSString *const names[kKinds] = {
+    @"quad", @"shadow", @"sprite", @"poly_sprite", @"image", @"path_sprite"};
+
+typedef struct {
+  id<MTLCommandBuffer> pending;
+  id<MTLBuffer> data[kKinds];
+  uint32_t sizes[kKinds];
+} Frame;
+
+typedef struct {
+  id<MTLDevice> device;
+  id<MTLCommandQueue> queue;
+  id<MTLLibrary> library;
+  id<MTLRenderPipelineState> pipelines[kKinds];
+  id<MTLSamplerState> sampler;
+  NSView *view;
+  CAMetalLayer *layer;
+  id<MTLTexture> offscreen;
+  Frame frames[kFrames];
+  unsigned current;
+  // 仅在 begin 到 end 之间使用，自动释放池包含 drawable 和编码器。
+  NSAutoreleasePool *pool;
+  id<CAMetalDrawable> drawable;
+  id<MTLRenderCommandEncoder> encoder;
+} Renderer;
+
+void gpui_native_release(Renderer *r) {
+  [r->layer removeFromSuperlayer];
+  [r->layer release];
+  [r->view release];
+  [r->offscreen release];
+  for (int i = 0; i < kFrames; i++) {
+    // 已提交的命令缓冲会自行保留 GPU 使用中的资源。
+    [r->frames[i].pending release];
+    for (int j = 0; j < kKinds; j++) [r->frames[i].data[j] release];
+  }
+  for (int j = 0; j < kKinds; j++) [r->pipelines[j] release];
+  [r->sampler release];
+  [r->library release];
+  [r->queue release];
+  [r->device release];
+  free(r);
+}
+
+// view 为空时用一张可读回的纹理走相同的绘制路径，供像素对照测试使用。
+Renderer *gpui_native_new(NSView *view) {
+  @autoreleasepool {
+    if (view && ![NSThread isMainThread]) return NULL;
+    Renderer *r = calloc(1, sizeof(*r));
+    if (!r) return NULL;
+    r->device = MTLCreateSystemDefaultDevice();
+    r->queue = [r->device newCommandQueueWithMaxCommandBufferCount:kFrames];
+    NSError *error = nil;
+    MTLCompileOptions *options = [[MTLCompileOptions alloc] init];
+    // 与 wgpu-hal 的语言版本及顶点位置精度设置一致，避免边缘像素的舍入差异。
+    if (@available(macOS 15.0, *)) options.languageVersion = MTLLanguageVersion3_2;
+    else if (@available(macOS 14.0, *)) options.languageVersion = MTLLanguageVersion3_1;
+    else if (@available(macOS 13.0, *)) options.languageVersion = MTLLanguageVersion3_0;
+    else if (@available(macOS 12.0, *)) options.languageVersion = MTLLanguageVersion2_4;
+    else if (@available(macOS 11.0, *)) options.languageVersion = MTLLanguageVersion2_3;
+    if (@available(macOS 11.0, *)) options.preserveInvariance = YES;
+    r->library = [r->device newLibraryWithSource:[NSString stringWithUTF8String:gpui_msl]
+                                       options:options error:&error];
+    [options release];
+    if (!r->queue || !r->library) {
+      if (error) NSLog(@"gpui-mbt Metal: %@", error);
+      gpui_native_release(r);
+      return NULL;
+    }
+    if (view) {
+      view.wantsLayer = YES;
+      if (!view.layer) {
+        gpui_native_release(r);
+        return NULL;
+      }
+      r->view = [view retain];
+      r->layer = [[CAMetalLayer alloc] init];
+      r->layer.device = r->device;
+      r->layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
+      r->layer.opaque = YES;
+      r->layer.framebufferOnly = YES;
+      r->layer.maximumDrawableCount = kFrames;
+      [view.layer addSublayer:r->layer];
+    }
+    return r;
+  }
+}
+
+int32_t gpui_native_resize(Renderer *r, uint32_t width, uint32_t height) {
+  @autoreleasepool {
+    if (r->layer) {
+      [CATransaction begin];
+      [CATransaction setDisableActions:YES];
+      if (r->layer.superlayer != r->view.layer) [r->view.layer addSublayer:r->layer];
+      r->layer.frame = r->view.bounds;
+      r->layer.contentsScale = [r->view convertSizeToBacking:NSMakeSize(1, 1)].width;
+      r->layer.drawableSize = CGSizeMake(width, height);
+      [CATransaction commit];
+    } else {
+      MTLTextureDescriptor *desc = [MTLTextureDescriptor
+          texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+          width:width height:height mipmapped:NO];
+      desc.usage = MTLTextureUsageRenderTarget;
+      desc.storageMode = MTLStorageModeShared;
+      id<MTLTexture> next = [r->device newTextureWithDescriptor:desc];
+      if (!next) return 0;
+      [r->offscreen release];
+      r->offscreen = next;
+    }
+    return 1;
+  }
+}
+
+static id<MTLRenderPipelineState> pipeline(Renderer *r, int index) {
+  @autoreleasepool {
+    MTLRenderPipelineDescriptor *desc = [[MTLRenderPipelineDescriptor alloc] init];
+    id<MTLFunction> vertex = [r->library newFunctionWithName:[@"vs_" stringByAppendingString:names[index]]];
+    id<MTLFunction> fragment = [r->library newFunctionWithName:[@"fs_" stringByAppendingString:names[index]]];
+    desc.vertexFunction = vertex;
+    desc.fragmentFunction = fragment;
+    [vertex release];
+    [fragment release];
+    MTLRenderPipelineColorAttachmentDescriptor *color = desc.colorAttachments[0];
+    color.pixelFormat = r->layer ? MTLPixelFormatBGRA8Unorm : MTLPixelFormatRGBA8Unorm;
+    color.blendingEnabled = YES;
+    color.sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
+    color.sourceAlphaBlendFactor = MTLBlendFactorOne;
+    color.destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+    color.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+    NSError *error = nil;
+    id<MTLRenderPipelineState> state = [r->device newRenderPipelineStateWithDescriptor:desc error:&error];
+    [desc release];
+    if (!state) NSLog(@"gpui-mbt Metal %@: %@", names[index], error);
+    return state;
+  }
+}
+
+// 只在回到同一个槽位、GPU 还没读完时等待。未变化的场景无需创建新帧。
+int32_t gpui_native_prepare(Renderer *r) {
+  Frame *frame = &r->frames[r->current];
+  if (frame->pending) {
+    if (frame->pending.status < MTLCommandBufferStatusCompleted)
+      [frame->pending waitUntilCompleted];
+    BOOL failed = frame->pending.status == MTLCommandBufferStatusError;
+    if (failed) NSLog(@"gpui-mbt Metal: %@", frame->pending.error);
+    [frame->pending release];
+    frame->pending = nil;
+    if (failed) return 0;
+  }
+  memset(frame->sizes, 0, sizeof(frame->sizes));
+  return 1;
+}
+
+int32_t gpui_native_instances(Renderer *r, int32_t binding, const float *data, int32_t count) {
+  int index = binding - 1;
+  if (!r->pipelines[index]) {
+    r->pipelines[index] = pipeline(r, index);
+    if (!r->pipelines[index]) return 0;
+  }
+  if (binding == 5 && !r->sampler) {
+    MTLSamplerDescriptor *desc = [[MTLSamplerDescriptor alloc] init];
+    desc.minFilter = desc.magFilter = MTLSamplerMinMagFilterLinear;
+    desc.mipFilter = MTLSamplerMipFilterLinear;
+    r->sampler = [r->device newSamplerStateWithDescriptor:desc];
+    [desc release];
+    if (!r->sampler) return 0;
+  }
+  Frame *frame = &r->frames[r->current];
+  NSUInteger length = sizeof(float) * count;
+  id<MTLBuffer> buffer = frame->data[index];
+  if (buffer.length < length) {
+    NSUInteger capacity = MAX(length, 2 * buffer.length);
+    buffer = [r->device newBufferWithLength:capacity options:MTLResourceStorageModeShared];
+    if (!buffer) return 0;
+    [frame->data[index] release];
+    frame->data[index] = buffer;
+  }
+  memcpy(buffer.contents, data, length);
+  frame->sizes[index] = (uint32_t)length;
+  return 1;
+}
+
+// 变动时新建纹理，不能向上一帧 GPU 仍在采样的纹理写入。
+id<MTLTexture> gpui_native_texture(Renderer *r, int32_t w, int32_t h, int32_t channels, int32_t levels) {
+  if (w <= 0 || h <= 0 || levels <= 0 || levels > 32 - __builtin_clz((unsigned)MAX(w, h))) return nil;
+  @autoreleasepool {
+    MTLPixelFormat format = channels == 1 ? MTLPixelFormatR8Unorm : MTLPixelFormatRGBA8Unorm;
+    MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format
+        width:w height:h mipmapped:levels > 1];
+    desc.mipmapLevelCount = levels;
+    desc.usage = MTLTextureUsageShaderRead;
+    return [r->device newTextureWithDescriptor:desc];
+  }
+}
+
+int32_t gpui_native_write(Renderer *r, id<MTLTexture> texture, int32_t level, moonbit_bytes_t data) {
+  (void)r;
+  NSUInteger w = MAX(1UL, texture.width >> level);
+  NSUInteger h = MAX(1UL, texture.height >> level);
+  NSUInteger stride = w * (texture.pixelFormat == MTLPixelFormatR8Unorm ? 1 : 4);
+  if (Moonbit_array_length(data) != h * stride) return 0;
+  [texture replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:level withBytes:data bytesPerRow:stride];
+  return 1;
+}
+
+void gpui_native_drop_texture(id<MTLTexture> texture) { [texture release]; }
+
+int32_t gpui_native_begin(Renderer *r, float red, float green, float blue, float alpha) {
+  r->pool = [[NSAutoreleasePool alloc] init];
+  r->drawable = [r->layer nextDrawable];
+  id<MTLTexture> target = r->layer ? r->drawable.texture : r->offscreen;
+  if (!target) {
+    [r->pool drain];
+    return 0;
+  }
+  MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+  pass.colorAttachments[0].texture = target;
+  pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+  pass.colorAttachments[0].clearColor = MTLClearColorMake(red, green, blue, alpha);
+  pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+  Frame *frame = &r->frames[r->current];
+  id<MTLCommandBuffer> commands = [r->queue commandBuffer];
+  r->encoder = [commands renderCommandEncoderWithDescriptor:pass];
+  if (!r->encoder) {
+    [r->pool drain];
+    return 0;
+  }
+  frame->pending = [commands retain];
+  float viewport[4] = {target.width, target.height, 0, 0};
+  [r->encoder setVertexBytes:viewport length:sizeof(viewport) atIndex:0];
+  [r->encoder setVertexBytes:frame->sizes length:sizeof(frame->sizes) atIndex:2];
+  [r->encoder setFragmentBytes:frame->sizes length:sizeof(frame->sizes) atIndex:2];
+  if (r->sampler) [r->encoder setFragmentSamplerState:r->sampler atIndex:0];
+  return 1;
+}
+
+void gpui_native_draw(Renderer *r, int32_t binding, id<MTLTexture> texture, int32_t start, int32_t count) {
+  int index = binding - 1;
+  id<MTLBuffer> data = r->frames[r->current].data[index];
+  [r->encoder setRenderPipelineState:r->pipelines[index]];
+  [r->encoder setVertexBuffer:data offset:0 atIndex:1];
+  [r->encoder setFragmentBuffer:data offset:0 atIndex:1];
+  if (texture) [r->encoder setFragmentTexture:texture atIndex:0];
+  [r->encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4
+              instanceCount:count baseInstance:start];
+}
+
+uint32_t gpui_native_end(Renderer *r) {
+  [r->encoder endEncoding];
+  id<MTLCommandBuffer> commands = r->frames[r->current].pending;
+  if (r->drawable) [commands presentDrawable:r->drawable];
+  [commands commit];
+  r->current = (r->current + 1) % kFrames;
+  r->encoder = nil;
+  r->drawable = nil;
+  [r->pool drain];
+  r->pool = nil;
+  return 0;
+}
+
+moonbit_bytes_t gpui_native_read(Renderer *r) {
+  id<MTLCommandBuffer> commands = r->frames[(r->current + kFrames - 1) % kFrames].pending;
+  [commands waitUntilCompleted];
+  if (commands.status != MTLCommandBufferStatusCompleted) return moonbit_empty_int8_array;
+  id<MTLTexture> target = r->offscreen;
+  NSUInteger stride = target.width * 4;
+  if (stride * target.height > INT32_MAX) return moonbit_empty_int8_array;
+  moonbit_bytes_t pixels = moonbit_make_bytes_raw((int32_t)(stride * target.height));
+  [target getBytes:pixels bytesPerRow:stride fromRegion:MTLRegionMake2D(0, 0, target.width, target.height) mipmapLevel:0];
+  return pixels;
+}
+#endif

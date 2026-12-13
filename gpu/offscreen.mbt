@@ -46,9 +46,10 @@ pub fn render_offscreen(
     ),
   )
   defer readback.release()
+  renderer.upload(scene, atlas)
   let encoder = device.create_command_encoder()
   defer encoder.release()
-  renderer.encode(encoder, view, scene, atlas, background)
+  renderer.encode(encoder, view, scene, background)
   encoder.copy_texture_to_buffer_rgba8(texture, readback, width, height)
   let commands = encoder.finish()
   defer commands.release()

@@ -62,10 +62,10 @@ fn[C] ChicleTree::push_node(
   context : C?,
 ) -> NodeId {
   let id = self.nodes.length()
-  self.nodes.append([NodeData::new(style, context)])
-  self.children.append([children])
-  self.parents.append([None])
-  self.node_context_data.append([context])
+  self.nodes.push(NodeData::new(style, context))
+  self.children.push(children)
+  self.parents.push(None)
+  self.node_context_data.push(context)
   id
 }
 

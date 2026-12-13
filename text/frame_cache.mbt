@@ -30,9 +30,11 @@ fn[K : Hash + Eq, V] FrameCache::get_or_insert(
 }
 
 ///|
-fn[K : Hash + Eq, V] FrameCache::finish_frame(self : FrameCache[K, V]) -> Unit {
+fn[K, V] FrameCache::finish_frame(self : FrameCache[K, V]) -> Unit {
+  let spare = self.previous
+  spare.clear()
   self.previous = self.current
-  self.current = @hashmap.HashMap([])
+  self.current = spare
 }
 
 ///|

@@ -168,7 +168,8 @@ fn PermissionMode::color(self : PermissionMode) -> @scene.Rgba {
 /// macOS 上 `/tmp`、`/var`、`/etc` 是指向 `/private` 下的符号链接：agent 报的是
 /// 解析过的路径（`/private/tmp/…`），项目目录却可能是用户给的 `/tmp/…`。去掉
 /// 这层 `/private`，两种写法才比得上。
-fn without_private(path : String) -> String {
+fn comparison_path(path : String) -> String {
+  guard @host.MACOS else { return @host.slashes(path) }
   for prefix in ["/private/tmp", "/private/var", "/private/etc"] {
     if path == prefix || path.has_prefix(prefix + "/") {
       return path.clamped_view(start="/private".length()).to_owned()
@@ -181,10 +182,16 @@ fn without_private(path : String) -> String {
 /// `path` 在目录 `dir` 里面（含 `dir` 本身）。带 `..` 的路径一律不算，免得
 /// 绕出去。
 fn path_inside(path : String, dir : String) -> Bool {
+  let path = comparison_path(path)
   guard !path.contains("/../") && !path.has_suffix("/..") else { return false }
-  let path = without_private(path)
-  let dir = without_private(dir.trim_end(chars="/").to_owned())
-  path == dir || path.has_prefix(dir + "/")
+  let dir = comparison_path(dir)
+  guard !dir.is_empty() && !path.is_empty() else { return false }
+  let prefix = dir.trim_end(chars="/").to_owned()
+  if path == prefix {
+    // C: 指向该盘的当前目录，不等于盘符根目录 C:/。
+    return !@host.drive_rooted(dir) || prefix.length() > 2
+  }
+  path.has_prefix(prefix + "/")
 }
 
 ///|

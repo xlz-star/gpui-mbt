@@ -160,13 +160,8 @@ fn Workspace::open_file(
   line? : Int32,
 ) -> Unit {
   let cwd = self.threads[self.active].chat.read(cx.app()).cwd
-  let full = if path.has_prefix("/") { path } else { "\{cwd}/\{path}" }
-  let prefix = cwd.trim_end(chars="/").to_owned() + "/"
-  let rel = if full.has_prefix(prefix) {
-    full.clamped_view(start=prefix.length()).to_owned()
-  } else {
-    full
-  }
+  let full = @host.absolute_path(cwd, path)
+  let rel = display_path(cwd, full)
   let content = load_file_content(full, basename(full))
   let markdown = match content {
     Lines(lines, _) if is_markdown_name(full.to_lower()) => {
@@ -215,6 +210,7 @@ fn file_line(
 fn dirname(path : String) -> String {
   match path.rev_find("/") {
     Some(0) => "/"
+    Some(2) if @host.drive_rooted(path) => path.clamped_view(end=3).to_owned()
     Some(i) => path.clamped_view(end=i).to_owned()
     None => "."
   }
@@ -273,8 +269,7 @@ fn file_page_view(view : FileView, cx : @ui.Context[Workspace]) -> @ui.Div {
     .size(24.0)
     .on_click(
       cx.listener((_, _, _, _) => {
-        (@process.spawn("/usr/bin/open", [path]) catch { _ => return })
-        |> ignore
+        (@process.spawn(@host.opener(), [path]) catch { _ => return }) |> ignore
       }),
     ),
   )

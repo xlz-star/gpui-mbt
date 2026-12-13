@@ -1,7 +1,8 @@
 // Div 的样式链式方法。命名沿用 GPUI / Tailwind，长度参数单位是逻辑像素。
 
 ///|
-/// 改样式后返回自身，便于链式调用。
+/// 改样式后返回自身，便于链式调用。样式方法自己直接改字段；这里留给
+/// `logical_style.mbt` 里按布局方向挑选字段的方法用。
 fn Div::update(self : Div, f : (Style) -> Unit) -> Div {
   f(self.style)
   self
@@ -11,282 +12,358 @@ fn Div::update(self : Div, f : (Style) -> Unit) -> Div {
 
 ///|
 pub fn Div::flex(self : Div) -> Div {
-  self.update(s => s.display = Flex)
+  let s = self.style
+  s.display = Flex
+  self
 }
 
 ///|
 /// 横向 flex（主轴为水平方向）。
 pub fn Div::flex_row(self : Div) -> Div {
-  self.update(s => {
-    s.display = Flex
-    s.flex_direction = Row
-  })
+  let s = self.style
+  s.display = Flex
+  s.flex_direction = Row
+  self
 }
 
 ///|
 /// 纵向 flex（主轴为垂直方向）。
 pub fn Div::flex_col(self : Div) -> Div {
-  self.update(s => {
-    s.display = Flex
-    s.flex_direction = Column
-  })
+  let s = self.style
+  s.display = Flex
+  s.flex_direction = Column
+  self
 }
 
 ///|
 pub fn Div::flex_wrap(self : Div) -> Div {
-  self.update(s => s.flex_wrap = true)
+  let s = self.style
+  s.flex_wrap = true
+  self
 }
 
 ///|
 /// 占满剩余空间：可增长、可收缩、基准尺寸为 0。
 pub fn Div::flex_1(self : Div) -> Div {
-  self.update(s => {
-    s.flex_grow = 1.0
-    s.flex_shrink = 1.0
-    s.flex_basis = Fraction(0.0)
-  })
+  let s = self.style
+  s.flex_grow = 1.0
+  s.flex_shrink = 1.0
+  s.flex_basis = Fraction(0.0)
+  self
 }
 
 ///|
 pub fn Div::flex_grow(self : Div) -> Div {
-  self.update(s => s.flex_grow = 1.0)
+  let s = self.style
+  s.flex_grow = 1.0
+  self
 }
 
 ///|
 /// 不随容器收缩。
 pub fn Div::flex_none(self : Div) -> Div {
-  self.update(s => {
-    s.flex_grow = 0.0
-    s.flex_shrink = 0.0
-  })
+  let s = self.style
+  s.flex_grow = 0.0
+  s.flex_shrink = 0.0
+  self
 }
 
 ///|
 /// 不参与布局，也不绘制。
 pub fn Div::hidden(self : Div) -> Div {
-  self.update(s => s.display = None)
+  let s = self.style
+  s.display = None
+  self
 }
 
 // ---- 对齐 ----
 
 ///|
 pub fn Div::items_start(self : Div) -> Div {
-  self.update(s => s.align_items = Some(Start))
+  let s = self.style
+  s.align_items = Some(Start)
+  self
 }
 
 ///|
 pub fn Div::items_center(self : Div) -> Div {
-  self.update(s => s.align_items = Some(Center))
+  let s = self.style
+  s.align_items = Some(Center)
+  self
 }
 
 ///|
 pub fn Div::items_end(self : Div) -> Div {
-  self.update(s => s.align_items = Some(End))
+  let s = self.style
+  s.align_items = Some(End)
+  self
 }
 
 ///|
 pub fn Div::items_stretch(self : Div) -> Div {
-  self.update(s => s.align_items = Some(Stretch))
+  let s = self.style
+  s.align_items = Some(Stretch)
+  self
 }
 
 ///|
 pub fn Div::self_center(self : Div) -> Div {
-  self.update(s => s.align_self = Some(Center))
+  let s = self.style
+  s.align_self = Some(Center)
+  self
 }
 
 ///|
 pub fn Div::justify_start(self : Div) -> Div {
-  self.update(s => s.justify_content = Some(Start))
+  let s = self.style
+  s.justify_content = Some(Start)
+  self
 }
 
 ///|
 pub fn Div::justify_center(self : Div) -> Div {
-  self.update(s => s.justify_content = Some(Center))
+  let s = self.style
+  s.justify_content = Some(Center)
+  self
 }
 
 ///|
 pub fn Div::justify_end(self : Div) -> Div {
-  self.update(s => s.justify_content = Some(End))
+  let s = self.style
+  s.justify_content = Some(End)
+  self
 }
 
 ///|
 pub fn Div::justify_between(self : Div) -> Div {
-  self.update(s => s.justify_content = Some(SpaceBetween))
+  let s = self.style
+  s.justify_content = Some(SpaceBetween)
+  self
 }
 
 ///|
 pub fn Div::justify_around(self : Div) -> Div {
-  self.update(s => s.justify_content = Some(SpaceAround))
+  let s = self.style
+  s.justify_content = Some(SpaceAround)
+  self
 }
 
 ///|
 /// 子元素之间的间距（两个方向）。
 pub fn Div::gap(self : Div, gap : Float) -> Div {
-  self.update(s => {
-    s.gap_x = gap
-    s.gap_y = gap
-  })
+  let s = self.style
+  s.gap_x = gap
+  s.gap_y = gap
+  self
 }
 
 ///|
 pub fn Div::gap_x(self : Div, gap : Float) -> Div {
-  self.update(s => s.gap_x = gap)
+  let s = self.style
+  s.gap_x = gap
+  self
 }
 
 ///|
 pub fn Div::gap_y(self : Div, gap : Float) -> Div {
-  self.update(s => s.gap_y = gap)
+  let s = self.style
+  s.gap_y = gap
+  self
 }
 
 // ---- 尺寸 ----
 
 ///|
 pub fn Div::w(self : Div, width : Float) -> Div {
-  self.update(s => s.width = Px(width))
+  let s = self.style
+  s.width = Px(width)
+  self
 }
 
 ///|
 pub fn Div::h(self : Div, height : Float) -> Div {
-  self.update(s => s.height = Px(height))
+  let s = self.style
+  s.height = Px(height)
+  self
 }
 
 ///|
 pub fn Div::size(self : Div, size : Float) -> Div {
-  self.update(s => {
-    s.width = Px(size)
-    s.height = Px(size)
-  })
+  let s = self.style
+  s.width = Px(size)
+  s.height = Px(size)
+  self
 }
 
 ///|
 pub fn Div::w_full(self : Div) -> Div {
-  self.update(s => s.width = Fraction(1.0))
+  let s = self.style
+  s.width = Fraction(1.0)
+  self
 }
 
 ///|
 pub fn Div::h_full(self : Div) -> Div {
-  self.update(s => s.height = Fraction(1.0))
+  let s = self.style
+  s.height = Fraction(1.0)
+  self
 }
 
 ///|
 /// 宽度取父元素宽度的 `fraction` 倍（与 GPUI 的 `w(relative(f))` 相同）。
 pub fn Div::w_relative(self : Div, fraction : Float) -> Div {
-  self.update(s => s.width = Fraction(fraction))
+  let s = self.style
+  s.width = Fraction(fraction)
+  self
 }
 
 ///|
 /// 高度取父元素高度的 `fraction` 倍。
 pub fn Div::h_relative(self : Div, fraction : Float) -> Div {
-  self.update(s => s.height = Fraction(fraction))
+  let s = self.style
+  s.height = Fraction(fraction)
+  self
 }
 
 ///|
 pub fn Div::size_full(self : Div) -> Div {
-  self.update(s => {
-    s.width = Fraction(1.0)
-    s.height = Fraction(1.0)
-  })
+  let s = self.style
+  s.width = Fraction(1.0)
+  s.height = Fraction(1.0)
+  self
 }
 
 ///|
 pub fn Div::min_w(self : Div, width : Float) -> Div {
-  self.update(s => s.min_width = Px(width))
+  let s = self.style
+  s.min_width = Px(width)
+  self
 }
 
 ///|
 pub fn Div::min_h(self : Div, height : Float) -> Div {
-  self.update(s => s.min_height = Px(height))
+  let s = self.style
+  s.min_height = Px(height)
+  self
 }
 
 ///|
 pub fn Div::max_w(self : Div, width : Float) -> Div {
-  self.update(s => s.max_width = Px(width))
+  let s = self.style
+  s.max_width = Px(width)
+  self
 }
 
 ///|
 pub fn Div::max_h(self : Div, height : Float) -> Div {
-  self.update(s => s.max_height = Px(height))
+  let s = self.style
+  s.max_height = Px(height)
+  self
 }
 
 // ---- 内边距 ----
 
 ///|
 pub fn Div::p(self : Div, padding : Float) -> Div {
-  self.update(s => s.padding = @scene.Edges::all(padding))
+  let s = self.style
+  s.padding = @scene.Edges::all(padding)
+  self
 }
 
 ///|
 pub fn Div::px(self : Div, padding : Float) -> Div {
-  self.update(s => s.padding = { ..s.padding, left: padding, right: padding, })
+  let s = self.style
+  s.padding = { ..s.padding, left: padding, right: padding, }
+  self
 }
 
 ///|
 pub fn Div::py(self : Div, padding : Float) -> Div {
-  self.update(s => s.padding = { ..s.padding, top: padding, bottom: padding, })
+  let s = self.style
+  s.padding = { ..s.padding, top: padding, bottom: padding, }
+  self
 }
 
 ///|
 pub fn Div::pt(self : Div, padding : Float) -> Div {
-  self.update(s => s.padding = { ..s.padding, top: padding, })
+  let s = self.style
+  s.padding = { ..s.padding, top: padding, }
+  self
 }
 
 ///|
 pub fn Div::pb(self : Div, padding : Float) -> Div {
-  self.update(s => s.padding = { ..s.padding, bottom: padding, })
+  let s = self.style
+  s.padding = { ..s.padding, bottom: padding, }
+  self
 }
 
 ///|
 pub fn Div::pl(self : Div, padding : Float) -> Div {
-  self.update(s => s.padding = { ..s.padding, left: padding, })
+  let s = self.style
+  s.padding = { ..s.padding, left: padding, }
+  self
 }
 
 ///|
 pub fn Div::pr(self : Div, padding : Float) -> Div {
-  self.update(s => s.padding = { ..s.padding, right: padding, })
+  let s = self.style
+  s.padding = { ..s.padding, right: padding, }
+  self
 }
 
 // ---- 外边距 ----
 
 ///|
 pub fn Div::m(self : Div, margin : Float) -> Div {
-  self.update(s => s.margin = Sides::all(Px(margin)))
+  let s = self.style
+  s.margin = Sides::all(Px(margin))
+  self
 }
 
 ///|
 pub fn Div::mx(self : Div, margin : Float) -> Div {
-  self.update(s => {
-    s.margin = { ..s.margin, left: Px(margin), right: Px(margin), }
-  })
+  let s = self.style
+  s.margin = { ..s.margin, left: Px(margin), right: Px(margin), }
+  self
 }
 
 ///|
 pub fn Div::my(self : Div, margin : Float) -> Div {
-  self.update(s => {
-    s.margin = { ..s.margin, top: Px(margin), bottom: Px(margin), }
-  })
+  let s = self.style
+  s.margin = { ..s.margin, top: Px(margin), bottom: Px(margin), }
+  self
 }
 
 ///|
 pub fn Div::mt(self : Div, margin : Float) -> Div {
-  self.update(s => s.margin = { ..s.margin, top: Px(margin), })
+  let s = self.style
+  s.margin = { ..s.margin, top: Px(margin), }
+  self
 }
 
 ///|
 pub fn Div::mb(self : Div, margin : Float) -> Div {
-  self.update(s => s.margin = { ..s.margin, bottom: Px(margin), })
+  let s = self.style
+  s.margin = { ..s.margin, bottom: Px(margin), }
+  self
 }
 
 ///|
 /// 左外边距自动：在 flex 行里把元素推到最右侧。
 pub fn Div::ml_auto(self : Div) -> Div {
-  self.update(s => s.margin = { ..s.margin, left: Auto, })
+  let s = self.style
+  s.margin = { ..s.margin, left: Auto, }
+  self
 }
 
 ///|
 /// 左右外边距自动：平分剩下的宽度。块级容器里的子元素靠它居中，`self_center` 只
 /// 对 flex 项起作用。
 pub fn Div::mx_auto(self : Div) -> Div {
-  self.update(s => s.margin = { ..s.margin, left: Auto, right: Auto, })
+  let s = self.style
+  s.margin = { ..s.margin, left: Auto, right: Auto, }
+  self
 }
 
 // ---- 定位 ----
@@ -294,67 +371,89 @@ pub fn Div::mx_auto(self : Div) -> Div {
 ///|
 /// 绝对定位：相对最近的父元素，用 `top` / `left` 等设置偏移。
 pub fn Div::absolute(self : Div) -> Div {
-  self.update(s => s.position = Absolute)
+  let s = self.style
+  s.position = Absolute
+  self
 }
 
 ///|
 pub fn Div::top(self : Div, offset : Float) -> Div {
-  self.update(s => s.inset = { ..s.inset, top: Px(offset), })
+  let s = self.style
+  s.inset = { ..s.inset, top: Px(offset), }
+  self
 }
 
 ///|
 pub fn Div::left(self : Div, offset : Float) -> Div {
-  self.update(s => s.inset = { ..s.inset, left: Px(offset), })
+  let s = self.style
+  s.inset = { ..s.inset, left: Px(offset), }
+  self
 }
 
 ///|
 pub fn Div::right(self : Div, offset : Float) -> Div {
-  self.update(s => s.inset = { ..s.inset, right: Px(offset), })
+  let s = self.style
+  s.inset = { ..s.inset, right: Px(offset), }
+  self
 }
 
 ///|
 /// 左边离父元素左边父元素宽度的 `fraction` 倍。
 pub fn Div::left_relative(self : Div, fraction : Float) -> Div {
-  self.update(s => s.inset = { ..s.inset, left: Fraction(fraction), })
+  let s = self.style
+  s.inset = { ..s.inset, left: Fraction(fraction), }
+  self
 }
 
 ///|
 /// 右边离父元素右边父元素宽度的 `fraction` 倍。
 pub fn Div::right_relative(self : Div, fraction : Float) -> Div {
-  self.update(s => s.inset = { ..s.inset, right: Fraction(fraction), })
+  let s = self.style
+  s.inset = { ..s.inset, right: Fraction(fraction), }
+  self
 }
 
 ///|
 pub fn Div::bottom(self : Div, offset : Float) -> Div {
-  self.update(s => s.inset = { ..s.inset, bottom: Px(offset), })
+  let s = self.style
+  s.inset = { ..s.inset, bottom: Px(offset), }
+  self
 }
 
 ///|
 /// 底边贴着父元素的顶边（`bottom: 100%`），配合 `absolute()` 把弹出层放在父
 /// 元素上方。
 pub fn Div::bottom_full(self : Div) -> Div {
-  self.update(s => s.inset = { ..s.inset, bottom: Fraction(1.0), })
+  let s = self.style
+  s.inset = { ..s.inset, bottom: Fraction(1.0), }
+  self
 }
 
 ///|
 /// 顶边贴着父元素的底边（`top: 100%`），配合 `absolute()` 把弹出层放在父元素
 /// 下方。
 pub fn Div::top_full(self : Div) -> Div {
-  self.update(s => s.inset = { ..s.inset, top: Fraction(1.0), })
+  let s = self.style
+  s.inset = { ..s.inset, top: Fraction(1.0), }
+  self
 }
 
 // ---- 外观 ----
 
 ///|
 pub fn[B : @scene.IntoBackground] Div::bg(self : Div, color : B) -> Div {
-  self.update(s => s.background = Some(color.into_background()))
+  let s = self.style
+  s.background = Some(color.into_background())
+  self
 }
 
 ///|
 /// 整个元素（含阴影和子元素）的不透明度，0 到 1，嵌套时相乘。只影响绘制，
 /// 布局和鼠标命中不变。
 pub fn Div::opacity(self : Div, opacity : Float) -> Div {
-  self.update(s => s.opacity = opacity)
+  let s = self.style
+  s.opacity = opacity
+  self
 }
 
 ///|
@@ -385,57 +484,76 @@ pub fn Div::rotate(self : Div, radians : Float) -> Div {
 ///|
 /// 追加任意仿射变换（以元素中心为原点），见 `Div::translate`。
 pub fn Div::transform(self : Div, transform : @scene.Transform) -> Div {
-  self.update(s => s.transform = transform.then(s.transform))
+  let s = self.style
+  s.transform = transform.then(s.transform)
+  self
 }
 
 ///|
 /// 按 `MotionTransform` 平移、旋转、缩放（以元素中心为原点），不透明度乘上
 /// 它的 `opacity`。配合 `Window::transition` 或 `Window::spring` 做组合动画。
 pub fn Div::motion_transform(self : Div, motion : MotionTransform) -> Div {
-  self
-  .transform(motion.to_transform())
-  .update(s => s.opacity = s.opacity * motion.opacity)
+  let moved = self.transform(motion.to_transform())
+  let s = moved.style
+  s.opacity = s.opacity * motion.opacity
+  moved
 }
 
 ///|
 /// 四边边框宽度；颜色用 `border_color` 设置。
 pub fn Div::border(self : Div, width : Float) -> Div {
-  self.update(s => s.border_widths = @scene.Edges::all(width))
+  let s = self.style
+  s.border_widths = @scene.Edges::all(width)
+  self
 }
 
 ///|
 pub fn Div::border_t(self : Div, width : Float) -> Div {
-  self.update(s => s.border_widths = { ..s.border_widths, top: width, })
+  let s = self.style
+  s.border_widths = { ..s.border_widths, top: width, }
+  self
 }
 
 ///|
 pub fn Div::border_b(self : Div, width : Float) -> Div {
-  self.update(s => s.border_widths = { ..s.border_widths, bottom: width, })
+  let s = self.style
+  s.border_widths = { ..s.border_widths, bottom: width, }
+  self
 }
 
 ///|
 pub fn Div::border_r(self : Div, width : Float) -> Div {
-  self.update(s => s.border_widths = { ..s.border_widths, right: width, })
+  let s = self.style
+  s.border_widths = { ..s.border_widths, right: width, }
+  self
 }
 
 ///|
 pub fn Div::border_l(self : Div, width : Float) -> Div {
-  self.update(s => s.border_widths = { ..s.border_widths, left: width, })
+  let s = self.style
+  s.border_widths = { ..s.border_widths, left: width, }
+  self
 }
 
 ///|
 pub fn Div::border_color(self : Div, color : @scene.Rgba) -> Div {
-  self.update(s => s.border_color = color)
+  let s = self.style
+  s.border_color = color
+  self
 }
 
 ///|
 pub fn Div::rounded(self : Div, radius : Float) -> Div {
-  self.update(s => s.corner_radii = @scene.Corners::all(radius))
+  let s = self.style
+  s.corner_radii = @scene.Corners::all(radius)
+  self
 }
 
 ///|
 pub fn Div::corner_radii(self : Div, radii : @scene.Corners) -> Div {
-  self.update(s => s.corner_radii = radii)
+  let s = self.style
+  s.corner_radii = radii
+  self
 }
 
 ///|
@@ -448,9 +566,9 @@ pub fn Div::shadow(
   blur~ : Float = 0.0,
   spread~ : Float = 0.0,
 ) -> Div {
-  self.update(s => {
-    s.box_shadows.push({ color, offset_x, offset_y, blur, spread, })
-  })
+  let s = self.style
+  s.box_shadows.push({ color, offset_x, offset_y, blur, spread, })
+  self
 }
 
 ///|
@@ -473,10 +591,10 @@ pub fn Div::shadow_lg(self : Div) -> Div {
 ///|
 /// 裁剪超出边框的子元素（矩形裁剪，不跟随圆角）。
 pub fn Div::overflow_hidden(self : Div) -> Div {
-  self.update(s => {
-    s.overflow_x = Hidden
-    s.overflow_y = Hidden
-  })
+  let s = self.style
+  s.overflow_x = Hidden
+  s.overflow_y = Hidden
+  self
 }
 
 ///|
@@ -484,12 +602,12 @@ pub fn Div::overflow_hidden(self : Div) -> Div {
 /// 继承，与 GPUI 的 `truncate` 相同：不换行加省略号），同时裁剪超出边框的
 /// 内容。在横排的 flex 容器里要能缩窄时配合 `min_w(0.0)`。
 pub fn Div::truncate(self : Div) -> Div {
-  self.update(s => {
-    s.text.nowrap = Some(true)
-    s.text.ellipsis = Some(true)
-    s.overflow_x = Hidden
-    s.overflow_y = Hidden
-  })
+  let s = self.style
+  s.text.nowrap = Some(true)
+  s.text.ellipsis = Some(true)
+  s.overflow_x = Hidden
+  s.overflow_y = Hidden
+  self
 }
 
 ///|
@@ -497,54 +615,68 @@ pub fn Div::truncate(self : Div) -> Div {
 /// 宽度，超出元素的部分要靠 `overflow_hidden` 裁剪，或配合 `text_ellipsis`
 /// 截短。与 GPUI 的 `whitespace_nowrap` 相同。
 pub fn Div::whitespace_nowrap(self : Div) -> Div {
-  self.update(s => s.text.nowrap = Some(true))
+  let s = self.style
+  s.text.nowrap = Some(true)
+  self
 }
 
 ///|
 /// 文字按元素宽度自动换行（默认）；用来取消祖先的 `whitespace_nowrap`。
 pub fn Div::whitespace_normal(self : Div) -> Div {
-  self.update(s => s.text.nowrap = Some(false))
+  let s = self.style
+  s.text.nowrap = Some(false)
+  self
 }
 
 ///|
 /// 文字超出宽度时截短并在末尾加省略号（由子孙继承，与 GPUI 的
 /// `text_ellipsis` 相同）；不加这一项时，不换行的文字超出部分只被裁剪。
 pub fn Div::text_ellipsis(self : Div) -> Div {
-  self.update(s => s.text.ellipsis = Some(true))
+  let s = self.style
+  s.text.ellipsis = Some(true)
+  self
 }
 
 ///|
 /// 文字超出宽度时只裁剪、不加省略号（默认）；用来取消祖先的 `text_ellipsis`。
 pub fn Div::text_clip(self : Div) -> Div {
-  self.update(s => s.text.ellipsis = Some(false))
+  let s = self.style
+  s.text.ellipsis = Some(false)
+  self
 }
 
 ///|
 /// 文字每一行靠左（默认，由子孙继承）。
 pub fn Div::text_left(self : Div) -> Div {
-  self.update(s => s.text.align = Some(Left))
+  let s = self.style
+  s.text.align = Some(Left)
+  self
 }
 
 ///|
 /// 文字每一行在文字元素的宽度里居中（由子孙继承）。
 pub fn Div::text_center(self : Div) -> Div {
-  self.update(s => s.text.align = Some(Center))
+  let s = self.style
+  s.text.align = Some(Center)
+  self
 }
 
 ///|
 /// 文字每一行靠右（由子孙继承）。
 pub fn Div::text_right(self : Div) -> Div {
-  self.update(s => s.text.align = Some(Right))
+  let s = self.style
+  s.text.align = Some(Right)
+  self
 }
 
 ///|
 /// 纵向可滚动：内容不撑大元素，超出部分裁剪，滚动位置由 `handle` 控制。
 pub fn Div::overflow_y_scroll(self : Div, handle : ScrollHandle) -> Div {
   self.scroll = Some(handle)
-  self.update(s => {
-    s.overflow_x = Hidden
-    s.overflow_y = Scroll
-  })
+  let s = self.style
+  s.overflow_x = Hidden
+  s.overflow_y = Scroll
+  self
 }
 
 ///|
@@ -552,20 +684,20 @@ pub fn Div::overflow_y_scroll(self : Div, handle : ScrollHandle) -> Div {
 /// 竖着的滚轮不拨动它（交给外层），只有横向的滚轮分量（`delta_x`）才滚。
 pub fn Div::overflow_x_scroll(self : Div, handle : ScrollHandle) -> Div {
   self.scroll = Some(handle)
-  self.update(s => {
-    s.overflow_x = Scroll
-    s.overflow_y = Hidden
-  })
+  let s = self.style
+  s.overflow_x = Scroll
+  s.overflow_y = Hidden
+  self
 }
 
 ///|
 /// 横纵两个方向都可滚动，滚动位置由 `handle` 控制。
 pub fn Div::overflow_scroll(self : Div, handle : ScrollHandle) -> Div {
   self.scroll = Some(handle)
-  self.update(s => {
-    s.overflow_x = Scroll
-    s.overflow_y = Scroll
-  })
+  let s = self.style
+  s.overflow_x = Scroll
+  s.overflow_y = Scroll
+  self
 }
 
 ///|
@@ -580,44 +712,60 @@ pub fn Div::hide_scrollbars(self : Div) -> Div {
 
 ///|
 pub fn Div::text_color(self : Div, color : @scene.Rgba) -> Div {
-  self.update(s => s.text.color = Some(color))
+  let s = self.style
+  s.text.color = Some(color)
+  self
 }
 
 ///|
 pub fn Div::text_size(self : Div, size : Float) -> Div {
-  self.update(s => s.text.font_size = Some(size))
+  let s = self.style
+  s.text.font_size = Some(size)
+  self
 }
 
 ///|
 pub fn Div::line_height(self : Div, height : Float) -> Div {
-  self.update(s => s.text.line_height = Some(height))
+  let s = self.style
+  s.text.line_height = Some(height)
+  self
 }
 
 ///|
 /// 字重：400 常规，600 半粗，700 粗体。
 pub fn Div::font_weight(self : Div, weight : Int32) -> Div {
-  self.update(s => s.text.weight = Some(weight))
+  let s = self.style
+  s.text.weight = Some(weight)
+  self
 }
 
 ///|
 pub fn Div::font_family(self : Div, family : String) -> Div {
-  self.update(s => s.text.family = Some(family))
+  let s = self.style
+  s.text.family = Some(family)
+  self
 }
 
 ///|
 /// 斜体（由子孙元素继承）。
 pub fn Div::italic(self : Div) -> Div {
-  self.update(s => s.text.italic = Some(true))
+  let s = self.style
+  s.text.italic = Some(true)
+  self
 }
 
 ///|
 /// 下划线（由子孙元素继承）。
 pub fn Div::underline(self : Div) -> Div {
-  self.update(s => s.text.underline = Some(true))
+  let s = self.style
+  s.text.underline = Some(true)
+  self
 }
 
 ///|
 /// 删除线（由子孙元素继承）。
 pub fn Div::line_through(self : Div) -> Div {
-  self.update(s => s.text.strikethrough = Some(true))
+  let s = self.style
+  s.text.strikethrough = Some(true)
+  self
 }

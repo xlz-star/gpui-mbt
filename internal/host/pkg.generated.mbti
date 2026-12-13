@@ -1,0 +1,23 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "xlz-star/gpui-mbt/internal/host"
+
+// Values
+pub const MACOS : Bool = true
+
+pub const WINDOWS : Bool = false
+
+pub fn absolute_path(String, String) -> String
+
+pub fn drive_rooted(StringView) -> Bool
+
+pub fn opener() -> String
+
+pub fn slashes(String) -> String
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

@@ -38,17 +38,6 @@ fn sort_monospace_infos_for_test(
 }
 
 ///|
-fn token_for_test(ch : Char, offset : Int32) -> @moon_swash.Token {
-  Token(
-    ch,
-    offset.reinterpret_as_uint(),
-    utf16_len_of_char(ch).reinterpret_as_uint(),
-    @moon_swash.CharInfo::from_char(ch),
-    0U,
-  )
-}
-
-///|
 test "monospace fallback primary-default rank has top priority" {
   let infos : Array[(Int32, Bool, Int32, Int32, Int32)] = [
     (10, false, 0, 0, 400),
@@ -80,16 +69,14 @@ test "monospace fallback ranks lower non-matches when weight diff ties" {
 }
 
 ///|
-test "collect_run_fallback_scripts keeps first-seen unique script order" {
-  let tokens = [
-    token_for_test('a', 0),
-    token_for_test(' ', 1),
-    token_for_test('\u{0628}', 2),
-    token_for_test('\u{4F60}', 3),
-    token_for_test('\u{0628}', 4),
-    token_for_test('\u{3042}', 5),
-  ]
-  let scripts = collect_run_fallback_scripts(tokens)
+test "fallback scripts keep first-seen unique script order" {
+  let scripts = []
+  for ch in "a ب你بあ" {
+    add_fallback_script(
+      scripts,
+      @moon_swash.CharInfo::from_char(ch).properties().script(),
+    )
+  }
   let ok = scripts.length() == 3 &&
     script_eq(scripts[0], Arabic) &&
     script_eq(scripts[1], Han) &&
@@ -98,13 +85,12 @@ test "collect_run_fallback_scripts keeps first-seen unique script order" {
 }
 
 ///|
-test "collect_run_fallback_scripts ignores latin/common/inherited/unknown" {
-  let tokens = [
-    token_for_test('a', 0),
-    token_for_test('1', 1),
-    token_for_test(' ', 2),
-  ]
-  inspect(collect_run_fallback_scripts(tokens).length(), content="0")
+test "fallback scripts ignore latin/common/inherited/unknown" {
+  let scripts : Array[@moon_swash.Script] = []
+  for script in [@moon_swash.Script::Latin, Common, Inherited, Unknown] {
+    add_fallback_script(scripts, script)
+  }
+  assert_true(scripts.is_empty())
 }
 
 ///|
@@ -241,11 +227,12 @@ test "shape variation settings clamp weight to variable axis range" {
   let fs = FontSystem::new().load_font_data(
     mk_min_variable_font_cmap4_single(b'\x00', b'\x41'),
   )
-  let font = fs.get_font(0).unwrap()
+  let entry = fs.get_font_entry(0).unwrap()
+  let font = entry.font()
   let attrs_hi = Attrs::new().weight(Weight::new(950))
   let attrs_lo = Attrs::new().weight(Weight::new(50))
-  let vars_hi = shape_variation_settings_for_font(font, attrs_hi)
-  let vars_lo = shape_variation_settings_for_font(font, attrs_lo)
+  let vars_hi = shape_variation_settings_for_font(entry, attrs_hi)
+  let vars_lo = shape_variation_settings_for_font(entry, attrs_lo)
   inspect(vars_hi.length(), content="1")
   inspect(vars_lo.length(), content="1")
   let axis = font.variations().find_by_tag(0x77676874U).unwrap()
@@ -260,7 +247,7 @@ test "shape variation settings are empty for non-variable fonts" {
   let fs = FontSystem::new().load_font_data(
     mk_min_font_cmap4_single(b'\x00', b'\x41'),
   )
-  let font = fs.get_font(0).unwrap()
+  let entry = fs.get_font_entry(0).unwrap()
   let attrs = Attrs::new().weight(Weight::bold())
-  inspect(shape_variation_settings_for_font(font, attrs).length(), content="0")
+  inspect(shape_variation_settings_for_font(entry, attrs).length(), content="0")
 }

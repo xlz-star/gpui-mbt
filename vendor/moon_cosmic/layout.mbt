@@ -140,6 +140,7 @@ pub(all) enum EllipsizeHeightLimit {
 
 ///|
 /// A laid out glyph in physical/pixel coordinates, ready for rasterization.
+#valtype
 pub struct PhysicalGlyph {
   cache_key : CacheKey
   x : Int32
@@ -156,15 +157,17 @@ pub fn LayoutGlyph::physical(
   let y_off = self.font_size * self.y_offset
   let pos_x = (self.x + x_off) * scale + offset.0
   // Hinting in Y axis (match upstream idea): truncate to integral.
-  let pos_y = truncf((self.y - y_off) * scale + offset.1)
-  let (cache_key, x, y) = CacheKey::new(
+  let y = ((self.y - y_off) * scale + offset.1).to_int()
+  let (x, x_bin) = SubpixelBin::new(pos_x)
+  let cache_key = glyph_cache_key(
     self.font_id,
     self.glyph_id,
     self.font_size * scale,
-    (pos_x, pos_y),
+    x_bin,
+    Zero,
     self.font_weight,
     self.cache_key_flags,
-    optical_size=self.optical_size,
+    self.optical_size,
   )
   { cache_key, x, y, }
 }
@@ -331,26 +334,19 @@ fn build_layout_line_from_shape(
   default_font_size : Float,
   cell_w : Float,
 ) -> LayoutLine {
-  let glyphs : Array[LayoutGlyph] = []
+  let glyphs : Array[LayoutGlyph] = Array(capacity=glyph_end - glyph_start)
   let decorations : Array[DecorationSpan] = []
   // Compute the source text span for this visual line from glyph coverage.
   let mut text_start = shape.glyphs[glyph_start].start
   let mut text_end = shape.glyphs[glyph_start].end
-  for i in glyph_start..<glyph_end {
-    let g = shape.glyphs[i]
-    if g.start < text_start {
-      text_start = g.start
-    }
-    if g.end > text_end {
-      text_end = g.end
-    }
-  }
   let mut x = 0.0F
   let mut max_line_height : Float? = None
   let mut max_ascent = 0.0F
   let mut max_descent = 0.0F
   for i in glyph_start..<glyph_end {
     let g = shape.glyphs[i]
+    text_start = text_start.min(g.start)
+    text_end = text_end.max(g.end)
     let glyph_font_size = match g.metrics_opt {
       None => default_font_size
       Some(m) => m.font_size

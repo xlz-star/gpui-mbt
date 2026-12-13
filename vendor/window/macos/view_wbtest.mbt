@@ -107,6 +107,7 @@ test "clear_marked_text_resets_queryable_ime_state" {
 
 ///|
 test "disable_ime_clears_marked_text_query_state" {
+  guard @host.MACOS else { return }
   reset_view_state_for_test()
 
   let raw_id = 31
@@ -126,6 +127,7 @@ test "disable_ime_clears_marked_text_query_state" {
 
 ///|
 test "pending_key_snapshot_forwards_pressed_keyboard_input" {
+  guard @host.MACOS else { return }
   reset_view_state_for_test()
 
   let raw_id = 41

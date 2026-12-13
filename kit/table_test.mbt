@@ -1598,7 +1598,7 @@ test "条纹：行数不够时补的空行不让表格滚动，也就不会每�
 
 ///|
 /// 窗口里纵坐标在 [`y0`, `y1`)、横坐标在 [`x0`, `x1`) 内的字形的 (最左, 最右)，
-/// 没有字形时为 `None`。字形按中心点算在不在范围里。
+/// 没有字形时为 `None`。按裁剪后可见部分的中心点判断归属，避免把滚动列算进固定列。
 fn table_glyph_span(
   window : @ui.Window,
   y0 : Float,
@@ -1610,11 +1610,15 @@ fn table_glyph_span(
   let mut right : Float = -1000000.0
   let mut found = false
   for s in window.scene().sprites() {
-    let mid_y = s.bounds.y + s.bounds.height / 2.0
-    let mid_x = s.bounds.x + s.bounds.width / 2.0
+    let visible = s.bounds.intersect(s.content_mask.bounds)
+    if visible.is_empty() {
+      continue
+    }
+    let mid_y = visible.y + visible.height / 2.0
+    let mid_x = visible.x + visible.width / 2.0
     if mid_y >= y0 && mid_y < y1 && mid_x >= x0 && mid_x < x1 {
-      left = left.min(s.bounds.x)
-      right = right.max(s.bounds.x + s.bounds.width)
+      left = left.min(visible.x)
+      right = right.max(visible.right())
       found = true
     }
   }
@@ -1868,7 +1872,12 @@ impl @ui.Render for TableCountingPage with fn render(self, _window, _cx) {
       places: self.places,
     }),
   )
-  .child(@ui.div().w(352.0).h(200.0).child(@kit.DataTable::new(self.state)))
+  .child(
+    @ui.div()
+    .w(352.0)
+    .h(200.0)
+    .child(@kit.DataTable::new(self.state).scroll_bounce(true)),
+  )
   .into_any()
 }
 

@@ -589,6 +589,18 @@ fn[C] fx_layout_absolute_and_hidden_children(
   let tree = view.tree
   let dir = constants.dir
   let children = tree.children[node_id]
+  // 没有隐藏的、绝对定位的子节点（多数容器）就没有要排的，下面的区域、尺寸都不用算
+  let mut has_hidden_or_absolute = false
+  for child in children {
+    let child_style = tree.nodes[child].style
+    if child_style.display is DisplayNone || child_style.position is PosAbsolute {
+      has_hidden_or_absolute = true
+      break
+    }
+  }
+  if !has_hidden_or_absolute {
+    return
+  }
 
   // 隐藏的子节点：布局全是 0，子树也一起隐藏
   let max_content = Size(
@@ -620,12 +632,12 @@ fn[C] fx_layout_absolute_and_hidden_children(
   // 静态位置的区域是容器的内容盒
   let main_area = Line(
     start=fx_rect_main_start(constants.content_box_inset, dir),
-    end=fx_size_main(constants.container_size, dir) -
+    end=constants.container_main(dir) -
       fx_rect_main_end(constants.content_box_inset, dir),
   )
   let cross_area = Line(
     start=fx_rect_cross_start(constants.content_box_inset, dir),
-    end=fx_size_cross(constants.container_size, dir) -
+    end=constants.container_cross(dir) -
       fx_rect_cross_end(constants.content_box_inset, dir),
   )
   // 解析 `inset` 的那一块：边框盒去掉边框和滚动条槽
@@ -638,8 +650,8 @@ fn[C] fx_layout_absolute_and_hidden_children(
     ),
   )
   let area_size = Size(
-    width=constants.container_size.width - inset.width,
-    height=constants.container_size.height - inset.height,
+    width=constants.container_w - inset.width,
+    height=constants.container_h - inset.height,
   )
   let area_offset = Point(x=constants.border.left, y=constants.border.top)
   let container_overflow = tree.nodes[node_id].style.overflow

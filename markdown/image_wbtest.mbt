@@ -11,6 +11,22 @@ test "本地图片路径：绝对路径、file://、相对基准目录；别的�
   assert_eq(local_image_path("https://e.com/a.png", base), None)
   assert_eq(local_image_path("data:image/png;base64,AAAA", base), None)
   assert_eq(local_image_path("//cdn.example.com/a.png", base), None)
+  if @host.WINDOWS {
+    assert_eq(
+      local_image_path("file:///D:/a%20b.png", base),
+      Some("D:/a b.png"),
+    )
+    assert_eq(
+      local_image_path("C:\\图片\\a.png", base),
+      Some("C:/图片/a.png"),
+    )
+    assert_eq(
+      local_image_path("../../x.png", Some("C:\\docs")),
+      Some("C:/x.png"),
+    )
+    assert_eq(local_image_path("file://remote/share/img.png", base), None)
+    assert_eq(local_image_path("\\\\remote\\share\\img.png", base), None)
+  }
   assert_eq(
     local_image_path("file:///tmp/a%20b.png", None),
     Some("/tmp/a b.png"),

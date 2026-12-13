@@ -24,7 +24,7 @@ pub fn[C] ChicleTree::ChicleTree() -> Self[C]
 pub fn[C] ChicleTree::add_child(Self[C], Int32, Int32) -> Unit raise ChicleError
 pub fn[C] ChicleTree::clear_node_context(Self[C], Int32) -> Unit raise ChicleError
 pub fn[C] ChicleTree::compute_layout(Self[C], Int32, @geometry.Size[@geometry.AvailableSpace]) -> Unit raise ChicleError
-pub fn[C] ChicleTree::compute_layout_with_measure(Self[C], Int32, @geometry.Size[@geometry.AvailableSpace], (@geometry.Size[Double?], @geometry.Size[@geometry.AvailableSpace], Int32, C?, @style.Style) -> @geometry.Size[Double]) -> Unit raise ChicleError
+pub fn[C] ChicleTree::compute_layout_with_measure(Self[C], Int32, @geometry.Size[@geometry.AvailableSpace], (@geometry.Size[Double?], @geometry.Size[@geometry.AvailableSpace], Int32, C?, @style.Style) -> @geometry.Size[Double], intrinsic? : (C) -> @geometry.Size[Double]?) -> Unit raise ChicleError
 pub fn[C] ChicleTree::dirty(Self[C], Int32) -> Bool raise ChicleError
 pub fn[C] ChicleTree::disable_rounding(Self[C]) -> Unit
 pub fn[C] ChicleTree::enable_rounding(Self[C]) -> Unit

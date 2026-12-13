@@ -1,13 +1,65 @@
 # gpui-mbt
 
-MoonBit 的 GPU 加速桌面 UI 框架，设计取自 Zed 编辑器的 [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui)：
+gpui-mbt 是用 MoonBit 编写的 GPU 加速桌面 UI 框架，设计借鉴了 Zed 编辑器的 [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui)。支持 macOS、Windows 和 Linux。
+
+[快速开始](#快速开始) · [教程](#教程) · [性能优化](#性能优化) · [目录](#目录)
+
+## 与 GPUI 的性能对比
+
+**内容不变、连续重绘时，gpui-mbt 在三个测试环境中构建场景的耗时都更低。** 每帧改变网格宽度时，gpui-mbt 在 macOS 和 Linux 上耗时较低，在 Windows 上构建英文、中文网格的耗时则分别比 GPUI 高 40.5% 和 45.5%。
+
+每个平台都在同一台机器上运行 gpui-mbt 和 Rust GPUI 0.3.0 的 Release 构建。两边都在 800 × 620 逻辑像素的窗口中绘制 20 行 × 5 列的网格。请在同一平台内比较数据。
+
+- **macOS** 使用 Apple M5，缩放 200%，gpui-mbt 使用 Metal。
+- **Windows** 使用 RTX 3060 Laptop，缩放 125%，gpui-mbt 使用 Direct3D 11。
+- **Linux** 在 WSL2 的 X11 窗口中运行，缩放 100%，使用 Lavapipe 软件渲染。这组结果无法代表独立显卡上的 Vulkan 性能。
+
+### 构建一帧场景
+
+下表计时从重建元素树到生成绘制指令，包括布局、文字处理和预绘制，不含 GPU 提交。单位为 **微秒（µs），越低越好**。每种操作先预热 24 帧，再取每轮的 P50（中位数），最后取 6 轮的中位数。
+
+| 平台 | 文字 | 框架 | 连续重绘 | 改变网格宽度 | 更新文字 | 间隔重绘 |
+|---|---|---|---:|---:|---:|---:|
+| macOS | 英文 | gpui-mbt | 49.7 | 152.1 | 183.4 | 389.0 |
+| macOS | 英文 | GPUI | 150.7 | 187.9 | 282.1 | 1036.5 |
+| macOS | 中文 | gpui-mbt | 49.7 | 146.3 | 206.7 | 413.0 |
+| macOS | 中文 | GPUI | 142.7 | 181.2 | 373.0 | 806.3 |
+| Windows | 英文 | gpui-mbt | 168.1 | 463.2 | 431.3 | 349.9 |
+| Windows | 英文 | GPUI | 250.8 | 329.7 | 516.2 | 329.5 |
+| Windows | 中文 | gpui-mbt | 167.4 | 441.5 | 506.8 | 400.1 |
+| Windows | 中文 | GPUI | 217.1 | 303.3 | 467.0 | 330.9 |
+| Linux | 英文 | gpui-mbt | 72.6 | 266.1 | 215.0 | 157.2 |
+| Linux | 英文 | GPUI | 235.5 | 310.9 | 404.1 | 373.8 |
+| Linux | 中文 | gpui-mbt | 73.0 | 256.7 | 266.4 | 163.6 |
+| Linux | 中文 | GPUI | 220.7 | 289.0 | 412.1 | 341.8 |
+
+连续重绘保持内容和尺寸不变，每轮测 240 帧。改变宽度时，网格在 800 到 737 逻辑像素之间逐帧循环，测 180 帧。更新文字时，每帧替换末列的 20 个标签（如 `Item 100000` 或 `订单 100000`），测 120 帧。间隔重绘每次先等待 8 ms，测 48 帧，等待时间不计入结果。
+
+### 分发体积、内存和窗口绘制
+
+下表使用英文网格。启动耗时从进入 `main` 算到首个场景生成完毕。窗口测试按 60 Hz 调度，每帧更新末列，测量从重绘到提交返回的耗时，不含等待下一帧和屏幕显示的时间。Windows 上 gpui-mbt 的提交测试中位数较低，P95（第 95 百分位）较高。Linux 软件渲染环境中，GPUI 的这两项耗时都较低。
+
+| 平台 | 框架 | 分发体积 (MB) | 内存 (MiB) | 首个场景就绪 (ms) | 重绘并提交 P50 (ms) | 重绘并提交 P95 (ms) |
+|---|---|---:|---:|---:|---:|---:|
+| macOS | gpui-mbt | 2.61 | 32.09 | 98.95 | 1.911 | 2.473 |
+| macOS | GPUI | 8.34 | 35.80 | 100.85 | 2.439 | 2.690 |
+| Windows | gpui-mbt | 5.52 | 53.18 | 239.86 | 0.814 | 1.266 |
+| Windows | GPUI | 12.25 | 60.30 | 250.73 | 0.865 | 1.201 |
+| Linux | gpui-mbt | 13.46 | 103.29 | 42.83 | 3.862 | 4.214 |
+| Linux | GPUI | 27.15 | 118.80 | 71.30 | 3.255 | 3.712 |
+
+分发体积按去符号后的程序和需随包分发的动态库合计，未压缩。Windows 的 gpui-mbt 包含 `SDL3.dll`。内存取窗口空闲时 3 轮的中位数，macOS 记录 `phys_footprint`，Windows 记录工作集，Linux 记录 RSS。启动耗时取 6 轮的中位数。重绘并提交每轮采集 48 帧，分别取 12 轮 P50 和 P95 的中位数。
+
+**测试版本**　Windows 第一张表使用布局优化后的 gpui-mbt 和此前同机测得的 GPUI 数据，第二张表使用 D3D11 后端测试数据。macOS 和 Linux 的两张表均沿用布局优化前的同机对照结果。
+
+## 框架概览
 
 - 状态放在 `App` 管理的**实体**里；
 - 视图每次重画都重新生成一棵**元素树**；
 - 元素依次经过布局、预绘制、绘制三个阶段，写进**场景**；
-- 场景由 wgpu 按图元种类合批，交给 GPU 画出来。
+- 场景按图元种类合批，macOS 窗口使用 Metal，Windows 窗口使用 Direct3D 11，Linux 窗口和离屏导出使用 wgpu。
 
-界面用链式调用描述，写法接近 Tailwind：
+下面的计数器用链式调用描述界面，点击按钮后通过 `cx.notify()` 请求重绘。
 
 ```moonbit
 impl @ui.Render for Counter with fn render(self, _window, cx) {
@@ -40,7 +92,7 @@ impl @ui.Render for Counter with fn render(self, _window, cx) {
 
 ## 特性
 
-- **声明式元素树**：`div` 加链式样式，flexbox 布局（`chicle`），GPUI 式三阶段元素模型，可以自己实现元素。
+- **声明式元素树**。`div` 支持链式样式，`chicle` 负责 Flexbox 布局。自定义元素可以分别实现布局、预绘制和绘制。
 - **显式的状态管理**：实体加 `notify`，效果排队到最外层更新结束再处理，避免重入；支持观察、类型化事件和弱引用。
 - **输入**：
   - 鼠标：命中测试分捕获和冒泡两个阶段，支持拖动和从访达拖入文件。
@@ -59,10 +111,13 @@ impl @ui.Render for Counter with fn render(self, _window, cx) {
 - **组件库**：`kit` 包移植自 [gpui-kit](https://github.com/longbridge/gpui-kit) 的主题和组件，有浅色、深色两套主题（可以跟随系统），支持从右往左的布局。组件包括按钮、开关按钮、复选框、单选组、开关、滑块、标签栏、弹出框、提示气泡、对话框、菜单（下拉、右键、菜单栏）、下拉选择、组合框、列表、数据表格、折叠面板、提示条、角标、标签、进度条等，都支持键盘操作。
 - **可测试**：不开窗口也能完整地布局、绘制、分发事件，离屏渲染出像素。
 
-目前只支持 macOS。
+支持 macOS、Windows 和 Linux。Windows 和 Linux 后端处于实验阶段，使用同一套 `@platform.run` 接口。
 
 ## 目录
 
+- [与 GPUI 的性能对比](#与-gpui-的性能对比)
+- [框架概览](#框架概览)
+- [特性](#特性)
 - [快速开始](#快速开始)
 - [核心概念](#核心概念)
 - [教程](#教程)
@@ -81,7 +136,7 @@ impl @ui.Render for Counter with fn render(self, _window, cx) {
   13. [自定义元素](#13-自定义元素)
   14. [测试与离屏渲染](#14-测试与离屏渲染)
   15. [组件库：kit](#15-组件库kit)
-- [性能](#性能)
+- [性能优化](#性能优化)
 - [包一览](#包一览)
 - [示例](#示例)
 - [开发](#开发)
@@ -92,9 +147,27 @@ impl @ui.Render for Counter with fn render(self, _window, cx) {
 
 ### 环境要求
 
-- macOS。
-- MoonBit 工具链：用 `moon 0.1.20261126` 测试过。
-- Node.js：第一次构建时，`wgpu_mbt` 的预构建脚本用它下载 wgpu-native 静态库，所以需要联网。
+三个平台都需要新版 MoonBit native 工具链、Node.js 和系统 C 编译器。首次构建默认下载 wgpu-native v29.0.1.1。Windows 和 Linux 支持从 gpui-mbt 0.3.0 开始提供，目前处于实验阶段。
+
+| 平台 | 依赖 |
+|---|---|
+| macOS | Xcode 命令行工具，系统 AppKit 和 Metal |
+| Windows x64 | Visual Studio 2022 的 C++ 桌面开发工具、含 `fxc.exe` 的 Windows SDK 和 [SDL3 VC 开发包](https://github.com/libsdl-org/SDL/releases) |
+| Linux | glibc 2.29 及以上、GCC、SDL3 和 Fontconfig 开发包、Vulkan 驱动、X11 或 Wayland 会话。中文需要安装 CJK 字体 |
+
+Windows 在 x64 Native Tools 命令行里构建。启动窗口时使用 D3D11 和 DXGI 翻转交换链。设置 `MBT_WGPU_LINK_MODE=dynamic` 后，只使用窗口绘制的应用分发时带上 `SDL3.dll` 即可。使用 `render_offscreen` 或运行 GPU 测试时，还需解压 [wgpu-native Windows MSVC 开发包](https://github.com/gfx-rs/wgpu-native/releases/tag/v29.0.1.1)，并将 `MBT_WGPU_NATIVE_ROOT` 指向解压目录。
+
+```bat
+set "CC=cl"
+set "SDL3_DIR=C:\deps\SDL3-3.4.22"
+set "PATH=%SDL3_DIR%\lib\x64;%PATH%"
+set "MBT_WGPU_LINK_MODE=dynamic"
+moon run examples/todo --target native
+```
+
+Linux 例如在 Arch Linux 安装 `sdl3 fontconfig vulkan-icd-loader noto-fonts-cjk noto-fonts-emoji ttf-dejavu` 和显卡对应的 Vulkan 驱动。无硬件驱动时可用 `vulkan-swrast`。需要指定窗口系统时设置 `SDL_VIDEO_DRIVER=x11` 或 `SDL_VIDEO_DRIVER=wayland`。系统通知使用 `notify-send`，打开文件和网址使用 `xdg-open`。
+
+Wayland 窗口优先使用 Mailbox 呈现最新帧，驱动不支持时自动回退到 FIFO。X11 窗口继续使用 FIFO。
 
 ### 运行自带示例
 
@@ -130,7 +203,7 @@ version = "0.1.0"
 preferred_target = "native"
 
 import {
-  "xlz-star/gpui-mbt@0.2.0",
+  "xlz-star/gpui-mbt@0.3.0",
 }
 ```
 
@@ -212,7 +285,7 @@ moon run main --target native
 程序的骨架就是上面这几步：
 
 1. 新建 `App`，并加载系统字体（不加载的话文字不会显示）。
-2. 用 `@platform.run` 打开窗口，进入 macOS 事件循环。
+2. 用 `@platform.run` 打开窗口，进入对应系统的事件循环。
 3. 在回调里新建根视图的实体，交给 `window.set_root`。
 
 ## 核心概念
@@ -237,7 +310,7 @@ flowchart LR
   D --> E[request_layout<br/>flexbox 布局]
   E --> F[prepaint<br/>定位、命中区域]
   F --> G[paint<br/>写入 Scene]
-  G --> H[wgpu 合批绘制]
+  G --> H[合批绘制到窗口或离屏纹理]
 ```
 
 - 只有调用过 `notify` 的视图会重新 `render`。
@@ -323,7 +396,7 @@ impl @ui.Render for Counter with fn render(self, _window, cx) {
 
 尺寸单位是逻辑像素，数值都写成 `Float` 字面量（`16.0`）。颜色用 `@scene.rgb(0xRRGGBBU)` 或 `@scene.rgba(0xRRGGBBAAU)`，`.opacity(0.5)` 可以调透明度。
 
-背景（`bg`，以及 `hover`、`active`、`focus`、`group_hover`、`drag_over` 里的 `bg`）既收纯色，也收两个色标的线性渐变，写法和 GPUI 的 `linear_gradient` 相同：角度的约定与 CSS 一致（0 度自下向上，90 度自左向右，顺时针增大），色标位置是 0 到 1，默认在 sRGB 编码值上插值，`.color_space(Oklab)` 改在 Oklab 里插值：
+背景（`bg`，以及 `hover`、`active`、`focus`、`group_hover`、`drag_over` 里的 `bg`）既收纯色，也收两个色标的线性渐变。`linear_gradient` 的角度遵循 CSS 约定，0 度自下向上，顺时针增大，90 度自左向右。色标位置从 0 到 1，默认在 sRGB 编码值上插值，`.color_space(Oklab)` 改在 Oklab 里插值。
 
 ```moonbit nocheck
 @ui.div().size(120.0).bg(
@@ -419,7 +492,7 @@ fn member_card(
 
 - **边框颜色默认透明。** 只写 `border(1.0)` 什么也画不出来，要同时写 `border_color`。
 - **flex 子项的最小尺寸默认是内容的尺寸。** 想让中间一列能缩窄、让文字截短，或者让一个子项在内部滚动，要给它加 `min_w(0.0)` 或 `min_h(0.0)`。
-- **文字在 flex 行里不会自己变窄。** 文字只在宽度已知或确定时折行（与 GPUI 相同），它的最小内容宽度就是排成一行的完整宽度。所以直接放在 `flex_row()` 里的文字、或者装着文字的容器，放不下时不折行，而是伸到外面。想让它折行，给装它的容器加 `min_w(0.0)`（外层的 flex 子项也要能缩窄）；想截短成省略号用 `truncate()`，它带裁剪，所以能缩窄。纵向容器里的文字会被拉伸到容器宽度，照常按容器宽度折行。
+- **文字在 flex 行里不会自己变窄。** 文字只在宽度已知或确定时折行，它的最小内容宽度就是排成一行的完整宽度。直接放在 `flex_row()` 里的文字、或者装着文字的容器，放不下时会伸到外面。想让它折行，给装它的容器加 `min_w(0.0)`（外层的 flex 子项也要能缩窄）。想截短成省略号用 `truncate()`，它带裁剪，所以能缩窄。纵向容器里的文字会被拉伸到容器宽度，照常按容器宽度折行。
 - **块级容器里的子元素会占满整行。** 按钮想按内容定宽时，把它放进 `flex_row()` 的容器里。
 - **`self_center()` 只对 flex 项起作用。** 块级容器里的子元素不受 `align_self` 影响（与 Taffy 相同），`div()` 默认就是块级，`list` 的每一项也单独布局在一个块级的根里。这样的子元素带了 `max_w` 想居中时用 `mx_auto()`。
 - **文字样式会向下继承。** 在外层写一次 `text_color`，里面的文字都会用这个颜色。
@@ -684,7 +757,9 @@ impl @ui.Render for Settings with fn render(self, _window, _cx) {
 - 剪贴板。
 - 中文输入法的预编辑（带下划线的拼音）。
 
-默认按键按 macOS 的习惯，`App::new` 会自动登记：
+列表、下拉框和组合框使用 Cmd 加回车（macOS）或 Ctrl 加回车（Windows 和 Linux）触发次要确认。列表也支持按住相同的修饰键点击。
+
+`App::new` 自动登记输入框快捷键。Windows 和 Linux 使用 Ctrl 配合 A、C、X、V、Z、Y，Ctrl 加左右键按词移动，Ctrl 加 Home 或 End 跳到全文首尾。macOS 使用下表的按键。
 
 | 按键 | 作用 |
 |---|---|
@@ -808,7 +883,7 @@ impl @ui.Render for Editor with fn render(self, window, cx) {
 2. **分发动作。** 依次把这些动作交给焦点路径上第一个用 `on_action` 登记了它的元素，有元素处理就停下。在这之前，`capture_action` 从外向内先调用一遍，回调里调用 `window.stop_propagation()` 就把动作拦下了。agent_chat 就是用它在输入框处理粘贴之前，先检查剪贴板里有没有图片。
 3. **兜底。** 如果没有元素处理，`on_key_down` 从焦点向外冒泡；然后 Tab / Shift+Tab 在可停靠的焦点之间切换；最后，可打印的字符交给获得焦点的输入框。
 
-绑定的 `context` 写法和 GPUI 一样：`Editor`（上下文里有这个标识符）、`mode == full`、`mode != full`（键值对）、`!Input`（取反）、`Select && !Input`、`Pane || Editor`、`Pane > Editor`（`Pane` 在 `Editor` 外面）和括号。优先级从高到低是 `!`、`==` `!=`、`&&`、`||`、`>`。写法不对时 `KeyBinding::new` 中止并给出原因，`KeyBinding::load` 返回错误。
+绑定的 `context` 支持 `Editor`（上下文里有这个标识符）、`mode == full`、`mode != full`（键值对）、`!Input`（取反）、`Select && !Input`、`Pane || Editor`、`Pane > Editor`（`Pane` 在 `Editor` 外面）和括号。优先级从高到低是 `!`、`==` `!=`、`&&`、`||`、`>`。写法不对时 `KeyBinding::new` 中止并给出原因，`KeyBinding::load` 返回错误。
 
 焦点由 `FocusHandle` 表示：
 
@@ -1281,7 +1356,7 @@ let popup = @ui.Positioner::side()
 anchor.child(@ui.deferred(popup))
 ```
 
-- `Positioner::anchored(锚角)`：弹出层的某个角贴在锚点的对边上，不翻侧，只收进窗口；`FitMode::SwitchAnchor` 放不下时换到对侧的锚角（GPUI 的 `anchored()`）。
+- `Positioner::anchored(锚角)` 让弹出层的某个角贴在锚点的对边上，默认只把它移回窗口内。使用 `FitMode::SwitchAnchor` 时，空间不足会切换到对侧的锚角。
 - `Positioner::corner(锚角, 位置)`：弹出层的某个角贴在给定的点上，右键菜单用。
 - `match_anchor_width()`：弹出层和锚点同宽（下拉框）；`anchor_bounds(..)` / `boundary(..)`：另指定锚点、限制在某个范围内。
 - 从右到左的界面里，`Start` / `End` 跟着应用的布局方向对调。
@@ -1360,9 +1435,9 @@ impl @ui.Render for Runner with fn render(self, _window, _cx) {
 
 这段代码需要导入 `xlz-star/gpui-mbt/process` 和 `moonbitlang/core/encoding/utf8`。
 
-- 程序名里不含 `/` 时按 `PATH` 查找。从访达打开的程序拿不到 shell 里配置的 `PATH`，agent_chat 的 `main.mbt` 演示了怎么从登录 shell 取。
+- `@process.program_available(name)` 可以在启动前检查程序是否可用。程序名没有路径时按 `PATH` 查找。Windows 使用分号分隔目录，按 `.com`、`.exe`、`.bat`、`.cmd` 的顺序补扩展名。批处理参数不能包含双引号、百分号或换行。macOS 从访达打开的程序拿不到 shell 里配置的 `PATH`，agent_chat 的 `main.mbt` 演示了怎么从登录 shell 取。
 - `write_line` 往标准输入写一行。写入在后台线程进行，不会阻塞界面，可以用来跑行协议，比如 JSON-RPC。
-- `kill()` 向子进程所在的进程组发送 SIGTERM，它启动的子进程也会一起结束。
+- `kill()` 在 macOS 和 Linux 向进程组发送 SIGTERM，Windows 终止作业对象。系统不允许分配作业对象时只能终止直接子进程。
 - 结束码：正常退出时是退出码，被信号终止时是 128 加信号编号。
 
 **后台任务**：`cx.spawn_background(job, 回调)` 把任务交给 C 线程池，完成后在主线程调用回调；返回的 `BackgroundTask` 可以 `cancel()`。
@@ -1497,7 +1572,7 @@ fn palette() -> @ui.Div {
 
 元素本身是可变对象，阶段之间要传递的状态直接存在字段里。框架里的 `uniform_list`、`list`、`StyledText` 都是这样实现的，源码在 `ui/` 下，可以参考。
 
-**单独布局一棵子树**（与 GPUI 的 `layout_as_root` 相同）：在 `prepaint` 里对子元素调用 `AnyElement::layout_as_root(root, 宽, 高, window)`，再 `prepaint_at` 把它放到任意位置。这棵子树用 `root`（`LayoutRoot`）里自己的布局树，跨帧保留，内容没变时不重新计算，也不进外层的布局树，所以挪动它的位置不会引起外层重新布局。`LayoutRoots[K]` 按键（比如行号）保存一组，某一帧没用到的会被清掉。虚拟列表的行就是这样排的：`Div::lazy_children` 让容器只占一个布局节点，在预绘制时才构建看得见的子元素，各自单独布局。
+**单独布局一棵子树。** 在 `prepaint` 里对子元素调用 `AnyElement::layout_as_root(root, 宽, 高, window)`，再用 `prepaint_at` 把它放到任意位置。`root`（`LayoutRoot`）保存独立的布局树，内容和约束没变时可以跨帧复用。挪动这棵子树的位置不会引起外层重新布局。`LayoutRoots[K]` 按键（比如行号）保存一组，某一帧没用到的会被清掉。虚拟列表用 `Div::lazy_children` 让容器只占一个布局节点，在预绘制时才构建看得见的子元素，各自单独布局。
 
 ### 14. 测试与离屏渲染
 
@@ -2041,27 +2116,39 @@ fn invoices() -> @ui.AnyElement {
 
 **按键**。`setup` 一次登记所有组件的按键绑定；列表、下拉选择、组合框、表格的绑定也可以单独取出（`list_bindings()`、`select_bindings()`、`combobox_bindings()`、`table_bindings()`，返回 `Array[@ui.KeyBinding]`），用来查看或自己登记。
 
-## 性能
+## 性能优化
 
-下面的数据用 release 构建测得，测量方法和场景细节见 [docs/TODO.md](https://github.com/xlz-star/gpui-mbt/blob/main/docs/TODO.md)：
+### 按需重绘与视图缓存
 
-| 场景 | 数据 |
-|---|---|
-| 每帧重建元素树（约 200 个元素，布局没变） | 约 0.23 ms |
-| agent_chat 有 100 轮对话时重画一帧 | 0.30 ms |
-| agent_chat 有 100 轮对话时的内存（活动监视器里的“内存”） | 30 MB |
-| 纯 MoonBit 文字塑形 | 约 5 µs / 字形，排版结果有两级缓存 |
-| 一万行、30 列的数据表格滚动一帧（每帧滚 2–40 像素） | 1.3–1.7 ms，和不滚动时整页重画（1.2 ms）相近 |
+改变实体状态后，对该实体调用 `cx.notify()`。例如侧栏不动、编辑区持续输入时，可以把侧栏放进 `cached_view`。框架会记录它的绘制指令和鼠标命中区域。只要视图及其依赖没有变化，位置、裁剪、缩放和继承的文字样式等条件也保持一致，下一帧就能重放记录，跳过这棵子树的 `render`、布局和绘制。
 
-写界面时的几条建议：
+频繁更新的动画适合放在缓存子树外。图片解码和子进程读取可以交给后台线程，数据就绪后再通知相关视图。
 
-- `render` 里不做 I/O 和重计算。需要的数据先算好，存在状态里。
-- 条目多时用 `uniform_list` 或 `list`。
-- 滚动偏移、拖动中的位置这类每帧都变的量，在 `prepaint` 里用 `prepaint_at` 加上，不要写进布局样式（`top`、`left`、`margin`）：布局样式一变，它到根的那条路径就要重新计算。
-- 会出现、消失或换位置的元素（弹出的内容、展开的项、可以排序的行）给一个 `id`。布局树跨帧保留，节点按元素编号认回上一帧的自己，插入、删除一块内容时只有它所在的父元素到根的那条路径重新计算；没有编号的元素按在同一个父元素里的位置认，插在前面会让后面没有编号的兄弟都重新排版。
-- 大块、不常变的子树用 `cached_view`；动画不要放进大块的缓存视图里。
-- 状态变了只对相关的实体 `notify`，不要靠刷新整个窗口。
-- 测性能用 `--release`。设置环境变量 `GPUI_MBT_TRACE_LATENCY=1`，程序会每 30 帧输入打印一次从输入到上屏的延迟统计。
+### 跨帧复用布局树
+
+视图重画时会生成新的元素树，窗口保留上次的布局树。节点顺序、父子关系和键都没变时，框架直接沿用原来的对应关系。结构变化时，有 `id` 的节点按编号路径匹配，其余节点按同一父节点下的相对顺序匹配。给可排序的行指定稳定的 `id`，可以让布局缓存跟着行移动。
+
+布局样式、子节点或文字测量条件变化时，框架让该节点和祖先的缓存失效。重新布局时，约束仍然相同的子树可以沿用已有尺寸和相对位置。例如鼠标悬停只改变背景色时，整棵树都可以沿用上次的布局结果。
+
+### 文字测量与字形缓存
+
+横向 Flexbox 容器里只有一个普通文字子项时，如果尺寸和对齐条件允许，布局引擎可以直接用文字的固有尺寸定位。列宽变化时，测量和预绘制共用同一套折行判断。已有排版仍然适用时直接复用，需要重新折行或计算省略号位置时再按新宽度排版。
+
+排版结果记录字形及其位置。绘制时，框架从纹理图集取出已光栅化的字形。相同字形在不同子像素位置需要重新光栅化时，还能复用字体轮廓。
+
+### 虚拟列表与滚动
+
+等高行用 `uniform_list`，行高随内容变化时用 `list`。两者都按可视范围构建行。`list` 在同一帧内测量可见行并确定位置，用顶端行号和行内偏移记录滚动位置。上方的消息折叠或展开时，正在阅读的内容可以留在原处。
+
+自定义滚动或拖动时，把位置偏移留到 `prepaint` 阶段，用 `prepaint_at` 放置已排好版的子树。这样，移动内容时无需逐帧修改 `top`、`left` 或 `margin` 等布局样式。
+
+### 图元合批与纹理上传
+
+场景先剔除不透明度为零或完全落在裁剪区域外的图元，再按绘制顺序合并相邻、可以一起绘制的图元。圆角矩形和阴影由着色器计算覆盖率。Metal 和 D3D11 后端复用实例数据缓冲区，按页跟踪字形图集的版本，只上传新增或变化的页。Windows 在构建时预编译着色器，macOS 通过 Metal 图层直接显示窗口内容。
+
+### 在应用中测量
+
+用 `--release` 运行[基准示例](#示例)。设置环境变量 `GPUI_MBT_TRACE_LATENCY=1` 后，程序会每 30 次输入报告从输入到生成绘制指令、到 `present` 返回的延迟。屏幕合成和刷新还需要额外时间。
 
 ## 包一览
 
@@ -2078,10 +2165,12 @@ fn invoices() -> @ui.AnyElement {
 | `image` | 用 Wuffs 解码 PNG、JPEG、GIF、BMP、WebP，生成预乘 alpha 的 RGBA 和多级纹理，可以作为后台任务运行 |
 | `background` | C 线程池和消息流，结果在主线程交付 |
 | `process` | 子进程：后台写标准输入，按行读标准输出和标准错误 |
-| `gpu` | wgpu 渲染管线：`Renderer` 画到窗口，`render_offscreen` 画成 RGBA |
-| `platform` | macOS 事件循环：窗口、输入和输入法、候选窗定位、系统剪贴板、通知、Dock、按需重绘 |
+| `gpu` | macOS 窗口使用 `MetalRenderer`，`Renderer` 在 Windows 使用 D3D11，其他平台使用 wgpu。`render_offscreen` 使用 wgpu。各后端共用图元编码、合批顺序和着色器源码 |
+| `platform` | AppKit 和 SDL3 事件循环，窗口、输入和输入法、候选窗定位、系统剪贴板、通知、按需重绘 |
 
 `vendor/` 下是带补丁的第三方库，见[内置的补丁版依赖](#内置的补丁版依赖)。
+
+修改 `gpu/shaders.mbt` 后，用 `cargo run --locked --manifest-path tools/metal_shaders/Cargo.toml` 从 WGSL 重新生成 `gpu/metal_shaders.h` 和 `gpu/d3d11.hlsl`。Windows 构建时用 SDK 的 `fxc.exe` 预编译着色器并嵌入程序。构建应用无需安装 Rust。
 
 ## 示例
 
@@ -2102,12 +2191,14 @@ fn invoices() -> @ui.AnyElement {
 **agent_chat** 是这个框架目前最大的应用，参考 T3 Code 和 Orca 的界面：
 
 - **agent**：以子进程运行 omp、Claude Code、Codex 或 OpenCode，通过 ACP 对话，每个线程可以选用不同的 agent。
-- **线程**：按项目文件夹分组，可以为每个线程开独立的 git worktree；支持分叉和旁聊，可以重命名、归档、置顶，用 Cmd+K 搜索。
+- **线程**：按项目文件夹分组，可以为每个线程开独立的 git worktree；支持分叉和旁聊，可以重命名、归档、置顶。macOS 用 Cmd+K 搜索，Windows 和 Linux 用 Ctrl+K。新建线程、切换面板和提交等快捷键也相应使用 Cmd 或 Ctrl。
 - **对话**：可折叠的工作过程、工具调用详情、插话，以及编辑旧消息后回退重发。
 - **改动**：改动面板带语法高亮和词级 diff，可以给 diff 加批注，可以提交、推送、开 PR。
 - **系统集成**：附件（粘贴、拖放）、系统通知；重启后自动恢复线程。
 
-`scripts/bundle-agent-chat.sh` 把它打包成 `dist/Agent Chat.app`。
+Windows 下用系统 PowerShell 选择文件和浏览非 Git 目录。工作树、快照和差异预览需要 Git for Windows，默认查找 `%ProgramFiles%\Git\bin\sh.exe`，自定义安装时把 `sh.exe` 加入 `PATH`。Linux 下选择文件需要 `zenity`。各平台都从 `PATH` 查找已安装的 agent，Windows 可以直接使用 npm 安装的 `.cmd` 命令。
+
+`scripts/bundle-agent-chat.sh` 把它打包成 `dist/Agent Chat.app`。macOS 窗口程序在链接时会移除未使用的代码。打包脚本还会在签名前去掉应用副本里的符号，调试时用 `_build` 里的原始可执行文件。
 
 ## 开发
 
@@ -2129,60 +2220,61 @@ moon info && moon fmt                               # 更新 .mbti 接口文件�
 
 目前的范围和限制：
 
-- 只支持 macOS。Windows 和 Linux 上，窗口库和 wgpu 都还不稳定。
+- Windows 和 Linux 使用 SDL3 的文本输入和预编辑事件，候选窗由系统输入法负责。角标显示在窗口标题里。Linux 剪贴板图片使用 `image/png`，文件使用 `text/uri-list`。Windows 还支持系统位图和资源管理器复制的文件。
+- Windows 关闭 TrueType 指令微调，避免同一段中文在不同窗口中出现字形尺寸变化。仍然支持水平子像素定位。
 - 暂不做多窗口、系统菜单栏、托盘、无障碍（AccessKit 的平台适配）、Web 后端，也不做完整的代码编辑器。
 - 后台线程只能运行 C 代码，要等 MoonBit 官方的多线程方案。
-- `vendor/` 下带着三个库的补丁版，上游发新版本时要重新比对补丁，见[内置的补丁版依赖](#内置的补丁版依赖)。
-
-和 GPUI 相比：
-
-- **沿用的部分**：实体、显式 `notify`、效果队列，每帧重建元素树和三阶段模型，SDF 图元加合批的场景，动作和按键上下文，缓存视图。
-- **不同的部分**：MoonBit 有 GC，实体不需要 GPUI 那样“借出”状态；元素在阶段之间的状态直接存在自己的字段里，不用关联类型传递。
+- `vendor/` 下带着四个库的补丁版，上游发新版本时要重新比对补丁，见[内置的补丁版依赖](#内置的补丁版依赖)。
 
 ## 内置的补丁版依赖
 
-窗口、布局和文字排版用的三个库改过几处，改动还没有进上游的正式版本。所以改过的副本放在本仓库的 `vendor/` 下，作为 gpui-mbt 自己的包一起发布：从 mooncakes 装上 gpui-mbt，用到的就是改过的版本，不会再依赖注册表里的原版。
+窗口、布局和文字排版依赖的四个库带有本地补丁，放在 `vendor/` 下，随 gpui-mbt 一起发布。`moon_swash` 只内置了塑形需要的包，光栅化仍使用 mooncakes 上的版本。
 
 | 目录 | 来源 | 许可 |
 |---|---|---|
 | `vendor/chicle` | [`Milky2018/chicle`](https://github.com/moonbit-community/chicle) 0.6.5，flexbox 布局 | Apache-2.0 |
 | `vendor/window` | [`Milky2018/window`](https://github.com/moonbit-community/window) 0.6.2，winit 的 MoonBit 移植，macOS 窗口和事件循环 | Apache-2.0 |
 | `vendor/moon_cosmic` | [`Milky2018/moon_cosmic`](https://github.com/moonbit-community/moon_cosmic) 0.3.10，cosmic-text 的移植，塑形和排版 | Apache-2.0 |
+| `vendor/moon_swash` | [`Milky2018/moon_swash`](https://github.com/moonbit-community/moon_swash) 0.1.16，字体解析和文字塑形 | Apache-2.0 |
 | `vendor/wuffs` | [Wuffs](https://github.com/google/wuffs) v0.4 单文件 C 发布版，没有修改 | Apache-2.0 或 MIT |
 
 ### 改了什么
 
-**chicle**：flex、块级、网格、叶子和根的布局换成了 Taffy 0.15.0（GPUI 用的版本）的移植，其余改动在 `tree/` 下的 `compute_mod.mbt`、`compute_layout_store.mbt`、`compute_common_content_size.mbt`、`compute_common_margin.mbt`、`tree_cache.mbt`、`tree_layout.mbt`、`tree_node.mbt`。回归测试在 `tests/regression/`；和 Taffy 逐节点比较的一致性测试在 `tests/taffy_conformance/`，用例和期望值由 `tools/taffy_conformance/conformance.sh suite` 生成。
+**chicle** 的 flex、块级、网格、叶子和根布局移植自 Taffy 0.15.0。其余改动在 `tree/` 下的 `compute_mod.mbt`、`compute_layout_store.mbt`、`compute_common_content_size.mbt`、`compute_common_margin.mbt`、`tree_cache.mbt`、`tree_layout.mbt`、`tree_node.mbt`。回归测试在 `tests/regression/`。和 Taffy 逐节点比较的一致性测试在 `tests/taffy_conformance/`，用例和期望值由 `tools/taffy_conformance/conformance.sh suite` 生成。
 
-- flex 布局（`tree/compute_flexbox*.mbt`）、叶子（`compute_leaf.mbt`）和根的布局（`compute_mod.mbt` 的 `compute_root_layout`）是 Taffy 0.15.0 的移植（`compute/flexbox.rs`、`compute/leaf.rs`、`compute/oof.rs`、`compute/mod.rs`），和 GPUI 用的 Taffy 逐条对应：百分比按父节点的尺寸（`parent_size`）解析，和可用空间（折行宽度）分开；求内容尺寸时不看节点自己的尺寸样式；绝对定位的子项由包含块按 Taffy 的规则排；根的外边距进根的位置，块级的根宽度自动时占满可用宽度。缓存除了已知尺寸和可用空间，还按父节点的尺寸、已知尺寸是否确定、求法和请求的轴区分。
-- 网格布局（`tree/compute_grid_*.mbt`）是 Taffy 0.15.0 `compute/grid/` 的移植：显式和隐式网格、自动放置、轨道尺寸（间距当作轨道）、宽度不确定时 `fr` 轨道按内容伸展、对齐、绝对定位的子项。百分比按网格区域解析；求内容尺寸时不看容器自己的 `size`；按基线对齐的子项按一次完整布局的返回值取基线。命名网格线和 `calc()` 不支持，GPUI 写不出。
-- 有子节点的节点加了尺寸缓存。原先 flex 每测一次子元素的尺寸，都要把整棵子树完整布局一遍。
-- 尺寸缓存原先按约束类别分 9 个槽、每槽只存一条，flex 对同一节点试探的几种宽度互相覆盖；改成每个节点最多 32 条的有界列表。演示画面一次布局的尺寸请求从 18623 次降到 4582 次。
+- flex 布局（`tree/compute_flexbox*.mbt`）、叶子（`compute_leaf.mbt`）和根的布局（`compute_mod.mbt` 的 `compute_root_layout`）对应 `compute/flexbox.rs`、`compute/leaf.rs`、`compute/oof.rs`、`compute/mod.rs`。百分比按父节点的尺寸（`parent_size`）解析，和可用空间（折行宽度）分开。求内容尺寸时不看节点自己的尺寸样式。绝对定位的子项由包含块按 Taffy 的规则排。根的外边距进根的位置，块级的根宽度自动时占满可用宽度。缓存除了已知尺寸和可用空间，还按父节点的尺寸、已知尺寸是否确定、求法和请求的轴区分。
+- 网格布局（`tree/compute_grid_*.mbt`）移植自 Taffy 0.15.0 的 `compute/grid/`，支持显式和隐式网格、自动放置、轨道尺寸（间距当作轨道）、宽度不确定时 `fr` 轨道按内容伸展、对齐、绝对定位的子项。百分比按网格区域解析。求内容尺寸时不看容器自己的 `size`。按基线对齐的子项按一次完整布局的返回值取基线。暂不支持命名网格线和 `calc()`。
+- 容器节点缓存子树的测量结果。每个节点最多保留 32 条尺寸记录，让 flex 试探多种宽度时能分别复用对应的测量结果。
 - 每个有子节点的节点排完都记下自己的基线，缓存里也跟着存取。原先只记父节点按基线对齐的那一层，更深处的基线是从子树里当时的位置算的；尺寸请求命中缓存时子树没有重排，算出来的是上一次的。回归测试是 `tests/regression/cache_reuse_random_test.mbt`：随机生成 1499 棵树、每棵改 7 轮，一直带着缓存的树和按同样操作新建的树每个节点的布局都相同。
 - 节点的位置相对父节点存放（和 taffy 相同），每个节点都缓存整次布局的结果：没被标脏、已知尺寸和可用空间也和上次一样的节点，下次直接沿用，不再进子树，放在哪里、有几个子节点都一样。原先只有位于布局原点、最多一个子节点的容器能沿用，父元素一重排，别的子树都跟着重排。沿用只在子节点还是那一次排出来的样子时成立：子树被尺寸请求重排过就作废，完整布局排完再存一条。
 - 容器的缓存键必须和请求完全相同。原先已知尺寸等于缓存量出来的尺寸、或者某一维的尺寸给定时，就不比较可用空间；对容器这样沿用出来的布局和重新排一遍的不一样（子节点拿到的可用空间变了），现在都重新排。测量叶子的尺寸缓存仍按 taffy 的这两条放宽：测量函数给了已知尺寸就照此返回，另一维只取决于已知尺寸，所以量出来的尺寸再当已知尺寸量一次结果不变。隐藏节点（`display: none`）的位置是相对父节点的 (0, 0)。
 - 对齐基线时读的子节点基线跟着尺寸缓存走：尺寸请求命中缓存时子树没有重排，从子节点手里的位置算出来的基线不是这一次的。回归测试有 `tree/final_layout_cache_wbtest.mbt`、`tests/regression/final_layout_cache_descendants_test.mbt` 和 `ui/layout_keyed_test.mbt`（没变的子树挪动前后的位置和命中区域）。
 - 块级布局重写成 Taffy 0.15.0 的算法（`compute/block.rs`、`compute/oof.rs`，不含浮动），改了 `tree/` 下的 `compute_block.mbt`、`compute_block_absolute.mbt`、`compute_block_helpers.mbt`，`compute_leaf.mbt`、`compute_mod.mbt`、`tree_cache.mbt`、`tree_layout.mbt` 各有几行跟着改。外边距按 CSS 的规则折叠：相邻兄弟之间的，没有内边距和边框、高度自适应的父元素和它第一个、最后一个子元素的；高度为 0 的空块可以被折叠穿过去；最小高度撑起整个高度时，底部外边距留在里面。横向自动外边距平分剩余空间，百分比按父节点的内容盒算，滚动容器给滚动条留位置，`align_content` 把整叠子元素整体挪动，`gap`、`align_items`、`justify_content` 不起作用。绝对定位的子元素按 Taffy 的规则算：没给 `inset` 时在静态位置（前一个元素之后，连同它的底部外边距），两边的 `inset` 都给了才撑满。原先块级的内容宽度按 0 算、外边距不折叠、绝对定位的子元素一律贴父元素原点，`ui` 只好把块级当成“纵向 flex + 子元素不收缩”交给 chicle；现在 `div()` 直接用块级布局。缓存键里加了“子元素的外边距能不能和本节点一起折叠”（Taffy 的 `vertical_margins_are_collapsible`），块级的结果取决于它。回归测试是 `tests/regression/block_taffy_test.mbt`：321 棵树（块级放在 flex 行、纵向容器里，嵌套，折叠，百分比，滚动条，绝对定位，文字，按内容定尺寸的根……）逐个节点和 Taffy 0.15.0（关掉取整）的输出对照，`ui/block_layout_test.mbt` 是界面上看得见的几条。
 - 最终布局的缓存在原地更新时，底部外边距里能和别的元素折叠的负值没跟着更新：容器的宽度变了以后它报给父元素的折叠外边距跟着变，之后父元素重新排版、容器沿用缓存的最终布局时拿到的是旧值，下一个兄弟元素的位置就错了。回归测试是 `tests/regression/final_layout_cache_collapsed_margin_test.mbt`。
-- 整树重排的开销（不改变任何结果）：缓存条目直接引用当次的布局输入，不再每次另建键；测量叶子的 32 条尺寸缓存先比一个散列再逐项比较；节点按宽度解析出的内边距、边框、外边距记在节点上，样式对象和基数每一位都相同时直接沿用；完整布局、最终布局里每一位都没变的尺寸和四边沿用原来的对象，最终布局的遍历不再按节点分配。整树重新布局 0.75 → 0.6 ms
+- 缓存条目直接引用当次的布局输入。查找叶子的尺寸缓存时先比散列，再逐项比较。节点保留按宽度解析出的内边距、边框和外边距，样式对象和基数每一位都相同时直接沿用。完整布局和最终布局复用每一位都没变的尺寸和四边对象，最终布局的遍历无需为每个节点分配对象。
+- 横向 flex 中，单个普通文本子项的最小和最大内容宽度相同。尺寸不受其他样式约束、无需拉伸或基线对齐时，可以直接用固有尺寸计算它的位置。
 
 **window**：改了 `macos/` 下的 `view.mbt`、`native_appkit_window.m`、`observer.mbt`、`ffi.mbt`、`native_appkit_observers.m`。
 
 - `unmarkText` 按原样提交还在预编辑的文字。原先它发出一个空的预编辑，和取消组字分不清，客户端只能把正在输入的文字删掉。
 - 事件循环的定时唤醒补回了 winit 的 `CFRunLoopTimer`。原先设定唤醒时间时只是立刻唤醒一次，空闲窗口里请求的定时重绘不会按时发生，光标闪烁和图片的加载提示都受影响。
-- 滚轮事件的手势阶段和 GPUI 一样只看手指的 `phase`（`native_appkit_window.m`）。手指离开触控板以后的惯性滚动不带阶段；上游照 winit 把它报成 `Started`、`Moved`、`Ended`，滚动回弹就分不开惯性和手指的拖动。
+- 滚轮事件的手势阶段只看手指的 `phase`（`native_appkit_window.m`）。手指离开触控板以后的惯性滚动不带阶段，滚动回弹据此区分惯性和手指的拖动。
+- 视图通过 `updateLayer` 接收重绘请求，画面由 Metal 子图层提供，AppKit 可以省去 `drawRect:` 用的整窗位图。
 - 其余文件的差异只是派生语法换成了当前工具链的 `#derive(...)` 写法。上游的 `examples/` 没有带进来；`macos` 包的系统框架链接参数原来由上游模块的 `build.js` 给出，现在由本仓库根目录的 `build.js` 给出。
 
-**moon_cosmic**：改了 `attrs.mbt`、`glyph_cache.mbt`、`layout.mbt`、`shape.mbt`、`swash.mbt`。
+**moon_cosmic** 使用下面的排版与字体补丁。
 
 - `Attrs::optical_size` 一路传到 `LayoutGlyph` 和 `CacheKey`，塑形和光栅化都按它设置可变字体的 `opsz` 轴。小字号的 SF 因此和 CoreText 排出来一样宽。
 - 折行在 UAX #14 断点处切词。原先只在空白处切，连续的汉字会整串挪到下一行。
 - 塑形片段在样式变化处切开，富文本里的粗体、等宽部分才会用上自己的字体和字重。
+- 同一字形在不同子像素位置光栅化时复用轮廓。字体回退会缓存本地化的字体族名，缺字的源文本范围一一对应时直接替换字形。
 - 测试读取 `LineBreakTest.txt` 的相对路径跟着目录调整了。
+
+**moon_swash** 内置根包、`internal` 和 `shape`。可变字体按归一化坐标缓存区域权重和字形宽度，每种字体最多保留八组坐标。相同字体、脚本和坐标下复用 OpenType 查找工作区。
 
 ### 目录调整
 
-三个库原本各是一个独立的模块。并进来时去掉了它们各自的 `moon.mod`，`src/` 下的包挪到各自目录的顶层，包路径变成 `xlz-star/gpui-mbt/vendor/<库名>/...`，包的默认别名和上游相同（`@chicle`、`@moon_cosmic`、`@tree` 等）。上游的 `README.mbt.md` 和 `README.md` 内容相同，只保留了后者；各目录里保留了上游的 `LICENSE`。
+内置的包沿用上游目录结构，去掉独立的 `moon.mod`，把 `src/` 下的包挪到各自目录的顶层。包路径为 `xlz-star/gpui-mbt/vendor/<库名>/...`，各目录保留了上游的 `LICENSE`。
 
 这些包是 gpui-mbt 的内部实现，不算对外接口，之后的版本里可能调整。
 
@@ -2194,7 +2286,7 @@ moon info && moon fmt                               # 更新 .mbti 接口文件�
 
 Apache-2.0，见 [LICENSE](https://github.com/xlz-star/gpui-mbt/blob/main/LICENSE)。第三方代码：
 
-- `vendor/chicle`、`vendor/window`、`vendor/moon_cosmic`：Apache-2.0，各自目录里有上游的 `LICENSE`。
+- `vendor/chicle`、`vendor/window`、`vendor/moon_cosmic`、`vendor/moon_swash`：Apache-2.0，各自目录里有上游的 `LICENSE`。
 - `vendor/wuffs`：Apache-2.0 或 MIT 双许可。
 - `icons/` 里内嵌的 Lucide 图标：ISC 许可（`icons/LICENSE`）。
 - `ui` 里的动画（`easing.mbt`、`timing.mbt`、`motion*.mbt`）移植自 [gpui-kit](https://github.com/longbridge/gpui-kit) 的 `gpui-base`（Apache-2.0，Longbridge），弹簧的解析解移植自 [gpui-ce](https://github.com/gpui-ce/gpui-ce) 的 `spring.rs`（Apache-2.0）。

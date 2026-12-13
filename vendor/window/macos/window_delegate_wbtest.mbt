@@ -22,6 +22,7 @@ test "ime_cursor_area_state_preserves_positive_size" {
 
 ///|
 test "flip_window_screen_coordinate_y_is_symmetric" {
+  guard @host.MACOS else { return }
   let logical_y = 128.0
   let frame_height = 320.0
   let appkit_y = flip_window_screen_coordinate_y(logical_y, frame_height)
@@ -30,6 +31,7 @@ test "flip_window_screen_coordinate_y_is_symmetric" {
 
 ///|
 test "window_surface_offset_y_from_frame_and_content_matches_expected" {
+  guard @host.MACOS else { return }
   assert_eq(
     window_surface_offset_y_from_frame_and_content(100.0, 600.0, 120.0, 560.0),
     20.0,
@@ -38,6 +40,7 @@ test "window_surface_offset_y_from_frame_and_content_matches_expected" {
 
 ///|
 test "cursor_screen_y_from_content_rect_matches_top_edge_at_zero_offset" {
+  guard @host.MACOS else { return }
   let content_y = 120.0
   let content_height = 560.0
   assert_eq(
@@ -48,6 +51,7 @@ test "cursor_screen_y_from_content_rect_matches_top_edge_at_zero_offset" {
 
 ///|
 test "cursor_screen_y_from_content_rect_increases_with_cursor_offset" {
+  guard @host.MACOS else { return }
   let content_y = 120.0
   let content_height = 560.0
   let base = cursor_screen_y_from_content_rect(content_y, content_height, 0)

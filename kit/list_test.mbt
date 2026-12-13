@@ -213,7 +213,7 @@ test "列表：上下方向键在行之间移动，跳过分区头和分区尾�
 }
 
 ///|
-test "列表：⌘回车是次要确认；没有选中项时回车什么也不做；Esc 清掉选中项、通知委托、发出 Cancel" {
+test "列表：Cmd 或 Ctrl 加回车是次要确认；没有选中项时回车什么也不做；Esc 清掉选中项、通知委托、发出 Cancel" {
   let (app, window, list) = list_rig(list_probe([3]))
   let probe = list.read(app).delegate()
   let cancels = Ref(0)
@@ -226,7 +226,7 @@ test "列表：⌘回车是次要确认；没有选中项时回车什么也不�
   assert_eq(probe.confirmed.length(), 0)
   key(window, "down")
   list_draw(window)
-  key(window, "cmd-enter")
+  key(window, if @host.MACOS { "cmd-enter" } else { "ctrl-enter" })
   assert_eq(probe.confirmed, [(Some(list_path(0, 0)), true)])
   key(window, "escape")
   assert_eq(probe.cancelled, 1)
@@ -236,13 +236,23 @@ test "列表：⌘回车是次要确认；没有选中项时回车什么也不�
 }
 
 ///|
-test "列表：点某一行确认它；按住 ⌘ 点是次要确认；右键标记那一行，点列表外面取消标记" {
+test "列表：点某一行确认它；按住 Cmd 或 Ctrl 点是次要确认；右键标记那一行，点列表外面取消标记" {
   let (app, window, list) = list_rig(list_probe([3]))
   let probe = list.read(app).delegate()
   // 分区头 20 高，每行 30：第二行在 y = 50..80
   click(window, 100.0, 65.0)
   assert_eq(list.read(app).selected_index(), Some(list_path(0, 1)))
   assert_eq(probe.confirmed, [(Some(list_path(0, 1)), false)])
+  list_draw(window)
+  let modifiers = {
+    ..@ui.Modifiers::none(),
+    platform: @host.MACOS,
+    control: !@host.MACOS,
+  }
+  let position = pt(100.0, 65.0)
+  window.dispatch_mouse_event(Down({ button: Left, position, modifiers, }))
+  window.dispatch_mouse_event(Up({ button: Left, position, modifiers, }))
+  assert_eq(probe.confirmed[1], (Some(list_path(0, 1)), true))
   list_draw(window)
   window.dispatch_mouse_event(
     Down({
@@ -252,7 +262,8 @@ test "列表：点某一行确认它；按住 ⌘ 点是次要确认；右键标
     }),
   )
   assert_eq(list.read(app).right_clicked_index(), Some(list_path(0, 2)))
-  assert_eq(probe.right_clicked, [None, Some(list_path(0, 2))])
+  // 两次左键确认都会先清除右键标记。
+  assert_eq(probe.right_clicked, [None, None, Some(list_path(0, 2))])
   list_draw(window)
   // 点列表外面：右键标记取消
   press_at(window, 100.0, 190.0)

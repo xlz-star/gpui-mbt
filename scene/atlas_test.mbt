@@ -77,3 +77,25 @@ test "图集彩色页：RGBA 图块按 4 字节像素写入，和单通道页各
   assert_eq(pixels[at:at + 8].to_owned(), b"\x01\x02\x03\x04\x05\x06\x07\x08")
   assert_eq(atlas.color_page_version(0), 1)
 }
+
+///|
+test "图集高度扩容后保留已有纹素、透明间隔和整页导出尺寸" {
+  let atlas = @scene.Atlas::new(page_size=150)
+  let first = atlas.insert(120, 63, solid(120, 63, b'\x12')).unwrap()
+  let (initial, rows) = atlas.upload_pixels(first.page, color=false)
+  assert_true(rows < 150)
+  assert_eq(initial[63 * 150], b'\x00')
+  assert_eq(atlas.page_pixels(0).length(), 150 * 150)
+  let second = atlas.insert(120, 72, solid(120, 72, b'\x34')).unwrap()
+  let (pixels, height) = atlas.upload_pixels(0, color=false)
+  assert_eq(second.page, first.page)
+  assert_true(height > second.y + second.height && height <= 150)
+  assert_eq(pixels[:initial.length()].to_owned(), initial)
+  assert_eq(pixels[second.y * 150], b'\x34')
+  assert_eq(pixels[(second.y + second.height) * 150], b'\x00')
+  let tile = atlas.insert_color(1, 149, solid(4, 149, b'\x7f')).unwrap()
+  let (rgba, height) = atlas.upload_pixels(tile.page, color=true)
+  assert_eq(height, 150)
+  assert_eq(rgba[148 * 150 * 4 + 3], b'\x7f')
+  assert_eq(rgba[149 * 150 * 4], b'\x00')
+}

@@ -25,7 +25,11 @@ fn git_bindings() -> Array[@ui.KeyBinding] {
   [
     @ui.KeyBinding::new("enter", note_save, context="NoteInput"),
     @ui.KeyBinding::new("escape", note_cancel, context="NoteInput"),
-    @ui.KeyBinding::new("cmd-enter", commit_submit, context="CommitInput"),
+    @ui.KeyBinding::new(
+      "\{command_modifier}-enter",
+      commit_submit,
+      context="CommitInput",
+    ),
     @ui.KeyBinding::new("escape", commit_close, context="CommitInput"),
   ]
 }

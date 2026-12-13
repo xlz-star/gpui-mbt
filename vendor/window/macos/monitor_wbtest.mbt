@@ -16,6 +16,7 @@ extern "C" fn native_test_refresh_rate_millihertz_from_cvtime(
 
 ///|
 test "CoreVideo refresh fallback preserves fractional rates" {
+  guard @host.MACOS else { return }
   assert_eq(native_test_refresh_rate_millihertz_from_cvtime(60000, 1001), 59940)
   assert_eq(native_test_refresh_rate_millihertz_from_cvtime(24000, 1001), 23976)
   assert_eq(native_test_refresh_rate_millihertz_from_cvtime(60, 1), 60000)
@@ -30,6 +31,7 @@ test "CoreVideo refresh fallback preserves fractional rates" {
 
 ///|
 test "uuid_stable" {
+  guard @host.MACOS else { return }
   let primary_id = cg_main_display_id()
   assert_true(primary_id > (0 : Int32).to_uint64())
 
@@ -68,6 +70,7 @@ test "uuid_stable" {
 
 ///|
 test "monitorhandle_from_zero" {
+  guard @host.MACOS else { return }
   let primary_id = cg_main_display_id()
   assert_true(primary_id > (0 : Int32).to_uint64())
 
@@ -90,16 +93,19 @@ test "monitorhandle_from_zero" {
 
 ///|
 test "from_invalid_id" {
+  guard @host.MACOS else { return }
   assert_true(monitor_from_native_id((10000 : Int32).to_uint64()) == None)
 }
 
 ///|
 test "invalid_monitor_handle" {
+  guard @host.MACOS else { return }
   assert_true(monitor_from_native_id((10000 : Int32).to_uint64()) == None)
 }
 
 ///|
 test "primary_monitor_has_ns_screen_handle" {
+  guard @host.MACOS else { return }
   let monitor = primary_monitor_for_test()
   assert_true(monitor is Some(_))
   match monitor {
@@ -119,6 +125,7 @@ test "primary_monitor_has_ns_screen_handle" {
 
 ///|
 test "primary monitor resolves its AppKit backing scale factor" {
+  guard @host.MACOS else { return }
   assert_eq(
     native_monitor_backing_scale_factor((10000 : Int32).reinterpret_as_uint()),
     0.0,
@@ -137,6 +144,7 @@ test "primary monitor resolves its AppKit backing scale factor" {
 
 ///|
 test "display refresh fallback completes off the main thread" {
+  guard @host.MACOS else { return }
   assert_eq(
     native_test_display_refresh_rate_off_main(cg_main_display_id().to_uint()),
     1,
@@ -145,6 +153,7 @@ test "display refresh fallback completes off the main thread" {
 
 ///|
 test "primary monitor video modes remain available on demand" {
+  guard @host.MACOS else { return }
   match primary_monitor_for_test() {
     Some(monitor) => {
       let modes = monitor.video_modes()
@@ -161,6 +170,7 @@ test "primary monitor video modes remain available on demand" {
 
 ///|
 test "available monitor handles remain stable across 90 syncs" {
+  guard @host.MACOS else { return }
   let baseline = available_monitors()
   assert_false(baseline.is_empty())
   for _ in 0..<90 {

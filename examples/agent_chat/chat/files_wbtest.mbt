@@ -75,6 +75,51 @@ test "git status：状态字母、特殊路径和各级有改动的目录" {
 }
 
 ///|
+test "系统目录枚举：保留中文与空格，排除构建产物，@ 引用不列隐藏文件" {
+  let dir = @host.absolute_path(
+    @env.current_dir().unwrap(),
+    "list files \{@env.now()}",
+  )
+  @fs.create_dir(dir)
+  @fs.create_dir("\{dir}/src")
+  @fs.create_dir("\{dir}/_build")
+  let names = ["src/说明 1.md", ".hidden", "_build/out"]
+  for name in names {
+    @fs.write_string_to_file("\{dir}/\{name}", "test")
+  }
+  let listed = (mentions : Bool) => {
+    let (program, args) = list_directory_command(mentions~)
+    let child = @process.spawn(program, args, cwd=dir) catch {
+      @process.ProcessError(message) =>
+        abort("启动目录枚举失败：\{message}")
+    }
+    child.close_stdin()
+    let index = FileIndex::new()
+    let stream = child.stdout()
+    while true {
+      match stream.wait_recv() {
+        Message(bytes) => index.add(@utf8.decode_lossy(bytes))
+        Finished(0) => break
+        Finished(code) => abort("目录枚举失败：\{code}")
+      }
+    }
+    index
+  }
+  let tree = listed(false)
+  let mentions = listed(true)
+  for name in names {
+    @fs.remove_file("\{dir}/\{name}")
+  }
+  @fs.remove_dir("\{dir}/src")
+  @fs.remove_dir("\{dir}/_build")
+  @fs.remove_dir(dir)
+  assert_true(tree.known.contains("src/说明 1.md"))
+  assert_true(tree.known.contains(".hidden"))
+  assert_false(tree.known.contains("_build/out"))
+  assert_eq(mentions.paths, ["src/", "src/说明 1.md"])
+}
+
+///|
 test "文件树状态：载入时去掉 ./ 和行尾的回车，过滤按模糊匹配列出文件" {
   let tree = FileTree::new("/p")
   tree.set_files(

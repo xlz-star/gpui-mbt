@@ -172,6 +172,7 @@ fn[C] compute_leaf_layout(
           scrollbar_gutter_y,
           padding,
           border,
+          zero_size,
         )
         return
       }
@@ -180,51 +181,75 @@ fn[C] compute_leaf_layout(
   }
 
   // 交给测量的可用空间：已知的尺寸，其次是样式的尺寸，都没有才是调用方给的；确定的
-  // 值按上下限夹取，扣掉内边距、边框和滚动条槽
+  // 值按上下限夹取，扣掉内边距、边框和滚动条槽。每一维拆成“确定的值”和“最小、最大
+  // 内容”两种：多数请求命中缓存，命中时不用拼出 `Size`
   let inset_width = inset_left + inset_right
   let inset_height = inset_top + inset_bottom
-  let measure_width = match node_width {
-    Some(w) =>
-      @geometry.AvailDefinite(fx_clamp(w, min_width, max_width) - inset_width)
+  let mut width_definite = true
+  let mut width_value = 0.0
+  let mut width_space : @geometry.AvailableSpace = @geometry.AvailMaxContent
+  match node_width {
+    Some(w) => width_value = fx_clamp(w, min_width, max_width) - inset_width
     None =>
       match inputs.available_space.width {
         @geometry.AvailDefinite(s) =>
-          @geometry.AvailDefinite(
-            fx_clamp(s, min_width, max_width) - inset_width,
-          )
-        space => space
+          width_value = fx_clamp(s, min_width, max_width) - inset_width
+        space => {
+          width_definite = false
+          width_space = space
+        }
       }
   }
-  let measure_height = match node_height {
-    Some(h) =>
-      @geometry.AvailDefinite(
-        fx_clamp(h, min_height, max_height) - inset_height,
-      )
+  let mut height_definite = true
+  let mut height_value = 0.0
+  let mut height_space : @geometry.AvailableSpace = @geometry.AvailMaxContent
+  match node_height {
+    Some(h) => height_value = fx_clamp(h, min_height, max_height) - inset_height
     None =>
       match inputs.available_space.height {
         @geometry.AvailDefinite(s) =>
-          @geometry.AvailDefinite(
-            fx_clamp(s, min_height, max_height) - inset_height,
-          )
-        space => space
+          height_value = fx_clamp(s, min_height, max_height) - inset_height
+        space => {
+          height_definite = false
+          height_space = space
+        }
       }
   }
-  let measure_available_space = Size(width=measure_width, height=measure_height)
   // 按样式排的时候测量函数不看已知尺寸（它从可用空间里拿到）
   let measure_known = if run_mode is ComputeSize {
     known_dimensions
   } else {
     no_known_dimensions
   }
-  let measured_size = match
-    find_leaf_measure_cache(
+  let cached = if run_mode is ComputeSize {
+    find_leaf_measure_cache_parts(
       node.cache,
       measure_known,
-      measure_available_space,
-      run_mode,
-    ) {
+      width_definite,
+      width_value,
+      width_space,
+      height_definite,
+      height_value,
+      height_space,
+    )
+  } else {
+    None
+  }
+  let measured_size = match cached {
     Some(size) => size
     None => {
+      let measure_available_space = Size(
+        width=if width_definite {
+          @geometry.AvailDefinite(width_value)
+        } else {
+          width_space
+        },
+        height=if height_definite {
+          @geometry.AvailDefinite(height_value)
+        } else {
+          height_space
+        },
+      )
       let m = (view.measure_function)(
         measure_known,
         measure_available_space,
@@ -232,13 +257,19 @@ fn[C] compute_leaf_layout(
         tree.node_context_data[node_id],
         style,
       )
-      store_leaf_measure_cache(
-        node.cache,
-        measure_known,
-        measure_available_space,
-        run_mode,
-        m,
-      )
+      if run_mode is ComputeSize {
+        store_leaf_measure_cache_parts(
+          node.cache,
+          measure_known,
+          width_definite,
+          width_value,
+          width_space,
+          height_definite,
+          height_value,
+          height_space,
+          m,
+        )
+      }
       m
     }
   }
@@ -288,14 +319,17 @@ fn[C] compute_leaf_layout(
     scrollbar_gutter_y,
     padding,
     border,
+    measured_size,
   )
 }
 
 ///|
-/// `Some` 时加上 `b`（Taffy 的 `maybe_add`），`None` 还是 `None`
+/// `Some` 时加上 `b`（Taffy 的 `maybe_add`），`None` 还是 `None`。加 0（`content-box`
+/// 之外几乎总是）不改数值时直接沿用 `a`，不新建；`v` 是 0 时不沿用：`-0.0 + 0.0`
+/// 是 `0.0`，每一位要和相加的结果相同。
 fn opt_add_f(a : Double?, b : Double) -> Double? {
   match a {
-    Some(v) => Some(v + b)
+    Some(v) => if b == 0.0 && v != 0.0 { a } else { Some(v + b) }
     None => None
   }
 }
@@ -316,11 +350,19 @@ fn leaf_finish(
   scrollbar_gutter_y : Double,
   padding : Rect[Double],
   border : Rect[Double],
+  measured : Size[Double],
 ) -> Unit {
   node.margins_can_collapse_through = can_collapse_through
   node.store_own_layout(
-    width, height, content_width, content_height, scrollbar_gutter_x, scrollbar_gutter_y,
-    border, padding,
+    width,
+    height,
+    content_width,
+    content_height,
+    scrollbar_gutter_x,
+    scrollbar_gutter_y,
+    border,
+    padding,
+    measured~,
   )
   let margin = node.margin_memo.resolve(style.margin, basis_width)
   node.set_own_margin_states(margin.top, margin.bottom)

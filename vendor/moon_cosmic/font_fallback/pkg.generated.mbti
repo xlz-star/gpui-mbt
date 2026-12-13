@@ -2,7 +2,7 @@
 package "xlz-star/gpui-mbt/vendor/moon_cosmic/font_fallback"
 
 import {
-  "Milky2018/moon_swash",
+  "xlz-star/gpui-mbt/vendor/moon_swash",
 }
 
 // Values

@@ -106,14 +106,35 @@ test "默认主题：基础色取自 gpui-kit 的主题文件，没给的颜色�
 }
 
 ///|
-test "快捷键提示：修饰键按 ⌃⌥⇧⌘ 的顺序用符号，字母大写，特殊键用符号" {
+test "快捷键提示：默认格式跟随桌面平台，字母大写" {
   let format = (source : String) => {
     @kit.Kbd::format(@ui.Keystroke::parse(source))
   }
-  assert_eq(format("cmd-shift-p"), "⇧⌘P")
-  assert_eq(format("cmd-ctrl-a"), "⌃⌘A")
-  assert_eq(format("alt-left"), "⌥←")
-  assert_eq(format("cmd-enter"), "⌘⏎")
+  assert_eq(
+    format("cmd-shift-p"),
+    if @host.MACOS {
+      "⇧⌘P"
+    } else {
+      "Shift+Win+P"
+    },
+  )
+  assert_eq(
+    format("cmd-ctrl-a"),
+    if @host.MACOS {
+      "⌃⌘A"
+    } else {
+      "Ctrl+Win+A"
+    },
+  )
+  assert_eq(format("alt-left"), if @host.MACOS { "⌥←" } else { "Alt+Left" })
+  assert_eq(
+    format("cmd-enter"),
+    if @host.MACOS {
+      "⌘⏎"
+    } else {
+      "Win+Enter"
+    },
+  )
   assert_eq(format("space"), "Space")
   assert_eq(format("f12"), "F12")
 }

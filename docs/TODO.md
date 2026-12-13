@@ -1,7 +1,6 @@
 # gpui-mbt 待办事项
 
-参考 Zed 的 GPUI 早期版本，用 MoonBit 实现跨平台桌面 UI 框架。MVP 只承诺 macOS，
-Windows / Linux / Web 留好接口，后续再接。
+参考 Zed 的 GPUI 早期版本，用 MoonBit 实现跨平台桌面 UI 框架。macOS 使用 AppKit，Windows 和 Linux 使用 SDL3。
 
 目标应用是一个够用的、T3 Code 式的 agent 聊天客户端（`examples/agent_chat`），框架
 功能按它的需要取舍。
@@ -18,8 +17,8 @@ Windows / Linux / Web 留好接口，后续再接。
 
 ## 已定的选择
 
-- 窗口、事件、输入法：`Milky2018/window`（只支持 macOS，和 `wgpu_mbt` 共用 `Milky2018/windowing` 句柄类型，不需要适配层）
-- GPU：`Milky2018/wgpu_mbt`（wgpu-native v29，默认静态链接）
+- 窗口、事件、输入法使用 `Milky2018/window` 的 macOS 后端和 SDL3 的 Win32、X11、Wayland 后端，共用 `Milky2018/windowing` 句柄。
+- macOS 窗口使用 Metal，Windows 窗口使用 D3D11，Linux 窗口和离屏绘制使用 `Milky2018/wgpu_mbt`（wgpu-native v29）。
 - 响应式：照 GPUI 的 Entity + `notify` 自己写，不用 signal 库
 - `gpu` 包只依赖 `windowing` 的句柄 trait，不直接依赖窗口库，方便以后换成 `wzzc-dev/window` 或自写后端
 
@@ -28,13 +27,13 @@ Windows / Linux / Web 留好接口，后续再接。
 | 层 | 包 | 说明 |
 |---|---|---|
 | 窗口 / 事件 / IME | `Milky2018/window` 0.6.2 | macOS 已实现 NSTextInputClient：`setMarkedText` → `Ime::Preedit`，`insertText` → `Ime::Commit`。打过补丁的副本放在 `vendor/window`（`unmarkText` 按原样提交预编辑文字，见 M5；定时唤醒补回 `CFRunLoopTimer`，见“后台线程”） |
-| GPU | `Milky2018/wgpu_mbt` 0.16.2 | macOS 正式，Linux / Windows 实验性 |
+| GPU | Metal、D3D11、`Milky2018/wgpu_mbt` 0.16.2 | macOS 正式，Linux / Windows 实验性 |
 | 布局 | `Milky2018/chicle` 0.6.5 | 同一作者在 moon_taffy 之后的版本，API 相同。moon_taffy 0.5.3 在当前工具链上编译不过（`impl` 方法不能再直接当方法调用）。打过补丁的副本放在 `vendor/chicle`，作为本模块的包使用，不再依赖注册表版本（见 M4；尺寸不确定的 flex 容器给子项的可用空间不超过自己的最大尺寸，带 `max_w` 的气泡里文字才会折行并撑高气泡） |
 | 文本 | `Milky2018/moon_cosmic` 0.3.10 | cosmic-text 移植：塑形、换行、BiDi、光栅缓存、编辑器原语。打过补丁的副本放在 `vendor/moon_cosmic`（`Attrs::optical_size` 设置 `opsz` 轴；折行在 UAX #14 断点处切词，见 M2；塑形片段在样式变化处切开，富文本里的粗体、等宽部分才用得上自己的字体和字重） |
 | Markdown | `moonbitstack/moonmd` 0.2.1 | CommonMark 0.31.2 + GFM，没有依赖，按块给出语法树。流式时自己判断哪些块已经定型（只看完整的行，和它的 `Stream` 规则相同），只重新解析末尾：30 KB 的回复每次追加 40 字，累计约 12 ms（每次整篇重新解析约 330 ms）。`moonbit-community/cmark` 也可用；`mizchi/markdown` 依赖十几个包 |
 | 语法高亮 | `bobzhang/codemirror-lang` 0.1.1 | 121 种 CodeMirror 语言模式，`tokenize(语言名, 源码)` 按行给出 UTF-16 区间和样式名；只依赖标准库，全部模式使 native 可执行文件增大约 3.5 MB。`bobzhang/pygments` 体积 13.8 MB，没用。`highlight` 包把样式名收敛成 `Token` 枚举，配上深浅两套配色（GitHub Dark / Light） |
 | 字形簇 | `moonbit-community/unicode-segmentation` | 光标按字形簇移动 |
-| 剪贴板 | `moonbit-community/clipboard` | macOS 走 `pbcopy` / `pbpaste` |
+| 剪贴板 | `moonbit-community/clipboard`、SDL3 和系统 API | macOS 文字走 `pbcopy` / `pbpaste`，Windows 和 Linux 文字走 SDL3 |
 | 矢量路径 | `Milky2018/moon_zeno` 0.1.6 | zeno 移植：SVG 路径语法、填充 / 描边、变换，光栅化成覆盖率遮罩 |
 | SVG | `Milky2018/svg` 0.6.0 | SVG 解析和软件渲染；图标取 alpha 通道当遮罩 |
 | 图片解码 | Wuffs v0.4（单文件 C 库，放在 `vendor/wuffs`） | PNG、JPEG、GIF、BMP、WebP，在后台线程上解码。mooncakes 上没有图片解码的 C 绑定；纯 MoonBit 的解码器不能放到后台线程（MoonBit 的引用计数不是原子操作），所以自己绑。Wuffs 由内存安全的语言生成，解码器实例之间不共享状态。`moonbitstack/moonimage` 只在测试里用来编码测试图片 |
@@ -596,6 +595,12 @@ P1：已完成。（@ 引用文件、/ 命令菜单、用量显示、Commit / Pu
     - Codex：握手、`session/new`、命令、模式 / 模型胶囊正常，空的 `CODEX_HOME` 下显示登录提示；这台机器配置的模型网关一直返回 502，没有拿到真正的回答，截图里是重试说明和最后的出错提示
     - 菜单里的 agent 选择、PATH 里没有 `claude` / `codex` / `opencode` 时的灰色条目、认不出和没装的 agent 恢复、启动 90 秒没响应的提示
 
+### Windows 和 Linux 桌面后端
+
+- [x] Windows 使用 SDL3 的 Win32 窗口和 D3D11，Linux 使用 SDL3 的 X11 或 Wayland 窗口和 wgpu。应用仍通过 `@platform.run` 启动，安装依赖见 [README](../README.md#环境要求)。
+- [x] 支持系统字体、中文回退、文字预编辑、鼠标和键盘、文件拖放、剪贴板、窗口缩放、后台任务和子进程。Windows 和 Linux 的常用编辑操作使用 Ctrl。
+- [x] Agent Chat 支持 Windows 盘符、文件链接、批处理启动命令和系统文件选择器。只有 macOS 在项目路径比较中使用 `/private` 目录别名。
+
 ## 其余待做
 
 按 agent 聊天客户端的需要排：
@@ -605,11 +610,11 @@ P1：已完成。（@ 引用文件、/ 命令菜单、用量显示、Commit / Pu
 - 组件库还没有移植的（gpui-kit 有）：Sheet、Sidebar、Notification、Dock、Resizable、Tree、Form、完整的 Input（代码编辑、搜索、多种输入类型）、日期和时间选择、Command、Pagination、Breadcrumb、Avatar、Stepper、Carousel、Chart、Color Picker、Description List、Hover Card、Rating、Setting、Title Bar、Toolbar、Status Bar 等
 - 框架里 GPUI 有、这里还没有的：多键序列的按键绑定（如 `cmd-k cmd-s`）、绑定来源优先级和 `Unbind`；无障碍树
 
-暂不做（agent 聊天用不到）：多窗口、菜单、托盘；无障碍（AccessKit 平台适配）；Windows / Linux / Web 后端；完整的代码编辑器
+暂不做多窗口、菜单、托盘、无障碍（AccessKit 平台适配）、Web 后端和完整的代码编辑器。
 
 ## 风险
 
-- Windows / Linux 上窗口库和 wgpu 都不稳定，MVP 只承诺 macOS
+- Windows 的 D3D11 和 Linux 的 wgpu 窗口后端仍需覆盖更多显卡驱动、混合 DPI 显示器和系统输入法组合。
 - 纯 MoonBit 塑形约 5 µs/字形（1 万字形 50 ms），靠两级缓存兜住；超长文档（编辑器）需要按可见区域增量排版。
   每帧重建 element 树约 0.23 ms（约 200 个元素，release，布局没变时，连续重画），按 120 帧/秒的节奏约 1.8 ms；整树重新布局约 1.1 ms
 - 后台任务只能用 C 写；要在后台跑 MoonBit 代码（例如纯 MoonBit 的解析器），得等 MoonBit 官方的多线程方案

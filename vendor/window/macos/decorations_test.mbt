@@ -1,5 +1,6 @@
 ///|
 test "set_decorations_true_preserves_traffic_lights" {
+  guard @host.MACOS else { return }
   let event_loop = @macos.EventLoop::EventLoop()
   let window = event_loop.create_window(
     @core.WindowAttributes::default().with_visible(false),

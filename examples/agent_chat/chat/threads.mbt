@@ -179,26 +179,8 @@ fn relative_time(now : Double, then : Double, tz~ : Double = 0.0) -> String {
 }
 
 ///|
-/// `date +%z` 的输出（`+0800`、`-0330`）换成毫秒偏移；读不懂时是 0。
-fn parse_tz_offset(text : String) -> Double {
-  let text = text.trim().to_owned()
-  guard text.length() == 5 else { return 0.0 }
-  let digit = (i : Int32) => text.code_unit_at(i).to_int() - '0'.to_int()
-  let hours = digit(1) * 10 + digit(2)
-  let minutes = digit(3) * 10 + digit(4)
-  guard hours >= 0 && hours < 24 && minutes >= 0 && minutes < 60 else {
-    return 0.0
-  }
-  let offset = (hours * 60 + minutes).to_double() * 60000.0
-  let sign = text.code_unit_at(0)
-  if sign == '+' {
-    offset
-  } else if sign == '-' {
-    -offset
-  } else {
-    0.0
-  }
-}
+/// 当前本地时区的 UTC 偏移（毫秒）。
+extern "C" fn local_tz_offset() -> Double = "agent_chat_local_tz_offset"
 
 // ---- 活动和未读 ----
 
@@ -841,20 +823,6 @@ fn start_clock(cx : @ui.Context[Workspace]) -> Unit {
     start_clock(cx)
   })
   |> ignore
-}
-
-///|
-/// 本地时区相对 UTC 的偏移（`date +%z`），日期显示用。
-fn Workspace::load_tz_offset(
-  self : Workspace,
-  cx : @ui.Context[Workspace],
-) -> Unit {
-  run_command(self, cx, "date", ["+%z"], "/", (this, result, cx) => {
-    if result.code == 0 && result.out.length() > 0 {
-      this.tz_offset = parse_tz_offset(result.out[0])
-      cx.notify()
-    }
-  })
 }
 
 // ---- 聊天的结束 ----

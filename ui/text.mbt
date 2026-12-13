@@ -10,11 +10,23 @@ struct Text {
   content : String
   mut resolved : ResolvedText
   mut layout : @text.TextLayout?
+  mut layout_width : Float
+  mut font_count : Int32
+  mut paint_cache : TextPaintCache?
+  mut intrinsic : @layout_geometry.Size[Double]?
 }
 
 ///|
 pub fn text(content : String) -> Text {
-  { content, resolved: default_text, layout: None, }
+  {
+    content,
+    resolved: default_text,
+    layout: None,
+    layout_width: 0.0,
+    font_count: 0,
+    paint_cache: None,
+    intrinsic: None,
+  }
 }
 
 ///|
@@ -32,29 +44,101 @@ pub impl IntoElement for String with fn into_any(self) {
 }
 
 ///|
+let text_layout_style : LayoutStyle = Style::new().layout_style()
+
+///|
 pub impl Element for Text with fn request_layout(self, window) {
   let resolved = window.text_style()
   self.resolved = resolved
-  let text_system = window.text_system()
-  let content = self.content
-  let key = text_mode_key(resolved) + text_measure_key(content, resolved.style)
-  window.request_measured_layout(
-    Style::new(),
-    (known_width, known_height, available_width, _) => {
-      let layout = layout_text(
-        text_system,
-        content,
-        resolved,
-        text_available_width(known_width, available_width),
-      )
-      // 向上取整：布局会把尺寸取整，宽度被截短会在绘制时多折出一行
-      (
-        known_width.unwrap_or(layout.width().ceil()),
-        known_height.unwrap_or(layout.height().ceil()),
-      )
-    },
-    key~,
+  self.layout = None
+  self.intrinsic = None
+  window.push_layout_node(
+    text_layout_style,
+    no_layout_children,
+    PlainText(self, resolved),
+    0,
   )
+}
+
+///|
+/// 布局测量和预绘制必须使用相同的折行判断。省略号的位置取决于确切宽度。
+fn Text::fits_width(
+  self : Text,
+  layout : @text.TextLayout,
+  width : Float,
+) -> Bool {
+  self.layout_width == width ||
+  (
+    !self.resolved.ellipsis &&
+    (self.resolved.nowrap || layout.can_reuse_at_width(width))
+  )
+}
+
+///|
+fn measure_plain_text(
+  text_system : @text.TextSystem,
+  text : Text,
+  resolved : ResolvedText,
+  known_width : Float?,
+  known_height : Float?,
+  available_width : AvailableSpace,
+) -> (Float, Float) {
+  if known_width is Some(w) && known_height is Some(h) {
+    return (w, h)
+  }
+  let width = text_available_width(known_width, available_width)
+  let layout = if text.layout is Some(previous) &&
+    text.font_count == text_system.font_count() &&
+    physical_equal(text.resolved, resolved) &&
+    (match width {
+      Some(w) => text.fits_width(previous, w)
+      // 不限宽时只能复用未自动折行、也没有截断的排版。
+      None =>
+        !resolved.ellipsis &&
+        (resolved.nowrap || previous.can_reuse_at_width(text.layout_width))
+    }) {
+    previous
+  } else {
+    layout_text(text_system, text.content, resolved, width)
+  }
+  // 宽度向上取整，避免绘制时因宽度被截短多折出一行。
+  (
+    known_width.unwrap_or(layout.width().ceil()),
+    known_height.unwrap_or(layout.height().ceil()),
+  )
+}
+
+///|
+/// 普通文字的最小、最大内容宽度都按不限宽排版。还要检查取整后的宽度：
+/// 行尾空白等可能让重新折行的结果不同，遇到这种情况仍走完整测量。
+fn Text::intrinsic_size(
+  self : Text,
+  system : @text.TextSystem,
+  resolved : ResolvedText,
+) -> @layout_geometry.Size[Double]? {
+  if self.intrinsic is Some(_) {
+    return self.intrinsic
+  }
+  if resolved.ellipsis {
+    return None
+  }
+  let layout = layout_text(system, self.content, resolved, None)
+  let w = layout.width().ceil()
+  let h = layout.height().ceil()
+  let constrained = if resolved.nowrap || layout.can_reuse_at_width(w) {
+    layout
+  } else {
+    let constrained = layout_text(system, self.content, resolved, Some(w))
+    if constrained.width().ceil() != w || constrained.height().ceil() != h {
+      return None
+    }
+    constrained
+  }
+  self.layout = Some(constrained)
+  self.layout_width = w
+  self.font_count = system.font_count()
+  self.intrinsic = Some({ width: w.to_double(), height: h.to_double(), })
+  self.intrinsic
 }
 
 ///|
@@ -123,22 +207,87 @@ fn layout_text(
 ///|
 pub impl Element for Text with fn prepaint(self, bounds, window) {
   let text_system = window.text_system()
+  // 同一叶子测量时或上一帧已经排过。布局树配对时核对内容和样式，
+  // 这里只需再核对最终宽度和可能新增的回退字体。
+  if self.layout is Some(layout) &&
+    self.font_count == text_system.font_count() &&
+    self.fits_width(layout, bounds.width) {
+    self.layout_width = bounds.width
+    return
+  }
   self.layout = Some(
     layout_text(text_system, self.content, self.resolved, Some(bounds.width)),
   )
+  self.layout_width = bounds.width
+  self.font_count = text_system.font_count()
+}
+
+///|
+/// 排版和绘制条件连续两次相同才录制，移动中的文字、计数器等不会每帧复制场景。
+/// 图元带有图集位置、变换和裁剪信息，所以这些条件也必须相同才能重放。
+priv struct TextPaintCache {
+  layout : @text.TextLayout
+  window_id : Int32
+  bounds : @scene.Bounds
+  scale : Float
+  align : TextAlign
+  color : @scene.Rgba
+  mask : @scene.ContentMask
+  transform : @scene.Transform
+  clip : @scene.ContentMask
+  opacity : Float
+  mut recording : @scene.SceneRecording?
 }
 
 ///|
 pub impl Element for Text with fn paint(self, bounds, window) {
-  if self.layout is Some(layout) {
-    window.paint_text(
+  guard self.layout is Some(layout) else { return }
+  let scene = window.scene
+  let color = window.inherited_text_color(self.resolved.color)
+  let align = self.resolved.align
+  let mask = window.content_mask()
+  let mut mark : @scene.SceneMark? = None
+  if self.paint_cache is Some(cache) &&
+    physical_equal(cache.layout, layout) &&
+    cache.window_id == window.id &&
+    cache.scale == window.scale &&
+    cache.bounds == bounds &&
+    cache.align == align &&
+    cache.color == color &&
+    cache.mask == mask &&
+    cache.opacity == scene.opacity() &&
+    cache.transform == scene.transform() &&
+    cache.clip == scene.clip() {
+    if cache.recording is Some(recording) {
+      scene.replay(recording)
+      return
+    }
+    mark = Some(scene.mark())
+  } else {
+    self.paint_cache = Some({
       layout,
-      bounds.x,
-      bounds.y,
-      window.inherited_text_color(self.resolved.color),
-      align=self.resolved.align,
-      box_width=bounds.width,
-    )
+      window_id: window.id,
+      bounds,
+      scale: window.scale,
+      align,
+      color,
+      mask,
+      opacity: scene.opacity(),
+      transform: scene.transform(),
+      clip: scene.clip(),
+      recording: None,
+    })
+  }
+  window.paint_text(
+    layout,
+    bounds.x,
+    bounds.y,
+    color,
+    align~,
+    box_width=bounds.width,
+  )
+  if mark is Some(mark) && self.paint_cache is Some(cache) {
+    cache.recording = Some(scene.record_since(mark))
   }
 }
 

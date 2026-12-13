@@ -1,6 +1,7 @@
 import {
   "xlz-star/gpui-mbt/highlight",
   "xlz-star/gpui-mbt/icons",
+  "xlz-star/gpui-mbt/internal/host",
   "xlz-star/gpui-mbt/markdown",
   "xlz-star/gpui-mbt/process",
   "xlz-star/gpui-mbt/scene",
@@ -20,6 +21,9 @@ import {
 
 supported_targets = "native"
 
+pkgtype(kind: "library")
+
 options(
   "native-stub": [ "persist.c" ],
+  link: { "native": { "stub-cc-flags": "${build.NATIVE_FLAGS}" } },
 )

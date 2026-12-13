@@ -431,7 +431,7 @@ fn Workspace::menu_do(
     DoArchive => self.set_archived(thread, !thread.archived, cx)
     DoReveal => {
       let cwd = thread.chat.read(cx.app()).cwd
-      (@process.spawn("/usr/bin/open", [cwd]) catch { _ => return }) |> ignore
+      (@process.spawn(@host.opener(), [cwd]) catch { _ => return }) |> ignore
       cx.notify()
     }
     DoCopyPath => {

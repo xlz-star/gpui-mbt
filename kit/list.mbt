@@ -12,12 +12,12 @@
 //   列表到头把滚轮交给外层，嵌套时不会拦住它。
 
 ///|
-/// 列表的按键：Esc 取消，回车确认，⌘ 回车次要确认，上下方向键移动光标。
+/// 列表的按键：Esc 取消，回车确认，Cmd 或 Ctrl 加回车次要确认，上下方向键移动光标。
 pub fn list_bindings() -> Array[@ui.KeyBinding] {
   [
     @ui.KeyBinding::new("escape", cancel, context="List"),
     @ui.KeyBinding::new("enter", confirm, context="List"),
-    @ui.KeyBinding::new("cmd-enter", confirm_secondary, context="List"),
+    @ui.KeyBinding::new(secondary_key, confirm_secondary, context="List"),
     @ui.KeyBinding::new("up", select_up, context="List"),
     @ui.KeyBinding::new("down", select_down, context="List"),
   ]
@@ -85,7 +85,7 @@ pub(open) trait ListDelegate {
     @ui.Context[ListState[Self]],
   ) -> Unit = _
   /// 确认选中的行：用户点了某一行或按了回车。确认前一定先调用过
-  /// `set_selected_index`。第二个参数是“次要”确认（按住 ⌘ 点击）。
+  /// `set_selected_index`。第二个参数是“次要”确认（按住 Cmd 或 Ctrl 点击）。
   fn confirm(Self, Bool, @ui.Window, @ui.Context[ListState[Self]]) -> Unit = _
   /// 取消，比如按了 Esc。
   fn cancel(Self, @ui.Window, @ui.Context[ListState[Self]]) -> Unit = _
@@ -866,7 +866,7 @@ fn[D : ListDelegate] ListState::render_list_item(
       cx.listener((this, e : @ui.ClickEvent, _, cx) => {
         this.set_right_clicked_index(None, cx)
         this.selected_index = Some(ix)
-        this.on_action_confirm(e.modifiers.platform, cx)
+        this.on_action_confirm(command_pressed(e.modifiers), cx)
       }),
     )
     .on_mouse_down(

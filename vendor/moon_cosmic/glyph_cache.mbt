@@ -138,6 +138,7 @@ pub fn SubpixelBin::new(pos : Float) -> (Int32, SubpixelBin) {
 ///
 /// NOTE: we keep this as a plain struct (instead of bitfields) to match the
 /// conceptual model of `cosmic-text`.
+#valtype
 pub struct CacheKey {
   /// Font ID (implementation-defined; see FontSystem)
   font_id : Int32
@@ -202,21 +203,27 @@ pub impl Show for CacheKey with fn output(self, logger) {
 }
 
 ///|
-fn u32_from_be_bytes(b : Bytes) -> UInt32 {
-  let b0 = if b.get(0) is Some(v) { v } else { 0x00 }
-  let b1 = if b.get(1) is Some(v) { v } else { 0x00 }
-  let b2 = if b.get(2) is Some(v) { v } else { 0x00 }
-  let b3 = if b.get(3) is Some(v) { v } else { 0x00 }
-  let u0 = b0.to_int().reinterpret_as_uint()
-  let u1 = b1.to_int().reinterpret_as_uint()
-  let u2 = b2.to_int().reinterpret_as_uint()
-  let u3 = b3.to_int().reinterpret_as_uint()
-  (u0 << 24) | (u1 << 16) | (u2 << 8) | u3
-}
-
-///|
-fn normalize_glyph_id(glyph_id : Int32) -> Int32 {
-  glyph_id.to_uint16().to_int()
+/// `physical` 已将基线对齐到整数像素，直接传入零分箱即可。
+fn glyph_cache_key(
+  font_id : Int32,
+  glyph_id : Int32,
+  font_size : Float,
+  x_bin : SubpixelBin,
+  y_bin : SubpixelBin,
+  font_weight : Int32,
+  flags : CacheKeyFlags,
+  optical_size : Float,
+) -> CacheKey {
+  {
+    font_id,
+    glyph_id: glyph_id.to_uint16().to_int(),
+    font_size_bits: font_size.reinterpret_as_uint(),
+    x_bin,
+    y_bin,
+    font_weight,
+    flags,
+    optical_size_bits: optical_size.reinterpret_as_uint(),
+  }
 }
 
 ///|
@@ -231,19 +238,10 @@ pub fn CacheKey::new(
 ) -> (CacheKey, Int32, Int32) {
   let (x, x_bin) = SubpixelBin::new(pos.0)
   let (y, y_bin) = SubpixelBin::new(pos.1)
-  let font_size_bits = u32_from_be_bytes(Float::to_be_bytes(font_size))
-  let normalized_glyph_id = normalize_glyph_id(glyph_id)
   (
-    {
-      font_id,
-      glyph_id: normalized_glyph_id,
-      font_size_bits,
-      x_bin,
-      y_bin,
-      font_weight,
-      flags,
-      optical_size_bits: optical_size.reinterpret_as_uint(),
-    },
+    glyph_cache_key(
+      font_id, glyph_id, font_size, x_bin, y_bin, font_weight, flags, optical_size,
+    ),
     x,
     y,
   )

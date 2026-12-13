@@ -14,28 +14,10 @@ test "agent 注册表：内置四个，Claude Code 和 Codex 经 npx 启动适�
 }
 
 ///|
-test "在 PATH 里找程序：按目录顺序，空目录跳过，带斜杠的直接看路径" {
-  let present = ["/usr/bin/git", "/opt/bin/claude", "/opt/bin/npx", "/x/run"]
-  let exists = (p : String) => present.contains(p)
-  assert_eq(
-    find_program("claude", "/usr/bin::/opt/bin", exists),
-    Some("/opt/bin/claude"),
-  )
-  assert_eq(find_program("codex", "/usr/bin:/opt/bin", exists), None)
-  assert_eq(
-    find_program("git", "/opt/bin:/usr/bin", exists),
-    Some("/usr/bin/git"),
-  )
-  assert_eq(find_program("/x/run", "", exists), Some("/x/run"))
-  assert_eq(find_program("/x/none", "/x", exists), None)
-  assert_eq(find_program("git", "", exists), None)
-}
-
-///|
 test "检测可用性：缺哪个程序记哪个，Claude Code 要 npx 和 claude 都在" {
   let agents = builtin_agents(["omp", "--mode", "acp"])
-  let present = ["/b/omp", "/b/npx", "/b/codex", "/b/opencode"]
-  detect_agents(agents, "/b", p => present.contains(p))
+  let present = ["omp", "npx", "codex", "opencode"]
+  detect_agents(agents, p => present.contains(p))
   assert_eq(agents.map(a => a.available()), [true, false, true, true])
   assert_eq(agents[1].missing, ["claude"])
   assert_true(agents[1].unavailable().contains("`claude`"))
@@ -43,7 +25,7 @@ test "检测可用性：缺哪个程序记哪个，Claude Code 要 npx 和 claud
   assert_eq(agents[0].unavailable(), "")
   // 一个都没有：两个程序都缺，说明里都列出来
   let none = builtin_agents(["omp"])
-  detect_agents(none, "/nowhere", _ => false)
+  detect_agents(none, _ => false)
   assert_eq(none[2].missing, ["npx", "codex"])
   assert_true(none[2].unavailable().contains("`npx`、`codex`"))
 }
@@ -51,14 +33,14 @@ test "检测可用性：缺哪个程序记哪个，Claude Code 要 npx 和 claud
 ///|
 test "默认 agent：上次选的还能用就用它，否则第一个能用的" {
   let agents = builtin_agents(["omp"])
-  detect_agents(agents, "/b", p => p == "/b/npx" || p == "/b/codex")
+  detect_agents(agents, p => p == "npx" || p == "codex")
   // omp、claude、opencode 都没有，codex 能用
   assert_eq(pick_default_agent(agents, Some("codex")), "codex")
   assert_eq(pick_default_agent(agents, Some("claude")), "codex")
   assert_eq(pick_default_agent(agents, Some("zzz")), "codex")
   assert_eq(pick_default_agent(agents, None), "codex")
   let nothing = builtin_agents(["omp"])
-  detect_agents(nothing, "/b", _ => false)
+  detect_agents(nothing, _ => false)
   assert_eq(pick_default_agent(nothing, None), "omp")
 }
 
@@ -190,13 +172,24 @@ test "Codex 适配器的状态：重连、连接失败、系统错误，其它�
 }
 
 ///|
-test "项目目录里的判断：agent 报的 /private/tmp 路径和项目的 /tmp 写法算同一个目录" {
-  assert_true(path_inside("/private/tmp/p/a.txt", "/tmp/p"))
-  assert_true(path_inside("/tmp/p/a.txt", "/private/tmp/p/"))
-  assert_true(path_inside("/private/var/folders/x/a", "/var/folders/x"))
+test "只有 macOS 把 /private/tmp 和 /private/var 视为目录别名" {
+  assert_eq(path_inside("/private/tmp/p/a.txt", "/tmp/p"), @host.MACOS)
+  assert_eq(path_inside("/tmp/p/a.txt", "/private/tmp/p/"), @host.MACOS)
+  assert_eq(
+    path_inside("/private/var/folders/x/a", "/var/folders/x"),
+    @host.MACOS,
+  )
   assert_false(path_inside("/private/tmp/p2/a.txt", "/tmp/p"))
   assert_false(path_inside("/private/other/p/a.txt", "/other/p"))
   assert_false(path_inside("/private/tmp/p/../x", "/tmp/p"))
+  if @host.WINDOWS {
+    assert_true(path_inside("C:\\work\\p\\a.txt", "C:/work/p"))
+    assert_false(path_inside("C:/work/p\\..\\q/a.txt", "C:\\work\\p"))
+    assert_false(path_inside("C:/work/p2/a.txt", "C:\\work\\p"))
+    assert_false(path_inside("D:/work/p/a.txt", "C:\\work\\p"))
+    assert_true(path_inside("C:/work/p", "C:\\work\\p\\"))
+    assert_false(path_inside("C:", "C:/"))
+  }
 }
 
 ///|
@@ -213,10 +206,7 @@ test "自动批准编辑：Claude 的编辑请求选“允许一次”，不替�
   let pick = (mode : PermissionMode, kind : String, path : String) => {
     auto_approve(mode, kind, [path], "/tmp/p", options).map(o => o.id)
   }
-  assert_eq(
-    pick(AcceptEdits, "edit", "/private/tmp/p/a.txt"),
-    Some("allow-once"),
-  )
+  assert_eq(pick(AcceptEdits, "edit", "/tmp/p/a.txt"), Some("allow-once"))
   assert_eq(
     pick(FullAccess, "execute", "/private/tmp/p/a.txt"),
     Some("allow-once"),
@@ -294,8 +284,18 @@ test "Codex 的工具调用开头标题是空串：不盖掉后面的标题，�
 }
 
 ///|
-test "路径显示：/private/tmp 开头的路径在 /tmp 下的项目里显示相对路径" {
-  assert_eq(display_path("/tmp/p", "/private/tmp/p/src/a.txt"), "src/a.txt")
+test "路径显示：项目内文件显示相对路径，按平台处理别名和分隔符" {
+  assert_eq(
+    display_path("/tmp/p", "/private/tmp/p/src/a.txt"),
+    if @host.MACOS {
+      "src/a.txt"
+    } else {
+      "/private/tmp/p/src/a.txt"
+    },
+  )
+  if @host.WINDOWS {
+    assert_eq(display_path("C:\\repo", "C:/repo/src\\a.txt"), "src/a.txt")
+  }
   assert_eq(display_path("/tmp/p/", "/tmp/p/a.txt"), "a.txt")
   assert_eq(display_path("/tmp/p", "/etc/hosts"), "/etc/hosts")
 }
@@ -317,7 +317,7 @@ fn saved_thread(agent : String, session : String) -> SavedThread {
   {
     id: "t1",
     project: "/p",
-    cwd: "/tmp",
+    cwd: ".",
     session,
     agent,
     title: "标题",

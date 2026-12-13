@@ -16,6 +16,7 @@ struct SceneMark {
 
 ///|
 pub fn Scene::mark(self : Scene) -> SceneMark {
+  self.flush_batch()
   {
     quads: self.quads.length(),
     shadows: self.shadows.length(),
@@ -47,6 +48,7 @@ struct SceneRecording {
 ///|
 /// 复制 `mark` 之后插入的图元。
 pub fn Scene::record_since(self : Scene, mark : SceneMark) -> SceneRecording {
+  self.flush_batch()
   let runs = []
   if mark.batches > 0 {
     let last = self.batches[mark.batches - 1]
@@ -126,20 +128,5 @@ pub fn Scene::replay(self : Scene, recording : SceneRecording) -> Unit {
         image += n
       }
     }
-  }
-}
-
-///|
-/// 追加连续 `len` 个同类图元的批次；和最后一批同类时并进去。
-fn Scene::push_run(
-  self : Scene,
-  kind : PrimitiveKind,
-  start : Int32,
-  len : Int32,
-) -> Unit {
-  match self.batches.last() {
-    Some(last) if last.kind == kind =>
-      self.batches[self.batches.length() - 1] = { ..last, len: last.len + len, }
-    _ => self.batches.push({ kind, start, len, })
   }
 }

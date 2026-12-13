@@ -1,0 +1,4 @@
+import {
+  "moonbitlang/core/string",
+  "xlz-star/gpui-mbt/vendor/moon_swash/internal",
+}

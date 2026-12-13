@@ -2,3 +2,4 @@ _build/
 target/
 .mooncakes/
 dist/
+internal/host/target.mbt

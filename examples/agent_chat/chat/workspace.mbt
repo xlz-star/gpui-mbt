@@ -90,7 +90,7 @@ struct Workspace {
   mut toast : String?
   mut toast_timer : @ui.Timer?
   /// 本地时区相对 UTC 的偏移（毫秒），显示日期用
-  mut tz_offset : Double
+  tz_offset : Double
   /// 观察输入框和聊天的订阅已经建立（第一次渲染时建立，见 `Workspace::attach`）
   mut attached : Bool
   /// Dock 图标上显示的角标，见 `Workspace::sync_badge`
@@ -116,9 +116,7 @@ pub fn Workspace::new(
 ) -> Workspace {
   let prefs = Preferences::new()
   let agents = builtin_agents(command)
-  detect_agents(agents, @env.get_env_var("PATH").unwrap_or(""), path => {
-    @fs.path_exists(path)
-  })
+  detect_agents(agents, @process.program_available)
   cx.app().bind_keys(workspace_bindings())
   let rename_style : @ui.TextInputStyle = {
     ..bare_input_style(),
@@ -188,7 +186,7 @@ pub fn Workspace::new(
     badge: "",
     toast: None,
     toast_timer: None,
-    tz_offset: 0.0,
+    tz_offset: local_tz_offset(),
     attached: false,
     focus_side: false,
   }
@@ -272,7 +270,14 @@ pub fn Workspace::new(
     (Some((index, _)), None) => workspace.active = index
     _ => {
       let chat = cx.new_entity(cx => {
-        Chat::new(cx, first_agent, dirs[0], prefs, prompt?, idle_timeout~)
+        Chat::new(
+          cx,
+          first_agent,
+          workspace.projects[first].path,
+          prefs,
+          prompt?,
+          idle_timeout~,
+        )
       })
       workspace.add_thread(first, chat, cx) |> ignore
       workspace.active = workspace.threads.length() - 1
@@ -283,7 +288,6 @@ pub fn Workspace::new(
     chat.set_foreground(true, cx)
   })
   start_clock(cx)
-  workspace.load_tz_offset(cx)
   workspace
 }
 
@@ -294,10 +298,11 @@ fn Workspace::add_project(
   path : String,
   cx : @ui.Context[Workspace],
 ) -> Int32 {
-  let path = if path.length() > 1 {
-    path.trim_end(chars="/").to_owned()
-  } else {
+  let path = @host.slashes(path)
+  let path = if path == "/" || (@host.drive_rooted(path) && path.length() == 3) {
     path
+  } else {
+    path.trim_end(chars="/").to_owned()
   }
   for i, project in self.projects {
     if project.path == path {
@@ -325,22 +330,14 @@ fn Workspace::pick_project(
   self : Workspace,
   cx : @ui.Context[Workspace],
 ) -> Unit {
-  run_command(
-    self,
-    cx,
-    "/usr/bin/osascript",
-    [
-      "-e", "POSIX path of (choose folder with prompt \"选择项目文件夹\")",
-    ],
-    "/",
-    (this, result, cx) => {
-      // 取消时退出状态不是 0
-      guard result.code == 0 && result.out.length() > 0 else { return }
-      let index = this.add_project(result.out[0], cx)
-      this.projects[index].collapsed = false
-      this.open_thread(index, false, cx)
-    },
-  )
+  let (program, args, cwd) = file_dialog(true)
+  run_command(self, cx, program, args, cwd, (this, result, cx) => {
+    // 取消时退出状态不是 0
+    guard result.code == 0 && result.out.length() > 0 else { return }
+    let index = this.add_project(result.out[0], cx)
+    this.projects[index].collapsed = false
+    this.open_thread(index, false, cx)
+  })
 }
 
 ///|
@@ -1013,11 +1010,10 @@ fn icon_button(id : String, icon : @icons.IconName) -> @ui.Div {
 ///|
 /// 路径的最后一段。
 fn basename(path : String) -> String {
-  let mut last = path
-  for part in path.split("/") {
-    if !part.is_empty() {
-      last = part.to_owned()
-    }
+  let path = @host.slashes(path)
+  let trimmed = path.trim_end(chars="/")
+  match trimmed.rev_find("/") {
+    Some(i) => trimmed.clamped_view(start=i + 1).to_owned()
+    None => if trimmed.is_empty() { path } else { trimmed.to_owned() }
   }
-  last
 }

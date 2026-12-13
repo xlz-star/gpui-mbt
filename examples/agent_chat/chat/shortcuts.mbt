@@ -2,6 +2,17 @@
 // 面板、Cmd+B 开关侧栏、Cmd+Option+B 开关右面板、Cmd+1…9 切到侧栏里第 n 个线程、
 // Ctrl+Tab / Ctrl+Shift+Tab 下一个 / 上一个线程、Cmd+Shift+E 文件列表。命令面板里
 // 的命令和这些快捷键用同一套 `Command`。
+// Windows 和 Linux 上使用 Ctrl 代替 Cmd，Alt 代替 Option。
+
+///|
+let command_modifier : String = if @host.MACOS { "cmd" } else { "ctrl" }
+
+///|
+let command_enter_label : String = if @host.MACOS {
+  "⌘回车"
+} else {
+  "Ctrl+回车"
+}
 
 ///|
 let new_thread_action : @ui.Action = @ui.action("workspace::new_thread")
@@ -57,18 +68,22 @@ let palette_accept_action : @ui.Action = @ui.action("workspace::palette_accept")
 /// 回车、Esc、上下键先给它们。
 fn workspace_bindings() -> Array[@ui.KeyBinding] {
   let bindings = [
-    ("cmd-n", new_thread_action),
-    ("cmd-shift-n", new_worktree_action),
-    ("cmd-k", palette_action),
-    ("cmd-b", toggle_sidebar_action),
-    ("cmd-alt-b", toggle_panel_action),
-    ("cmd-shift-e", show_files_action),
+    ("\{command_modifier}-n", new_thread_action),
+    ("\{command_modifier}-shift-n", new_worktree_action),
+    ("\{command_modifier}-k", palette_action),
+    ("\{command_modifier}-b", toggle_sidebar_action),
+    ("\{command_modifier}-alt-b", toggle_panel_action),
+    ("\{command_modifier}-shift-e", show_files_action),
     ("ctrl-tab", next_thread_action),
     ("ctrl-shift-tab", previous_thread_action),
   ].map(entry => @ui.KeyBinding::new(entry.0, entry.1, context="Workspace"))
   for i, action in nth_thread_actions {
     bindings.push(
-      @ui.KeyBinding::new("cmd-\{i + 1}", action, context="Workspace"),
+      @ui.KeyBinding::new(
+        "\{command_modifier}-\{i + 1}",
+        action,
+        context="Workspace",
+      ),
     )
   }
   bindings.push(
@@ -142,11 +157,11 @@ fn Command::icon(self : Command) -> @icons.IconName {
 /// 快捷键的显示文字，没有快捷键时为空。
 fn Command::shortcut(self : Command) -> String {
   match self {
-    NewThread => "⌘N"
-    NewWorktreeThread => "⇧⌘N"
-    ToggleSidebar => "⌘B"
-    TogglePanel => "⌥⌘B"
-    ShowFiles => "⇧⌘E"
+    NewThread => if @host.MACOS { "⌘N" } else { "Ctrl+N" }
+    NewWorktreeThread => if @host.MACOS { "⇧⌘N" } else { "Ctrl+Shift+N" }
+    ToggleSidebar => if @host.MACOS { "⌘B" } else { "Ctrl+B" }
+    TogglePanel => if @host.MACOS { "⌥⌘B" } else { "Ctrl+Alt+B" }
+    ShowFiles => if @host.MACOS { "⇧⌘E" } else { "Ctrl+Shift+E" }
     AddProject => ""
   }
 }

@@ -21,6 +21,8 @@ priv struct LayoutNode {
   /// 子节点在同一帧里的编号
   children : Array[LayoutId]
   measure : Measure
+  /// 这一节点的布局缓存是否还依赖过常规测量（例如给定宽度后的折行）。
+  mut measured : Bool
   /// 配对用的键（编号路径的散列，见 `element_path_key`）；0 表示没有键
   mut key : UInt64
   /// 父节点在同一帧里的编号，父节点登记时填写；没有父节点时为 -1
@@ -41,6 +43,8 @@ priv enum Measure {
   Container
   /// 测量叶子：缓存键（没有键时每帧都重新测量）和测量函数
   Measured(String?, MeasureFn)
+  /// 单独保存请求布局时的样式。文字内容不可变，绘制缓存跟随配对的叶子。
+  PlainText(Text, ResolvedText)
 }
 
 ///|
@@ -50,6 +54,20 @@ fn Measure::reusable(self : Measure, previous : Measure) -> Bool {
     (Container, Container) => true
     (Measured(Some(key), _), Measured(Some(previous_key), _)) =>
       key == previous_key
+    (PlainText(text, a), PlainText(old, b)) =>
+      (physical_equal(text.content, old.content) || text.content == old.content) &&
+      a.ellipsis == b.ellipsis &&
+      (a.ellipsis || a.nowrap == b.nowrap) &&
+      (
+        physical_equal(a.style, b.style) ||
+        (
+          a.style.font_size == b.style.font_size &&
+          a.style.line_height == b.style.line_height &&
+          a.style.weight == b.style.weight &&
+          a.style.italic == b.style.italic &&
+          a.style.family == b.style.family
+        )
+      )
     _ => false
   }
 }
@@ -58,7 +76,8 @@ fn Measure::reusable(self : Measure, previous : Measure) -> Bool {
 /// 一棵跨帧保留的布局树。窗口的元素树用一棵；单独布局的子树（`LayoutRoot`，
 /// 见 `layout_root.mbt`）各用一棵。
 priv struct LayoutState {
-  mut tree : @layout_tree.ChicleTree[Unit]
+  /// 测量叶子的上下文指向本帧的节点下标。节点移位时只改下标，保留布局缓存。
+  mut tree : @layout_tree.ChicleTree[Ref[Int32]]
   /// 上一帧提交给布局树的节点，按登记顺序
   mut nodes : Array[LayoutNode]
   /// 本帧登记的节点
@@ -73,8 +92,6 @@ priv struct LayoutState {
   mut spare_keys : @hashmap.HashMap[UInt64, Int32]
   /// 布局树里已删除的节点数（chicle 不复用节点槽位）
   mut removed : Int32
-  /// 本帧测量叶子的测量函数，按 chicle 节点编号
-  measures : @hashmap.HashMap[Int32, MeasureFn]
   /// 上一次计算之后布局树有变化（增删节点、改样式、子节点或测量键）
   mut changed : Bool
   /// 上一次计算的根节点（chicle 编号）和两个方向的可用空间
@@ -92,7 +109,6 @@ fn LayoutState::new() -> LayoutState {
     keys: @hashmap.HashMap([]),
     spare_keys: @hashmap.HashMap([]),
     removed: 0,
-    measures: @hashmap.HashMap([]),
     changed: true,
     computed: None,
   }
@@ -115,7 +131,6 @@ fn Window::begin_layout_frame(self : Window) -> Unit {
   }
   state.next_nodes.clear()
   state.next_keyed_nodes.clear()
-  state.measures.clear()
 }
 
 ///|
@@ -143,6 +158,7 @@ fn Window::push_layout_node(
     style,
     children,
     measure,
+    measured: false,
     key,
     parent: -1,
     keyed: false,
@@ -329,6 +345,27 @@ fn LayoutState::match_keys(self : LayoutState) -> Unit {
 }
 
 ///|
+/// 子节点按登记编号逐个相同，根和兄弟的顺序就都没变。还要核对给键顺序，
+/// 因为一组重复键里只有第一个按键配对。样式和测量结果仍逐个检查。
+fn LayoutState::same_structure(self : LayoutState) -> Bool {
+  if self.nodes.length() != self.next_nodes.length() ||
+    self.keyed_nodes != self.next_keyed_nodes {
+    return false
+  }
+  for i, node in self.next_nodes {
+    let old = self.nodes[i]
+    if node.key != old.key ||
+      (
+        !physical_equal(node.children, old.children) &&
+        node.children != old.children
+      ) {
+      return false
+    }
+  }
+  true
+}
+
+///|
 /// 把本帧登记的节点和上一帧的配对，填写两帧节点的 `partner`。
 ///
 /// 1. 有键的按键配对，见 `LayoutState::match_keys`。
@@ -403,50 +440,55 @@ fn layout_children_ids(
 /// 删掉。有任何变化时记下，让 `compute_layout` 重新计算。
 fn Window::commit_layout(self : Window) -> Unit {
   let state = self.layout_state
-  state.match_nodes()
   let previous = state.nodes
   let next = state.next_nodes
   let tree = state.tree
-  let measures = state.measures
   layout_call(() => {
-    let mut matched = 0
-    for node in next {
-      if node.partner >= 0 {
-        matched += 1
-        let old = previous[node.partner]
-        node.id = old.id
-        // 子节点先登记，编号已经定了。子节点有变化的先拆开，等所有节点都拆完
-        // 再接上：节点换了父节点时，不会同时挂在新旧两个父节点下，也不会暂时
-        // 成环
-        if !same_layout_children(node, next, old, previous) {
-          node.relink = true
-          if !old.children.is_empty() {
-            tree.set_children(node.id, [])
+    let same = state.same_structure()
+    if !same {
+      state.match_nodes()
+      let mut matched = 0
+      for i, node in next {
+        if node.partner >= 0 {
+          matched += 1
+          let old = previous[node.partner]
+          node.id = old.id
+          // 子节点先登记，编号已经定了。子节点有变化的先拆开，等所有节点都拆完
+          // 再接上：节点换了父节点时，不会同时挂在新旧两个父节点下，也不会暂时
+          // 成环
+          if !same_layout_children(node, next, old, previous) {
+            node.relink = true
+            if !old.children.is_empty() {
+              tree.set_children(node.id, [])
+            }
           }
-        }
-      } else {
-        // chicle 的 flex 算法按“有没有上下文”区分测量叶子和空容器
-        let style = node.style.to_chicle()
-        node.id = match node.measure {
-          Measured(_, _) => tree.new_leaf_with_context(style, ())
-          Container => tree.new_leaf(style)
-        }
-        state.changed = true
-      }
-      if node.measure is Measured(_, measure) {
-        measures.set(node.id, measure)
-      }
-    }
-    if matched < previous.length() {
-      for old in previous {
-        if old.partner < 0 {
-          tree.remove(old.id)
-          state.removed += 1
+        } else {
+          // chicle 的 flex 算法按“有没有上下文”区分测量叶子和空容器
+          let style = node.style.to_chicle()
+          node.id = match node.measure {
+            Measured(_, _) | PlainText(_, _) =>
+              tree.new_leaf_with_context(style, Ref(i))
+            Container => tree.new_leaf(style)
+          }
           state.changed = true
         }
       }
+      if matched < previous.length() {
+        for old in previous {
+          if old.partner < 0 {
+            tree.remove(old.id)
+            state.removed += 1
+            state.changed = true
+          }
+        }
+      }
     }
-    for node in next {
+    for i, node in next {
+      if same {
+        node.id = previous[i].id
+        node.keyed = previous[i].keyed
+        node.partner = i
+      }
       guard node.partner >= 0 else {
         if !node.children.is_empty() {
           tree.set_children(node.id, layout_children_ids(node, next))
@@ -454,8 +496,9 @@ fn Window::commit_layout(self : Window) -> Unit {
         continue
       }
       let old = previous[node.partner]
+      let moved = i != node.partner
       node.partner = -1
-      if node.style != old.style {
+      if !physical_equal(node.style, old.style) && node.style != old.style {
         tree.set_style(node.id, node.style.to_chicle())
         state.changed = true
       }
@@ -465,19 +508,51 @@ fn Window::commit_layout(self : Window) -> Unit {
         state.changed = true
       }
       match (node.measure, old.measure) {
-        (Measured(_, _), Container) => {
-          tree.set_node_context(node.id, ())
+        (Container, Container) => ()
+        (_, Container) => {
+          tree.set_node_context(node.id, Ref(i))
           state.changed = true
         }
-        (Container, Measured(_, _)) => {
+        (Container, _) => {
           tree.clear_node_context(node.id)
           state.changed = true
         }
-        (measure, old_measure) =>
+        (measure, old_measure) => {
+          if moved {
+            let index = tree.node_context(node.id).unwrap()
+            index.val = i
+          }
           if !measure.reusable(old_measure) {
+            // 只有此前所有尺寸请求都只用过固有尺寸，才能凭它判断文字变化
+            // 是否影响祖先。新的排版仍用于绘制，不继承旧字形和图元。
+            if !old.measured &&
+              old_measure is PlainText(previous_text, previous_style) &&
+              previous_text.intrinsic is Some(before) &&
+              physical_equal(previous_text.resolved, previous_style) &&
+              measure is PlainText(text, resolved) &&
+              text.intrinsic_size(self.text_system(), resolved) is Some(after) &&
+              before.width == after.width &&
+              before.height == after.height {
+              continue
+            }
             tree.mark_dirty(node.id)
             state.changed = true
+          } else if measure is PlainText(text, a) &&
+            old_measure is PlainText(old_text, b) {
+            node.measured = old.measured
+            if old_text.font_count == self.text_system().font_count() {
+              text.intrinsic = old_text.intrinsic
+              // 装饰不影响测量，但会改变排版里保存的线段。
+              if a.style.underline == b.style.underline &&
+                a.style.strikethrough == b.style.strikethrough {
+                text.layout = old_text.layout
+                text.layout_width = old_text.layout_width
+                text.font_count = old_text.font_count
+                text.paint_cache = old_text.paint_cache
+              }
+            }
           }
+        }
       }
     }
   })
@@ -513,24 +588,48 @@ fn Window::compute_layout(
   if !state.changed && state.computed == computed {
     return
   }
-  let measures = state.measures
+  let nodes = state.nodes
+  let text_system = self.text_system()
   layout_call(() => {
     state.tree.compute_layout_with_measure(
       state.nodes[root.0].id,
       { width: layout_space(width), height: layout_space(height), },
-      (known, available, node, _context, _style) => {
-        match measures.get(node) {
-          Some(measure) => {
-            let (w, h) = measure(
-              known.width.map(Float::from_double),
-              known.height.map(Float::from_double),
-              available_space(available.width),
-              available_space(available.height),
-            )
+      (known, available, _, context, _) => {
+        match context {
+          Some(index) => {
+            let node = nodes[index.val]
+            let (w, h) = match node.measure {
+              PlainText(text, resolved) => {
+                node.measured = true
+                measure_plain_text(
+                  text_system,
+                  text,
+                  resolved,
+                  known.width.map(Float::from_double),
+                  known.height.map(Float::from_double),
+                  available_space(available.width),
+                )
+              }
+              Container => abort("容器不应带测量上下文")
+              Measured(_, measure) =>
+                measure(
+                  known.width.map(Float::from_double),
+                  known.height.map(Float::from_double),
+                  available_space(available.width),
+                  available_space(available.height),
+                )
+            }
             { width: w.to_double(), height: h.to_double(), }
           }
           // 没有子元素的容器
           None => { width: 0.0, height: 0.0, }
+        }
+      },
+      intrinsic=index => {
+        match nodes[index.val].measure {
+          PlainText(text, resolved) =>
+            text.intrinsic_size(text_system, resolved)
+          _ => None
         }
       },
     )

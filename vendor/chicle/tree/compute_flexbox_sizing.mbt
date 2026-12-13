@@ -89,44 +89,87 @@ fn[C] fx_determine_container_main_size(
               let style_max = fx_size_main(item.max_size, dir)
               let main_margin = fx_rect_main_sum(item.margin, dir)
               // 横向容器里基准尺寸至少是子项自己的主轴尺寸样式（和浏览器一致），
-              // 纵向容器只看基准尺寸
+              // 纵向容器只看基准尺寸。下面的上下限各自只取这个数值（`flex-shrink` /
+              // `flex-grow` 为 0 时才有），数值直接算，不拼 `Option`
               let clamping_basis = if dir.is_row {
-                fx_opt_max(Some(item.flex_basis), style_preferred)
+                match style_preferred {
+                  Some(preferred) =>
+                    if item.flex_basis > preferred {
+                      item.flex_basis
+                    } else {
+                      preferred
+                    }
+                  None => item.flex_basis
+                }
               } else {
-                Some(item.flex_basis)
+                item.flex_basis
               }
-              let flex_basis_min = if item.flex_shrink == 0.0 {
-                clamping_basis
-              } else {
-                None
+              let has_flex_basis_min = item.flex_shrink == 0.0
+              let has_flex_basis_max = item.flex_grow == 0.0
+              let resolved_minimum = item.resolved_minimum_main_size
+              // `fx_opt_or(fx_opt_max(style_min, flex_basis_min), flex_basis_min)`：
+              // 两个都有取大的，只有样式的下限取它，只有基准尺寸的取它，都没有取自动下限
+              let min_candidate = match style_min {
+                Some(style_min_value) =>
+                  if has_flex_basis_min {
+                    if style_min_value > clamping_basis {
+                      style_min_value
+                    } else {
+                      clamping_basis
+                    }
+                  } else {
+                    style_min_value
+                  }
+                None =>
+                  if has_flex_basis_min {
+                    clamping_basis
+                  } else {
+                    resolved_minimum
+                  }
               }
-              let flex_basis_max = if item.flex_grow == 0.0 {
-                clamping_basis
-              } else {
-                None
+              let min_main_size = fx_maxf(min_candidate, resolved_minimum)
+              // `fx_opt_or(fx_opt_min(style_max, flex_basis_max), flex_basis_max)`
+              let max_main_size = match style_max {
+                Some(style_max_value) =>
+                  if has_flex_basis_max {
+                    if style_max_value < clamping_basis {
+                      style_max_value
+                    } else {
+                      clamping_basis
+                    }
+                  } else {
+                    style_max_value
+                  }
+                None =>
+                  if has_flex_basis_max {
+                    clamping_basis
+                  } else {
+                    1.0 / 0.0
+                  }
               }
-              let min_main_size = fx_max(
-                fx_opt_or(fx_opt_max(style_min, flex_basis_min), flex_basis_min).unwrap_or(
-                  item.resolved_minimum_main_size,
-                ),
-                Some(item.resolved_minimum_main_size),
-              )
-              let max_main_size = fx_opt_or(
-                fx_opt_min(style_max, flex_basis_max),
-                flex_basis_max,
-              ).unwrap_or(1.0 / 0.0)
 
               // 上下限已经把尺寸定死了，就不用量内容尺寸了
-              let early : Double? = match
-                (min_main_size, style_preferred, max_main_size) {
-                (min, Some(pref), max) if max <= min || max <= pref =>
-                  Some(fx_max(fx_min(pref, Some(max)), Some(min)) + main_margin)
-                (min, _, max) if max <= min => Some(min + main_margin)
-                _ => None
+              let mut early_found = false
+              let mut early_value = 0.0
+              match style_preferred {
+                Some(preferred) if max_main_size <= min_main_size ||
+                  max_main_size <= preferred => {
+                  early_found = true
+                  early_value = fx_maxf(
+                      fx_minf(preferred, max_main_size),
+                      min_main_size,
+                    ) +
+                    main_margin
+                }
+                _ =>
+                  if max_main_size <= min_main_size {
+                    early_found = true
+                    early_value = min_main_size + main_margin
+                  }
               }
-              let content_contribution = match early {
-                Some(v) => v
-                None =>
+              let content_contribution = match early_found {
+                true => early_value
+                false =>
                   if fx_item_is_scroll_container(item) {
                     item.flex_basis + main_margin
                   } else {
@@ -158,25 +201,28 @@ fn[C] fx_determine_container_main_size(
                         // 交叉轴上的可用空间，扣掉外边距，按上下限夹取
                         let child_min_cross = fx_size_cross(item.min_size, dir)
                         let child_max_cross = fx_size_cross(item.max_size, dir)
-                        let cross_axis_available_space = fx_avail_clamp(
-                          fx_avail_map_definite(
-                            fx_size_cross(available_space, dir),
-                            val => {
-                              fx_maxf(
-                                val - fx_rect_cross_sum(item.margin, dir),
-                                0.0,
-                              )
-                            },
-                          ),
-                          child_min_cross,
-                          child_max_cross,
-                        )
+                        let cross_axis_available_space = match
+                          fx_size_cross(available_space, dir) {
+                          @geometry.AvailDefinite(val) =>
+                            @geometry.AvailDefinite(
+                              fx_clamp(
+                                fx_maxf(
+                                  val - fx_rect_cross_sum(item.margin, dir),
+                                  0.0,
+                                ),
+                                child_min_cross,
+                                child_max_cross,
+                              ),
+                            )
+                          space => space
+                        }
                         let child_available_space = fx_size_with_cross(
                           available_space, dir, cross_axis_available_space,
                         )
 
                         // 交给子项的已知尺寸：交叉轴上样式给了就是它（按经宽高比换算
-                        // 的上下限夹过），`stretch` 而且没给时是交叉轴上的可用空间
+                        // 的上下限夹过），`stretch` 而且没给时是交叉轴上的可用空间。
+                        // 主轴上没有已知尺寸
                         let transferred_min_size = fx_opt_size_apply_aspect(
                           item.min_size,
                           item.aspect_ratio,
@@ -185,27 +231,21 @@ fn[C] fx_determine_container_main_size(
                           item.max_size,
                           item.aspect_ratio,
                         )
-                        let mut child_known_dimensions = fx_opt_size_with_main(
-                          item.size,
-                          dir,
-                          None,
-                        )
-                        child_known_dimensions = fx_opt_size_with_cross(
-                          child_known_dimensions,
-                          dir,
-                          fx_opt_clamp(
-                            fx_size_cross(child_known_dimensions, dir),
-                            fx_size_cross(transferred_min_size, dir),
-                            fx_size_cross(transferred_max_size, dir),
-                          ),
+                        let mut known_cross = fx_opt_clamp(
+                          fx_size_cross(item.size, dir),
+                          fx_size_cross(transferred_min_size, dir),
+                          fx_size_cross(transferred_max_size, dir),
                         )
                         if item.align_self is ItemsStretch &&
-                          fx_size_cross(child_known_dimensions, dir) is None {
-                          child_known_dimensions = fx_opt_size_with_cross(
-                            child_known_dimensions,
-                            dir,
-                            fx_avail_into_opt(cross_axis_available_space),
+                          known_cross is None {
+                          known_cross = fx_avail_into_opt(
+                            cross_axis_available_space,
                           )
+                        }
+                        let child_known_dimensions = if known_cross is None {
+                          no_known_dimensions
+                        } else {
+                          fx_opt_size_from_cross(dir, known_cross)
                         }
                         let measured_main_size = view.measure_child_size(
                           item.node,
@@ -218,15 +258,12 @@ fn[C] fx_determine_container_main_size(
                           } else {
                             AbsoluteAxis::Vertical
                           },
-                          Line(start=false, end=false),
+                          no_collapse_margins,
                         )
 
                         // 交叉轴上已知的尺寸经宽高比换算过来，是主轴尺寸的下限
                         let transferred_main_size = match
-                          (
-                            item.aspect_ratio,
-                            fx_size_cross(child_known_dimensions, dir),
-                          ) {
+                          (item.aspect_ratio, known_cross) {
                           (Some(ratio), Some(cross)) =>
                             Some(
                               if dir.is_row {
@@ -291,12 +328,8 @@ fn[C] fx_determine_container_main_size(
                 0.0
               }
               let size = item.flex_basis + flex_contribution
-              item.outer_target_size = fx_size_with_main(
-                item.outer_target_size,
-                dir,
-                size,
-              )
-              item.target_size = fx_size_with_main(item.target_size, dir, size)
+              item.set_outer_target_main(dir, size)
+              item.set_target_main(dir, size)
               item_main_size_sum = item_main_size_sum + size
             }
             let gap_sum = fx_sum_axis_gaps(main_axis_gap, line.items.length())
@@ -317,16 +350,8 @@ fn[C] fx_determine_container_main_size(
     main_content_box_inset - fx_point_main(constants.scrollbar_gutter, dir),
   )
   let inner_main_size = fx_maxf(outer_main_size - main_content_box_inset, 0.0)
-  constants.container_size = fx_size_with_main(
-    constants.container_size,
-    dir,
-    outer_main_size,
-  )
-  constants.inner_container_size = fx_size_with_main(
-    constants.inner_container_size,
-    dir,
-    inner_main_size,
-  )
+  constants.set_container_main(dir, outer_main_size)
+  constants.set_inner_container_main(dir, inner_main_size)
   constants.node_inner_size = fx_size_with_main(
     constants.node_inner_size,
     dir,
@@ -352,7 +377,7 @@ fn fx_resolve_flexible_lengths(
   let mut total_hypothetical_outer_main_size = 0.0
   for child in items {
     total_hypothetical_outer_main_size = total_hypothetical_outer_main_size +
-      fx_size_main(child.hypothetical_outer_size, dir)
+      child.hyp_outer_main(dir)
   }
   let used_flex_factor = total_main_axis_gap +
     total_hypothetical_outer_main_size
@@ -363,19 +388,14 @@ fn fx_resolve_flexible_lengths(
 
   // 2. 不伸缩的子项先定下来：两个伸缩系数都是 0，或者伸缩只会让它越过基准尺寸的
   for child in items {
-    let inner_target_size = fx_size_main(child.hypothetical_inner_size, dir)
-    child.target_size = fx_size_with_main(
-      child.target_size,
-      dir,
-      inner_target_size,
-    )
+    let inner_target_size = child.hyp_inner_main(dir)
+    child.set_target_main(dir, inner_target_size)
     if exactly_sized ||
       (child.flex_grow == 0.0 && child.flex_shrink == 0.0) ||
       (growing && child.flex_basis > inner_target_size) ||
       (shrinking && child.flex_basis < inner_target_size) {
       child.frozen = true
-      child.outer_target_size = fx_size_with_main(
-        child.outer_target_size,
+      child.set_outer_target_main(
         dir,
         inner_target_size + fx_rect_main_sum(child.margin, dir),
       )
@@ -395,7 +415,7 @@ fn fx_resolve_flexible_lengths(
     for child in items {
       used = used +
         (if child.frozen {
-          fx_size_main(child.outer_target_size, dir)
+          child.outer_target_main(dir)
         } else {
           child.flex_basis + fx_rect_main_sum(child.margin, dir)
         })
@@ -404,44 +424,44 @@ fn fx_resolve_flexible_lengths(
   }
 
   // 3. 初始的剩余空间
-  let initial_free_space = inner_main -
-    used_space(items, dir, total_main_axis_gap)
+  let mut used = used_space(items, dir, total_main_axis_gap)
+  let initial_free_space = inner_main - used
+  let inner_main_known = fx_size_main(constants.node_inner_size, dir)
 
   // 4. 反复分剩余空间，直到每个子项都定下来
   while true {
     // a. 都定下来了就结束
     let mut all_frozen = true
+    // b. 剩余空间。没定的子项的伸缩系数加起来不到 1 时，初始剩余空间按这个和缩
+    let mut sum_flex_grow = 0.0
+    let mut sum_flex_shrink = 0.0
     for child in items {
       if !child.frozen {
         all_frozen = false
+        sum_flex_grow = sum_flex_grow + child.flex_grow
+        sum_flex_shrink = sum_flex_shrink + child.flex_shrink
       }
     }
     if all_frozen {
       break
     }
-
-    // b. 剩余空间。没定的子项的伸缩系数加起来不到 1 时，初始剩余空间按这个和缩
-    let used = used_space(items, dir, total_main_axis_gap)
-    let mut sum_flex_grow = 0.0
-    let mut sum_flex_shrink = 0.0
-    for child in items {
-      if !child.frozen {
-        sum_flex_grow = sum_flex_grow + child.flex_grow
-        sum_flex_shrink = sum_flex_shrink + child.flex_shrink
-      }
-    }
+    let remaining = inner_main - used
     let free_space = if growing && sum_flex_grow < 1.0 {
-      fx_min(
-        initial_free_space * sum_flex_grow - total_main_axis_gap,
-        fx_opt_sub(fx_size_main(constants.node_inner_size, dir), Some(used)),
-      )
+      let scaled = initial_free_space * sum_flex_grow - total_main_axis_gap
+      if inner_main_known is Some(_) {
+        fx_minf(scaled, remaining)
+      } else {
+        scaled
+      }
     } else if shrinking && sum_flex_shrink < 1.0 {
-      fx_max(
-        initial_free_space * sum_flex_shrink - total_main_axis_gap,
-        fx_opt_sub(fx_size_main(constants.node_inner_size, dir), Some(used)),
-      )
-    } else if fx_size_main(constants.node_inner_size, dir) is Some(_) {
-      inner_main - used
+      let scaled = initial_free_space * sum_flex_shrink - total_main_axis_gap
+      if inner_main_known is Some(_) {
+        fx_maxf(scaled, remaining)
+      } else {
+        scaled
+      }
+    } else if inner_main_known is Some(_) {
+      remaining
     } else {
       used_flex_factor - used
     }
@@ -451,8 +471,7 @@ fn fx_resolve_flexible_lengths(
       if growing && sum_flex_grow > 0.0 {
         for child in items {
           if !child.frozen {
-            child.target_size = fx_size_with_main(
-              child.target_size,
+            child.set_target_main(
               dir,
               child.flex_basis + free_space * (child.flex_grow / sum_flex_grow),
             )
@@ -471,8 +490,7 @@ fn fx_resolve_flexible_lengths(
             if !child.frozen {
               let scaled_shrink_factor = child.inner_flex_basis *
                 child.flex_shrink
-              child.target_size = fx_size_with_main(
-                child.target_size,
+              child.set_target_main(
                 dir,
                 child.flex_basis +
                 free_space * (scaled_shrink_factor / sum_scaled_shrink_factor),
@@ -487,18 +505,16 @@ fn fx_resolve_flexible_lengths(
     let mut total_violation = 0.0
     for child in items {
       if !child.frozen {
-        let clamped = fx_max(
-          fx_clamp(
-            fx_size_main(child.target_size, dir),
-            Some(child.resolved_minimum_main_size),
-            fx_size_main(child.max_size, dir),
+        let clamped = fx_maxf(
+          fx_maxf(
+            fx_min(child.target_main(dir), fx_size_main(child.max_size, dir)),
+            child.resolved_minimum_main_size,
           ),
-          Some(0.0),
+          0.0,
         )
-        child.violation = clamped - fx_size_main(child.target_size, dir)
-        child.target_size = fx_size_with_main(child.target_size, dir, clamped)
-        child.outer_target_size = fx_size_with_main(
-          child.outer_target_size,
+        child.violation = clamped - child.target_main(dir)
+        child.set_target_main(dir, clamped)
+        child.set_outer_target_main(
           dir,
           clamped + fx_rect_main_sum(child.margin, dir),
         )
@@ -507,6 +523,9 @@ fn fx_resolve_flexible_lengths(
     }
 
     // e. 差的总量是正的就定下被下限抬过的，负的就定下被上限压过的，是 0 就全定下
+    if total_violation == 0.0 {
+      break
+    }
     for child in items {
       if !child.frozen {
         child.frozen = if total_violation > 0.0 {
@@ -518,6 +537,7 @@ fn fx_resolve_flexible_lengths(
         }
       }
     }
+    used = used_space(items, dir, total_main_axis_gap)
   }
 }
 
@@ -562,15 +582,6 @@ fn[C] fx_determine_hypothetical_cross_size(
   for child in line.items {
     let padding_border_sum = fx_item_padding_border_cross(child, dir)
 
-    // 交给子项的主轴可用空间：容器的边框盒减去子项的外边距
-    let child_available_main = @geometry.AvailDefinite(
-      fx_maxf(
-        fx_size_main(constants.container_size, dir) -
-        fx_rect_main_sum(child.margin, dir),
-        0.0,
-      ),
-    )
-
     // 经宽高比换算到交叉轴上的上下限
     let transferred_min_cross = fx_size_cross(
       fx_opt_size_apply_aspect(child.min_size, child.aspect_ratio),
@@ -582,20 +593,25 @@ fn[C] fx_determine_hypothetical_cross_size(
     )
 
     // 样式给了交叉轴尺寸就是它（夹过以后），至少是内边距加边框
-    let child_cross = match
+    let child_inner_cross = match
       fx_opt_clamp(
         fx_size_cross(child.size, dir),
         transferred_min_cross,
         transferred_max_cross,
       ) {
-      Some(v) => Some(fx_maxf(v, padding_border_sum))
-      None => None
-    }
-
-    // 样式没给交叉轴尺寸：按主轴上的目标尺寸量一遍
-    let child_inner_cross = match child_cross {
-      Some(cross) => cross
+      Some(v) => fx_maxf(v, padding_border_sum)
+      // 单叶容器没有额外高度约束，横向溢出时叶子也保持固有宽度。
+      None if child.intrinsic is Some(size) =>
+        fx_maxf(size.height, padding_border_sum)
+      // 样式没给交叉轴尺寸：按主轴上的目标尺寸量一遍
       None => {
+        // 交给子项的主轴可用空间：容器的边框盒减去子项的外边距
+        let child_available_main = @geometry.AvailDefinite(
+          fx_maxf(
+            constants.container_main(dir) - fx_rect_main_sum(child.margin, dir),
+            0.0,
+          ),
+        )
         // 交叉轴上的可用空间：扣掉子项的外边距，按上下限夹取，至少是内边距加边框
         let child_available_cross = match fx_size_cross(available_space, dir) {
           @geometry.AvailDefinite(val) =>
@@ -622,9 +638,9 @@ fn[C] fx_determine_hypothetical_cross_size(
               RequestedHorizontal
             },
             if dir.is_row {
-              Size(width=Some(child.target_size.width), height=None)
+              Size(width=Some(child.target_w), height=None)
             } else {
-              Size(width=None, height=Some(child.target_size.height))
+              Size(width=None, height=Some(child.target_h))
             },
             fx_item_known_dimension_definiteness(constants, child),
             constants.node_inner_size,
@@ -645,16 +661,8 @@ fn[C] fx_determine_hypothetical_cross_size(
     }
     let child_outer_cross = child_inner_cross +
       fx_rect_cross_sum(child.margin, dir)
-    child.hypothetical_inner_size = fx_size_with_cross(
-      child.hypothetical_inner_size,
-      dir,
-      child_inner_cross,
-    )
-    child.hypothetical_outer_size = fx_size_with_cross(
-      child.hypothetical_outer_size,
-      dir,
-      child_outer_cross,
-    )
+    child.set_hyp_inner_cross(dir, child_inner_cross)
+    child.set_hyp_outer_cross(dir, child_outer_cross)
   }
 }
 
@@ -698,15 +706,15 @@ fn[C] fx_calculate_children_base_lines(
           ContentSize,
           RequestedBoth,
           Size(
-            width=Some(child.target_size.width),
-            height=Some(fx_size_cross(child.hypothetical_inner_size, dir)),
+            width=Some(child.target_w),
+            height=Some(child.hyp_inner_cross(dir)),
           ),
           fx_item_known_dimension_definiteness(constants, child),
           constants.node_inner_size,
           fx_avail_size_max(
             fx_avail_size_sub(
               Size(
-                width=@geometry.AvailDefinite(constants.container_size.width),
+                width=@geometry.AvailDefinite(constants.container_w),
                 height=available_space.height.maybe_set(node_size.height),
               ),
               margin_sum,
@@ -747,17 +755,15 @@ fn fx_calculate_cross_size(
   let cross_min_size = fx_size_cross(constants.min_size, dir)
   let cross_max_size = fx_size_cross(constants.max_size, dir)
   if !constants.is_wrap && fx_size_cross(node_size, dir) is Some(_) {
-    flex_lines[0].cross_size = fx_opt_max(
-      fx_opt_sub(
-        fx_opt_clamp(
-          fx_size_cross(node_size, dir),
-          cross_min_size,
-          cross_max_size,
-        ),
-        Some(cross_axis_padding_border),
-      ),
-      Some(0.0),
-    ).unwrap_or(0.0)
+    flex_lines[0].cross_size = match fx_size_cross(node_size, dir) {
+      Some(known) =>
+        fx_maxf(
+          fx_clamp(known, cross_min_size, cross_max_size) -
+          cross_axis_padding_border,
+          0.0,
+        )
+      None => 0.0
+    }
   } else {
     for line in flex_lines {
       let mut max_baseline = 0.0
@@ -767,11 +773,9 @@ fn fx_calculate_cross_size(
       let mut cross_size = 0.0
       for child in line.items {
         let contribution = if fx_item_participates_in_baseline(child, dir) {
-          max_baseline -
-          child.baseline +
-          fx_size_cross(child.hypothetical_outer_size, dir)
+          max_baseline - child.baseline + child.hyp_outer_cross(dir)
         } else {
-          fx_size_cross(child.hypothetical_outer_size, dir)
+          child.hyp_outer_cross(dir)
         }
         cross_size = fx_maxf(cross_size, contribution)
       }
@@ -780,11 +784,16 @@ fn fx_calculate_cross_size(
 
     // 不折行的容器：行按容器的上下限（扣掉内边距和边框）夹取
     if !constants.is_wrap {
-      flex_lines[0].cross_size = fx_clamp(
-        flex_lines[0].cross_size,
-        fx_opt_sub(cross_min_size, Some(cross_axis_padding_border)),
-        fx_opt_sub(cross_max_size, Some(cross_axis_padding_border)),
-      )
+      // `fx_clamp(行, 下限 - 内边距边框, 上限 - 内边距边框)`，不建 `Option`
+      let line_cross_size = flex_lines[0].cross_size
+      let capped = match cross_max_size {
+        Some(max) => fx_minf(line_cross_size, max - cross_axis_padding_border)
+        None => line_cross_size
+      }
+      flex_lines[0].cross_size = match cross_min_size {
+        Some(min) => fx_maxf(capped, min - cross_axis_padding_border)
+        None => capped
+      }
     }
   }
 }
@@ -808,13 +817,15 @@ fn fx_handle_align_content_stretch(
   let cross_min_size = fx_size_cross(constants.min_size, dir)
   let cross_max_size = fx_size_cross(constants.max_size, dir)
   let base = fx_opt_or(fx_size_cross(node_size, dir), cross_min_size)
-  let container_min_inner_cross = fx_opt_max(
-    fx_opt_sub(
-      fx_opt_clamp(base, cross_min_size, cross_max_size),
-      Some(cross_axis_padding_border),
-    ),
-    Some(0.0),
-  ).unwrap_or(0.0)
+  let container_min_inner_cross = match base {
+    Some(base_size) =>
+      fx_maxf(
+        fx_clamp(base_size, cross_min_size, cross_max_size) -
+        cross_axis_padding_border,
+        0.0,
+      )
+    None => 0.0
+  }
   let total_cross_axis_gap = fx_sum_axis_gaps(
     fx_size_cross(constants.gap, dir),
     flex_lines.length(),
@@ -880,15 +891,10 @@ fn[C] fx_determine_used_cross_size(
           max_cross_ignoring_aspect_ratio,
         )
       } else {
-        fx_size_cross(child.hypothetical_inner_size, dir)
+        child.hyp_inner_cross(dir)
       }
-      child.target_size = fx_size_with_cross(
-        child.target_size,
-        dir,
-        target_cross,
-      )
-      child.outer_target_size = fx_size_with_cross(
-        child.outer_target_size,
+      child.set_target_cross(dir, target_cross)
+      child.set_outer_target_cross(
         dir,
         target_cross + fx_rect_cross_sum(child.margin, dir),
       )

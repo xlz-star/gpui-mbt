@@ -1,3 +1,8 @@
+// MSVC 里 _wfopen 等 CRT 函数会触发 C4996 弃用警告，这里的用法是安全的
+#if defined(_MSC_VER) && !defined(_CRT_SECURE_NO_WARNINGS)
+#define _CRT_SECURE_NO_WARNINGS
+#endif
+
 #include <errno.h>
 #include <limits.h>
 #include <stdarg.h>
@@ -33,12 +38,23 @@
 #define STBI_NO_STDIO
 #include "../vendor/wuffs/wuffs-v0.4.c"
 
+// Windows.h 放在 Wuffs 之后，免得它的宏（near、far 等）影响 Wuffs 的实现
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 // 解码前按图片头里的尺寸拒绝过大的图片，避免恶意文件让解码器分配大量内存：
 // 一边不超过 16384，总像素不超过 6400 万（RGBA8 约 256 MB）。
 #define GPUI_IMAGE_MAX_SIDE 16384
 #define GPUI_IMAGE_MAX_PIXELS ((int64_t)64 * 1024 * 1024)
 // 图片文件大小上限
-#define GPUI_IMAGE_MAX_FILE ((long)256 * 1024 * 1024)
+#define GPUI_IMAGE_MAX_FILE ((int64_t)256 * 1024 * 1024)
 
 enum {
   GPUI_IMAGE_PENDING = 0,
@@ -87,26 +103,95 @@ static void gpui_image_fail(gpui_image_job *job, const char *format, ...) {
   job->state = GPUI_IMAGE_FAILED;
 }
 
+// 以二进制只读方式打开 UTF-8 路径。Windows 上 fopen 按本地代码页解释路径，中文
+// 等非本地代码页的路径打不开，所以转成 UTF-16 用 _wfopen。
+static FILE *gpui_image_open(const char *path) {
+#ifdef _WIN32
+  int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
+  if (n <= 0) {
+    errno = EINVAL;
+    return NULL;
+  }
+  wchar_t *wide = (wchar_t *)gpui_image_alloc((size_t)n * sizeof(wchar_t));
+  MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, n);
+  FILE *file = _wfopen(wide, L"rb");
+  int err = errno;
+  free(wide);
+  errno = err;
+  return file;
+#else
+  return fopen(path, "rb");
+#endif
+}
+
+// Windows 上 long 只有 32 位，文件位置用 64 位的版本。
+static int gpui_image_seek(FILE *file, int origin) {
+#ifdef _WIN32
+  return _fseeki64(file, 0, origin);
+#else
+  return fseek(file, 0, origin);
+#endif
+}
+
+static int64_t gpui_image_tell(FILE *file) {
+#ifdef _WIN32
+  return _ftelli64(file);
+#else
+  return ftell(file);
+#endif
+}
+
+#ifndef _WIN32
+// strerror_r 有两个版本：XSI 版返回 int 并把原因写进 buf；GNU 版返回 char *，
+// 不一定指向 buf。两个都接。
+static const char *gpui_image_reason_xsi(int rc, const char *buf, int err) {
+  (void)err;
+  return rc == 0 ? buf : "未知错误";
+}
+
+static const char *gpui_image_reason_gnu(const char *msg, const char *buf, int err) {
+  (void)buf;
+  (void)err;
+  return msg;
+}
+
+#define GPUI_IMAGE_REASON(call, buf, err)                                       \
+  _Generic((call), int : gpui_image_reason_xsi,                                 \
+           default : gpui_image_reason_gnu)((call), (buf), (err))
+#endif
+
+// errno 对应的原因文字，线程安全；返回 buf 或静态字符串。
+static const char *gpui_image_reason(int err, char *buf, size_t size) {
+#ifdef _WIN32
+  if (strerror_s(buf, size, err) != 0) {
+    snprintf(buf, size, "错误码 %d", err);
+  }
+  return buf;
+#else
+  return GPUI_IMAGE_REASON(strerror_r(err, buf, size), buf, err);
+#endif
+}
+
 static int gpui_image_read_file(gpui_image_job *job) {
-  FILE *file = fopen(job->path, "rb");
+  FILE *file = gpui_image_open(job->path);
   if (file == NULL) {
-    char reason[128];
-    strerror_r(errno, reason, sizeof reason);
-    gpui_image_fail(job, "无法打开 %s：%s", job->path, reason);
+    char buf[128];
+    gpui_image_fail(job, "无法打开 %s：%s", job->path,
+                    gpui_image_reason(errno, buf, sizeof buf));
     return 0;
   }
-  long size = -1;
-  if (fseek(file, 0, SEEK_END) == 0) {
-    size = ftell(file);
+  int64_t size = -1;
+  if (gpui_image_seek(file, SEEK_END) == 0) {
+    size = gpui_image_tell(file);
   }
-  if (size < 0 || fseek(file, 0, SEEK_SET) != 0) {
+  if (size < 0 || gpui_image_seek(file, SEEK_SET) != 0) {
     fclose(file);
     gpui_image_fail(job, "无法读取 %s", job->path);
     return 0;
   }
   if (size > GPUI_IMAGE_MAX_FILE) {
     fclose(file);
-    gpui_image_fail(job, "文件太大：%s（%ld 字节）", job->path, size);
+    gpui_image_fail(job, "文件太大：%s（%lld 字节）", job->path, (long long)size);
     return 0;
   }
   job->input = (uint8_t *)gpui_image_alloc((size_t)size);

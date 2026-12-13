@@ -363,8 +363,13 @@ static void mbw_window_box_destroy(MBWWindowBox *box);
   self.markedText = [[[NSMutableAttributedString alloc] initWithString:@""] autorelease];
 }
 
-- (void)drawRect:(NSRect)dirtyRect {
-  (void)dirtyRect;
+// The Metal sublayer owns the pixels. A drawRect: callback would also
+// allocate a view-sized backing store just to deliver the redraw event.
+- (BOOL)wantsUpdateLayer {
+  return YES;
+}
+
+- (void)updateLayer {
   [self mbw_emitInputWithKind:19 event:nil];
 }
 

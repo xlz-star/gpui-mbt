@@ -21,12 +21,16 @@ priv struct Shelf {
 ///|
 priv struct AtlasPage {
   /// 像素逐行紧密排列：单通道页每像素 1 字节（覆盖率），彩色页 4 字节（RGBA）。
-  pixels : FixedArray[Byte]
+  mut pixels : FixedArray[Byte]
   shelves : Array[Shelf]
   mut next_y : Int32
   /// 每次写入像素后加一，渲染器据此判断是否需要重新上传。
   mut version : Int32
 }
+
+///|
+/// 图集使用方的索引，和它引用的图块具有相同的生命周期。
+pub extenum AtlasCache
 
 ///|
 /// 纹理图集，用来缓存字形等小图块。单通道页放覆盖率（普通字形），彩色页放
@@ -42,6 +46,7 @@ struct Atlas {
   page_size : Int32
   pages : Array[AtlasPage]
   color_pages : Array[AtlasPage]
+  caches : Array[(Ref[Unit], AtlasCache)]
   images : @hashmap.HashMap[Int32, ImageData]
   mut next_image : Int32
 }
@@ -56,9 +61,28 @@ pub fn Atlas::new(page_size~ : Int32 = 1024) -> Atlas {
     page_size,
     pages: [],
     color_pages: [],
+    caches: [],
     images: @hashmap.HashMap([]),
     next_image: 0,
   }
+}
+
+///|
+/// 同一使用方给每个图集各建一份索引。以 `owner` 的引用身份区分使用方，
+/// 只保存标识，不持有文本系统或窗口。
+pub fn Atlas::cache(
+  self : Atlas,
+  owner : Ref[Unit],
+  init : () -> AtlasCache,
+) -> AtlasCache {
+  for entry in self.caches {
+    if physical_equal(entry.0, owner) {
+      return entry.1
+    }
+  }
+  let cache = init()
+  self.caches.push((owner, cache))
+  cache
 }
 
 ///|
@@ -80,7 +104,7 @@ pub fn Atlas::page_version(self : Atlas, page : Int32) -> Int32 {
 ///|
 /// 第 `page` 页像素的拷贝。
 pub fn Atlas::page_pixels(self : Atlas, page : Int32) -> Bytes {
-  Bytes::from_array(self.pages[page].pixels[:])
+  self.pages[page].full_pixels(self.page_size * self.page_size)
 }
 
 ///|
@@ -97,13 +121,40 @@ pub fn Atlas::color_page_version(self : Atlas, page : Int32) -> Int32 {
 ///|
 /// 第 `page` 个彩色页像素（RGBA）的拷贝。
 pub fn Atlas::color_page_pixels(self : Atlas, page : Int32) -> Bytes {
-  Bytes::from_array(self.color_pages[page].pixels[:])
+  self.color_pages[page].full_pixels(self.page_size * self.page_size * 4)
+}
+
+///|
+/// 导出完整正方形页面时补齐未分配的空行，不改变图集本身。
+fn AtlasPage::full_pixels(self : AtlasPage, len : Int32) -> Bytes {
+  let pixels = self.pixels
+  if pixels.length() == len {
+    return Bytes::from_array(pixels[:])
+  }
+  Bytes::makei(len, i => if i < pixels.length() { pixels[i] } else { b'\x00' })
+}
+
+///|
+/// 供 GPU 上传的紧密排列像素和纹理高度。行宽始终是 `page_size`，最后一个
+/// 图块下面也保留空行，双线性采样不会把末行的颜色延伸到图块外。
+pub fn Atlas::upload_pixels(
+  self : Atlas,
+  page : Int32,
+  color~ : Bool,
+) -> (Bytes, Int32) {
+  let pixels = if color {
+    self.color_pages[page].pixels
+  } else {
+    self.pages[page].pixels
+  }
+  let stride = if color { self.page_size * 4 } else { self.page_size }
+  (Bytes::from_array(pixels[:]), pixels.length() / stride)
 }
 
 ///|
 fn AtlasPage::new(size : Int32, bytes_per_pixel : Int32) -> AtlasPage {
   {
-    pixels: FixedArray::make(size * size * bytes_per_pixel, b'\x00'),
+    pixels: FixedArray::make(size * size.min(64) * bytes_per_pixel, b'\x00'),
     shelves: [],
     next_y: 0,
     version: 0,
@@ -197,13 +248,20 @@ fn insert_into(
     }
   }
   let page = pages[index]
+  // 货架在纵向按需扩容，原有图块的坐标和页号不动。
+  let stride = page_size * bytes_per_pixel
+  let required = page.next_y * stride
+  if required > page.pixels.length() {
+    let len = (page.pixels.length() * 2).max(required).min(page_size * stride)
+    let pixels = FixedArray::make(len, b'\x00')
+    page.pixels.blit_to(pixels, len=page.pixels.length())
+    page.pixels = pixels
+  }
   let row_bytes = width * bytes_per_pixel
   for row in 0..<height {
     let dst = ((y + row) * page_size + x) * bytes_per_pixel
     let src = row * row_bytes
-    for col in 0..<row_bytes {
-      page.pixels[dst + col] = data[src + col]
-    }
+    page.pixels.blit_from_bytesview(dst, data[src:src + row_bytes])
   }
   page.version += 1
   Some({ page: index, x, y, width, height, })

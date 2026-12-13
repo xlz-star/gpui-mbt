@@ -1374,7 +1374,7 @@ test "提示：动作绑定的快捷键显示在文字右边，没有绑定时�
         "direct",
         10.0,
         @kit.Tooltip::new("保存")
-        .key_binding(Some(@kit.Kbd::label("⌘S")))
+        .key_binding(Some(@kit.Kbd::parse("cmd-s")))
         .refine(d => d.bg(direct)),
         top=170.0,
       ),
@@ -1669,8 +1669,6 @@ test "快捷键提示：macOS 的写法，修饰键按 ⌃⌥⇧⌘ 的顺序紧
   // 没有符号的键首字母大写
   assert_eq(format("tab"), "Tab")
   assert_eq(format("home"), "Home")
-  // 不带参数时默认按 macOS
-  assert_eq(@kit.Kbd::format(@ui.Keystroke::parse("cmd-shift-p")), "⇧⌘P")
 }
 
 ///|
@@ -1714,11 +1712,10 @@ test "快捷键提示：Windows、Linux 的写法，Ctrl+Alt+Shift+Win 的顺序
     assert_eq(key_named("cmd"), "Win")
   }
   let key_named = (name : String) => {
-    @kit.Kbd::format({
-      modifiers: @ui.Modifiers::none(),
-      key: name,
-      key_char: None,
-    })
+    @kit.Kbd::format(
+      { modifiers: @ui.Modifiers::none(), key: name, key_char: None, },
+      platform=MacOS,
+    )
   }
   assert_eq(key_named("ctrl"), "⌃")
   assert_eq(key_named("alt"), "⌥")
@@ -1735,7 +1732,9 @@ test "快捷键提示：label 原样显示；默认平台可以改，单个提�
     @kit.Kbd::parse("cmd-a").text(),
     @kit.Kbd::format(@ui.Keystroke::parse("cmd-a")),
   )
-  assert_eq(@kit.Kbd::default_platform(), MacOS)
+  let saved = @kit.Kbd::default_platform()
+  defer @kit.Kbd::set_default_platform(saved)
+  @kit.Kbd::set_default_platform(MacOS)
   assert_eq(
     @kit.Kbd::parse("ctrl-shift-s").platform(Windows).text(),
     "Ctrl+Shift+S",
@@ -1782,6 +1781,9 @@ test "快捷键提示：自己的外观是淡底的小方块，描边样式换�
 
 ///|
 test "快捷键提示：按动作查当前绑定的按键，按焦点位置、按上下文、按假设的焦点句柄、只看全局的" {
+  let saved = @kit.Kbd::default_platform()
+  defer @kit.Kbd::set_default_platform(saved)
+  @kit.Kbd::set_default_platform(MacOS)
   let (app, window, _) = overlay_env()
   let save = @ui.action("kbd-test::Save")
   let scoped = @ui.action("kbd-test::Scoped")

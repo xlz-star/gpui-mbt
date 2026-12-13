@@ -9,6 +9,7 @@ extern "C" fn native_test_custom_cursor_rgba_layout_is_valid(
 
 ///|
 test "native custom cursor validates RGBA layout without overflow" {
+  guard @host.MACOS else { return }
   assert_true(native_test_custom_cursor_rgba_layout_is_valid(4, 1, 1, 0, 0))
   assert_true(
     native_test_custom_cursor_rgba_layout_is_valid(
@@ -26,6 +27,7 @@ test "native custom cursor validates RGBA layout without overflow" {
 
 ///|
 test "native custom cursor creation rejects overflowing RGBA layout" {
+  guard @host.MACOS else { return }
   let handle = appkit_custom_cursor_create_rgba(
     Bytes::make(4, (0 : Int32).to_byte()),
     4,
@@ -79,6 +81,7 @@ fn system_cursor_icons_for_test() -> Array[@core.CursorIcon] {
 
 ///|
 test "all system cursor icons resolve to AppKit cursors" {
+  guard @host.MACOS else { return }
   ignore(native_application_shared_handle())
   for icon in system_cursor_icons_for_test() {
     if cursor_from_icon(icon) == (0 : Int32).to_uint64() {
@@ -89,6 +92,7 @@ test "all system cursor icons resolve to AppKit cursors" {
 
 ///|
 test "move and cell cursors use public AppKit fallbacks" {
+  guard @host.MACOS else { return }
   ignore(native_application_shared_handle())
   let cursor_class = objc_runtime_class_handle("NSCursor")
   let open_hand = native_cursor_class_cursor(cursor_class, "openHandCursor")
@@ -102,6 +106,7 @@ test "move and cell cursors use public AppKit fallbacks" {
 
 ///|
 test "invisible cursor is cached" {
+  guard @host.MACOS else { return }
   ignore(native_application_shared_handle())
   let first = invisible_cursor()
   assert_true(first != (0 : Int32).to_uint64())

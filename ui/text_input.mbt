@@ -104,10 +104,10 @@ pub let input_doc_end : Action = action("input::doc_end")
 pub let input_escape : Action = action("input::escape")
 
 ///|
-/// 输入框的默认按键（macOS 习惯），`App::new` 自动登记；之后登记的同名绑定优先。
+/// 输入框默认按键。应用之后登记的同名绑定优先。
 fn text_input_bindings() -> Array[KeyBinding] {
   let context = "TextInput"
-  [
+  let keys = [
     ("backspace", input_backspace),
     ("delete", input_delete),
     ("left", input_left),
@@ -144,7 +144,27 @@ fn text_input_bindings() -> Array[KeyBinding] {
     ("cmd-up", input_doc_start),
     ("cmd-down", input_doc_end),
     ("escape", input_escape),
-  ].map(entry => KeyBinding::new(entry.0, entry.1, context~))
+  ]
+  if !@host.MACOS {
+    keys.append([
+      ("ctrl-a", input_select_all),
+      ("ctrl-c", input_copy),
+      ("ctrl-x", input_cut),
+      ("ctrl-v", input_paste),
+      ("ctrl-z", input_undo),
+      ("ctrl-y", input_redo),
+      ("ctrl-shift-z", input_redo),
+      ("ctrl-home", input_doc_start),
+      ("ctrl-end", input_doc_end),
+      ("ctrl-left", input_word_left),
+      ("ctrl-right", input_word_right),
+      ("ctrl-shift-left", input_select_word_left),
+      ("ctrl-shift-right", input_select_word_right),
+      ("ctrl-backspace", input_delete_word_left),
+      ("ctrl-delete", input_delete_word_right),
+    ])
+  }
+  keys.map(entry => KeyBinding::new(entry.0, entry.1, context~))
 }
 
 ///|

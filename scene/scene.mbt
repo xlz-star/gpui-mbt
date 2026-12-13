@@ -222,6 +222,8 @@ struct Scene {
   polychrome_sprites : Array[PolychromeSprite]
   images : Array[ImageSprite]
   batches : Array[PrimitiveBatch]
+  /// 最后一批尚未写入 len 的图元数。连续插入字形时不用逐字重建批次。
+  mut pending : Int32
   /// 之后插入的图元整体乘上的不透明度，见 `Scene::set_opacity`
   mut opacity : Float
   /// 之后插入的图元的变换和变换后的裁剪，见 `Scene::set_transform`
@@ -242,6 +244,7 @@ pub fn Scene::new() -> Scene {
     opacity: 1.0,
     transform: Transform::identity(),
     clip: unmasked,
+    pending: 0,
   }
 }
 
@@ -256,6 +259,7 @@ pub fn Scene::clear(self : Scene) -> Unit {
   self.polychrome_sprites.clear()
   self.images.clear()
   self.batches.clear()
+  self.pending = 0
   self.opacity = 1.0
   self.transform = Transform::identity()
   self.clip = unmasked
@@ -299,16 +303,21 @@ pub fn Scene::clip(self : Scene) -> ContentMask {
 ///|
 /// 局部坐标下 `bounds` 的图元是否完全看不见：被自己的遮罩或变换后的裁剪裁掉。
 fn Scene::culled(self : Scene, bounds : Bounds, mask : ContentMask) -> Bool {
-  let visible = bounds.intersect(mask.bounds)
-  if self.opacity <= 0.0 || visible.is_empty() {
+  if self.opacity <= 0.0 {
     return true
   }
-  let on_screen = if self.transform.is_identity() {
-    visible
-  } else {
-    self.transform.map_bounds(visible)
+  if self.transform.is_identity() {
+    // 两层裁剪在同一个坐标系里，无须为每个字形分配两个交集矩形。
+    let m = mask.bounds
+    let c = self.clip.bounds
+    return bounds.right().min(m.right()).min(c.right()) <=
+      bounds.x.max(m.x).max(c.x) ||
+      bounds.bottom().min(m.bottom()).min(c.bottom()) <=
+      bounds.y.max(m.y).max(c.y)
   }
-  on_screen.intersect(self.clip.bounds).is_empty()
+  let visible = bounds.intersect(mask.bounds)
+  visible.is_empty() ||
+  self.transform.map_bounds(visible).intersect(self.clip.bounds).is_empty()
 }
 
 ///|
@@ -318,16 +327,39 @@ fn Scene::stamped(
   transform : Transform,
   clip : ContentMask,
 ) -> Bool {
-  transform == self.transform && clip == self.clip
+  (physical_equal(transform, self.transform) || transform == self.transform) &&
+  (physical_equal(clip, self.clip) || clip == self.clip)
+}
+
+///|
+fn Scene::flush_batch(self : Scene) -> Unit {
+  if self.pending > 0 {
+    let i = self.batches.length() - 1
+    let last = self.batches[i]
+    self.batches[i] = { ..last, len: last.len + self.pending, }
+    self.pending = 0
+  }
+}
+
+///|
+fn Scene::push_run(
+  self : Scene,
+  kind : PrimitiveKind,
+  start : Int32,
+  len : Int32,
+) -> Unit {
+  let batches = self.batches
+  if !batches.is_empty() && batches[batches.length() - 1].kind == kind {
+    self.pending += len
+  } else {
+    self.flush_batch()
+    batches.push({ kind, start, len, })
+  }
 }
 
 ///|
 fn Scene::push_batch(self : Scene, kind : PrimitiveKind, index : Int32) -> Unit {
-  match self.batches.last() {
-    Some(last) if last.kind == kind =>
-      self.batches[self.batches.length() - 1] = { ..last, len: last.len + 1, }
-    _ => self.batches.push({ kind, start: index, len: 1, })
-  }
+  self.push_run(kind, index, 1)
 }
 
 ///|
@@ -508,5 +540,6 @@ pub fn Scene::images(self : Scene) -> ArrayView[ImageSprite] {
 ///|
 /// 按绘制顺序排列的批次。
 pub fn Scene::batches(self : Scene) -> ArrayView[PrimitiveBatch] {
+  self.flush_batch()
   self.batches[:]
 }

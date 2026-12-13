@@ -17,7 +17,8 @@ pub(all) struct TextStyle {
 }
 
 ///|
-/// 等宽字体的族名（macOS 上是 SF Mono），用作 `TextStyle` 的 `family`。
+/// 等宽字体的族名（macOS 上是 SF Mono，Windows 上是 Consolas，Linux 上是
+/// fontconfig 的 `monospace`），用作 `TextStyle` 的 `family`。
 pub let monospace : String = "monospace"
 
 ///|
@@ -102,12 +103,28 @@ struct TextLayout {
   width : Float
   height : Float
   line_height : Float
+  /// 折行宽度不小于它时，这份排版不变（每段文字都是从左到右的一行、放得下），
+  /// 可以直接复用；无法保证相同的字形顺序和折行时为无穷大。
+  fit_width : Float
+}
+
+///|
+/// 一段文本的塑形结果，以及按宽度排过的、能复用到更宽折行宽度的那份排版。
+priv struct ShapedText {
+  buffer : @cosmic.Buffer
+  mut fit : TextLayout?
 }
 
 ///|
 /// 所有行中最宽的一行的宽度。
 pub fn TextLayout::width(self : TextLayout) -> Float {
   self.width
+}
+
+///|
+/// 只改变折行宽度时，能否保证文字位置和分行结果都不变。
+pub fn TextLayout::can_reuse_at_width(self : TextLayout, width : Float) -> Bool {
+  self.fit_width < @float.infinity && width >= self.fit_width
 }
 
 ///|
@@ -322,6 +339,34 @@ priv struct GlyphTile {
 }
 
 ///|
+/// 常用字形先按字形编号和水平子像素位置查表。槽冲突时仍比较完整的键，
+/// 未命中再查图集索引，不重复光栅化。
+priv struct GlyphSlot {
+  mut key : @cosmic.CacheKey
+  mut value : GlyphTile?
+}
+
+///|
+priv struct GlyphCache {
+  /// `None` 表示该字形没有可绘制的像素（空格等）。
+  glyphs : @hashmap.HashMap[@cosmic.CacheKey, GlyphTile?]
+  recent_glyphs : FixedArray[GlyphSlot?]
+}
+
+///|
+priv extenum @scene.AtlasCache += {
+  Glyphs(GlyphCache)
+}
+
+///|
+fn new_glyph_cache() -> @scene.AtlasCache {
+  Glyphs({
+    glyphs: @hashmap.HashMap([]),
+    recent_glyphs: FixedArray::make(512, None),
+  })
+}
+
+///|
 /// 文本系统：字体管理、塑形和折行（各自带缓存）、把字形光栅化进图集并生成精灵。
 ///
 /// 塑形和排版缓存按帧轮换，见 `FrameCache`。
@@ -329,10 +374,10 @@ struct TextSystem {
   mut font_system : @cosmic.FontSystem
   /// 系统默认字体族；没加载到系统字体时用通用无衬线族。
   mut default_family : @cosmic.Family
-  scaler : @cosmic.SwashCache
-  /// 光栅化结果缓存；`None` 表示该字形没有可绘制的像素（空格等）。
-  glyphs : @hashmap.HashMap[@cosmic.CacheKey, GlyphTile?]
-  shapes : FrameCache[ShapeKey, @cosmic.Buffer]
+  scaler : @cosmic.GlyphRasterizer
+  /// 字体编号只在本系统内有效，图块坐标只在各自的图集内有效。
+  glyph_owner : Ref[Unit]
+  shapes : FrameCache[ShapeKey, ShapedText]
   layouts : FrameCache[LayoutKey, TextLayout]
   /// 本帧 `layout` 用到的排版键，按调用顺序（有重复）；`finish_frame` 时清空
   usage : Array[LayoutKey]
@@ -341,35 +386,51 @@ struct TextSystem {
   pending_fonts : Array[PendingFont]
   /// 默认字体的 `trak` 字距表，见 `tracking.mbt`
   mut tracking : Tracking?
+  /// 相邻普通文本常用同一组字体属性和字距。富文本的段号只在该段内有效。
+  mut last_attrs : (TextStyle, @cosmic.Attrs)?
   /// 斜体字体：第一次排斜体文字时才加载
-  pending_italic : Array[String]
+  pending_italic : Array[FontSource]
   /// 已加载的字体里有没有某个字符的字形，按需查过的记在这里；加载新字体时
   /// 清空
   coverage : @hashmap.HashMap[Int32, Bool]
+  /// 已经加载的字体文件，同一个文件不重复加载
+  loaded_files : @hashmap.HashMap[String, Bool]
+  /// 调用 `load_system_fonts` 后才启用 Linux 的 fontconfig 回退，记录查过的字符段。
+  mut fallback_probed : @hashmap.HashMap[Int32, Bool]?
 }
 
 ///|
 pub fn TextSystem::new() -> TextSystem {
   {
-    font_system: @cosmic.FontSystem::new().set_fallback_profile(MacOS),
+    font_system: @cosmic.FontSystem::new().set_fallback_profile(
+      host_fallback_profile(),
+    ),
     default_family: SansSerif,
-    scaler: @cosmic.SwashCache::new(),
-    glyphs: @hashmap.HashMap([]),
+    scaler: @cosmic.GlyphRasterizer::new(),
+    glyph_owner: Ref(()),
     shapes: FrameCache::new(),
     layouts: FrameCache::new(),
     usage: [],
     pending_fonts: [],
     tracking: None,
+    last_attrs: None,
     pending_italic: [],
     coverage: @hashmap.HashMap([]),
+    loaded_files: @hashmap.HashMap([]),
+    fallback_probed: None,
   }
 }
 
 ///|
 /// 加载一份字体文件（TTF / OTF / TTC）。
 pub fn TextSystem::load_font(self : TextSystem, data : Bytes) -> Unit {
-  self.font_system = self.font_system.load_font_data(data)
+  // 加载字体会把回退配置重置成 moon_cosmic 的默认值（原生目标上恒为 macOS），
+  // 按当前系统重新设置，回退才会找本系统的字体族
+  self.font_system = self.font_system
+    .load_font_data(data)
+    .set_fallback_profile(host_fallback_profile())
   self.coverage.clear()
+  self.last_attrs = None
 }
 
 ///|
@@ -408,6 +469,11 @@ fn TextSystem::attrs(
   style : TextStyle,
   metadata~ : Int32 = 0,
 ) -> @cosmic.Attrs {
+  if metadata == 0 &&
+    self.last_attrs is Some((previous, attrs)) &&
+    (physical_equal(previous, style) || previous == style) {
+    return attrs
+  }
   let family : @cosmic.Family = if style.family.is_empty() {
     self.default_family
   } else if style.family == monospace {
@@ -419,16 +485,27 @@ fn TextSystem::attrs(
     .family(family)
     .weight(@cosmic.Weight::new(style.weight))
     .optical_size(style.font_size)
+  // moon_skrifa 0.2.0 的 TrueType 解释器在字形间共享可变状态。Windows 的
+  // 微软雅黑会因此随绘制顺序改变轮廓。关闭指令微调，保留子像素定位。
+  let attrs = if @host.WINDOWS {
+    attrs.cache_key_flags(@cosmic.CACHE_KEY_FLAG_DISABLE_HINTING)
+  } else {
+    attrs
+  }
   let attrs = if style.italic { attrs.style(Italic) } else { attrs }
   let attrs = if style.underline { attrs.underline(Single) } else { attrs }
   let attrs = if style.strikethrough { attrs.strikethrough() } else { attrs }
-  match self.tracking {
+  let attrs = match self.tracking {
     Some(tracking) if style.family.is_empty() =>
       attrs.letter_spacing(
         Float::from_double(tracking.em_at(style.font_size.to_double())),
       )
     _ => attrs
   }
+  if metadata == 0 {
+    self.last_attrs = Some((style, attrs))
+  }
+  attrs
 }
 
 ///|
@@ -451,9 +528,26 @@ pub fn TextSystem::layout(
   self.usage.push(key)
   self.layouts.get_or_insert(key, () => {
     let shaped = self.shapes.get_or_insert({ text, style, runs, }, () => {
-      self.shape(text, style, runs)
+      buffer: self.shape(text, style, runs),
+      fit: None,
     })
-    self.lay_out(shaped, text, style.line_height, wrap_width)
+    // 宽度变了，但这段文本在原来的宽度下就是不折行的单行、新宽度也放得下：
+    // 折行结果不会变，不必重新排版
+    match (wrap_width, shaped.fit) {
+      (Some(w), Some(fit)) if fit.can_reuse_at_width(w) => fit
+      _ => {
+        let laid = self.lay_out(
+          shaped.buffer,
+          text,
+          style.line_height,
+          wrap_width,
+        )
+        if laid.fit_width < @float.infinity {
+          shaped.fit = Some(laid)
+        }
+        laid
+      }
+    }
   })
 }
 
@@ -558,9 +652,10 @@ fn TextSystem::shape(
   runs : Array[TextRun],
 ) -> @cosmic.Buffer {
   self.load_pending_fonts(text)
-  if style.italic || runs.iter().any(run => run.style.italic) {
-    for path in self.pending_italic {
-      self.load_font_file(path) |> ignore
+  if !self.pending_italic.is_empty() &&
+    (style.italic || runs.iter().any(run => run.style.italic)) {
+    for source in self.pending_italic {
+      self.load_source(source) |> ignore
     }
     self.pending_italic.clear()
   }
@@ -594,28 +689,54 @@ fn TextSystem::shape(
     }
     buffer.set_rich_text(spans, self.attrs(style), Advanced, None)
   }
-  buffer.layout_all_with_font_system(self.font_system)
+  // 只塑形：折行排版在 `lay_out` 里按宽度做，这里不必先排一遍无宽度的版
+  buffer.shape_all_with_font_system(self.font_system)
 }
 
 ///|
 /// 加载 `text` 用得到、还没加载的回退字体：字符在它的范围里，而且已加载的字体
-/// 都没有这个字形；U+FE0F 要求前一个字符按 emoji 显示，见到它就加载 emoji 字体。
+/// 都没有这个字形（`force` 的字体不看这一条）；U+FE0F 要求前一个字符按 emoji
+/// 显示，见到它就加载 emoji 字体。Linux 上其他文字的字体见 `load_fallback_fonts`。
 fn TextSystem::load_pending_fonts(self : TextSystem, text : String) -> Unit {
+  if self.pending_fonts.is_empty() && self.fallback_probed is None {
+    return
+  }
+  // 系统延迟加载的字体均不覆盖 ASCII，避免按候选字体反复遍历普通标签。
+  let mut start = 0
+  while start < text.length() && text.code_unit_at(start) < 0x80 {
+    start += 1
+  }
+  if start == text.length() {
+    return
+  }
   let mut i = 0
   while i < self.pending_fonts.length() {
     let font = self.pending_fonts[i]
-    let needed = text
+    let needed = text[start:]
       .iter()
       .any(c => {
         let code = c.to_int()
-        (font.covers)(code) && (code == 0xFE0F || !self.has_glyph(code))
+        (font.covers)(code) &&
+        (font.force || code == 0xFE0F || !self.has_glyph(code))
       })
     if needed {
       self.pending_fonts.remove(i) |> ignore
-      self.load_font_file(font.path) |> ignore
+      self.load_source(font.source) |> ignore
     } else {
       i += 1
     }
+  }
+  if self.fallback_probed is Some(probed) {
+    self.load_fallback_fonts(text, start, probed)
+  }
+}
+
+///|
+/// 字体是不是带 `sbix` 表的位图字体（Apple Color Emoji）。
+fn TextSystem::is_sbix_font(self : TextSystem, font_id : Int32) -> Bool {
+  match self.font_system.get_font_entry(font_id) {
+    Some(entry) => entry.font().table_offset(0x73626978U) != 0U
+    None => false
   }
 }
 
@@ -655,21 +776,31 @@ fn TextSystem::lay_out(
   line_height : Float,
   wrap_width : Float?,
 ) -> TextLayout {
+  // 不限宽时排版引擎按塑形顺序放字形，给出宽度时则按双向级别重排。
+  // 纯左到右、字形前进量非负的短行，宽度足够时两条路径的结果相同。
+  let mut single = true
   let runs = shaped
     .set_size(wrap_width, None)
     .layout_all_with_font_system(self.font_system)
     .layout_runs()
     .to_array()
   // 先求每行的范围和可见宽度（行尾空格不算），最宽的一行决定右边缘
-  let extents : Array[(Float, Float)] = []
-  let widths : Array[Float] = []
+  let mut natural : Float = 0.0
+  let extents : Array[(Float, Float)] = Array(capacity=runs.length())
+  let widths : Array[Float] = Array(capacity=runs.length())
   let mut width : Float = 0.0
   for run in runs {
+    if run.rtl || run.glyphs.length() > 512 {
+      single = false
+    }
     let mut left = @float.infinity
     let mut right = -@float.infinity
     let mut visible_left = @float.infinity
     let mut visible_right = -@float.infinity
     for g in run.glyphs {
+      if g.level != 0 || g.w < 0.0 {
+        single = false
+      }
       left = left.min(g.x)
       right = right.max(g.x + g.w)
       if !is_blank_unit(run.text, g.start) {
@@ -686,6 +817,9 @@ fn TextSystem::lay_out(
     }
     width = width.max(line_width)
     extents.push((left, right))
+    if !run.glyphs.is_empty() {
+      natural = natural.max(right)
+    }
     widths.push(line_width)
   }
   // 文本元素按自己的宽度折行，从右到左的行要贴元素的右边缘，而不是最宽
@@ -694,7 +828,7 @@ fn TextSystem::lay_out(
     Some(w) => w.max(width)
     None => width
   }
-  let lines = []
+  let lines = Array(capacity=runs.length())
   // 段落之间隔着换行符；按顺序在原文里找出每个段落的起点
   let mut paragraph = -1
   let mut paragraph_len = 0
@@ -706,6 +840,9 @@ fn TextSystem::lay_out(
       }
       paragraph = run.line_i
       paragraph_len = run.text.length()
+    } else {
+      // 同一段落占了不止一行：折过行
+      single = false
     }
     let top = Float::from_int(i) * line_height
     let (left, right) = extents[i]
@@ -736,11 +873,19 @@ fn TextSystem::lay_out(
       decorations: run.decorations,
     })
   }
+  // 复用的条件：每段一行、都是从左到右、这次的折行宽度本来就放得下。留一点余量，
+  // 免得浮点累加顺序不同时恰好卡在边界上。
+  let fit_width = natural * 1.0001 + 0.01
   {
     lines,
     width,
     height: Float::from_int(lines.length()) * line_height,
     line_height,
+    fit_width: match wrap_width {
+      None if single => fit_width
+      Some(w) if single && w >= fit_width => fit_width
+      _ => @float.infinity
+    },
   }
 }
 
@@ -749,6 +894,8 @@ fn TextSystem::lay_out(
 pub fn TextSystem::finish_frame(self : TextSystem) -> Unit {
   self.shapes.finish_frame()
   self.layouts.finish_frame()
+  // moon_cosmic 的塑形片段缓存自己不会淘汰，按帧修剪：上两帧没用过的丢掉
+  self.font_system.shape_run_cache.trim(1UL)
   self.usage.clear()
 }
 
@@ -787,35 +934,68 @@ pub fn TextSystem::retain_usage(self : TextSystem, usage : TextUsage) -> Unit {
 fn TextSystem::glyph_tile(
   self : TextSystem,
   atlas : @scene.Atlas,
+  cache : GlyphCache,
   key : @cosmic.CacheKey,
 ) -> GlyphTile? {
-  if self.glyphs.get(key) is Some(cached) {
-    return cached
+  let bin = match key.x_bin {
+    Zero => 0
+    One => 1
+    Two => 2
+    Three => 3
   }
-  let tile = match self.scaler.get_image_uncached(self.font_system, key) {
-    Some(image) => {
-      let placement = image.placement()
+  let index = (key.glyph_id * 4 + bin) % cache.recent_glyphs.length()
+  let slot = cache.recent_glyphs[index]
+  if slot is Some(cached) && cached.key == key {
+    return cached.value
+  }
+  let value = match cache.glyphs.get(key) {
+    Some(tile) => tile
+    None => {
+      let tile = self.rasterize_tile(atlas, key)
+      cache.glyphs.set(key, tile)
+      tile
+    }
+  }
+  match slot {
+    Some(cached) => {
+      cached.key = key
+      cached.value = value
+    }
+    None => cache.recent_glyphs[index] = Some({ key, value, })
+  }
+  value
+}
+
+///|
+fn TextSystem::rasterize_tile(
+  self : TextSystem,
+  atlas : @scene.Atlas,
+  key : @cosmic.CacheKey,
+) -> GlyphTile? {
+  match self.scaler.rasterize(self.font_system, key) {
+    Some((placement, data, content, source)) => {
       let width = placement.width.reinterpret_as_int()
       let height = placement.height.reinterpret_as_int()
-      let (tile, color) = match image.content() {
-        Mask => (atlas.insert(width, height, image.data()[:]), false)
+      let (tile, color) = match content {
+        Mask => (atlas.insert(width, height, data[:]), false)
         // emoji 等彩色字形：RGBA（sRGB 编码、非预乘）放进彩色页
-        Color => (atlas.insert_color(width, height, image.data()[:]), true)
+        Color => (atlas.insert_color(width, height, data[:]), true)
         SubpixelMask => (None, false)
       }
       // sbix 位图的原点在左下角（originOffsetY 是位图底边相对基线的偏移），
       // moon_swash 直接把它当成了顶边，位图会整个画到基线下面；换算成顶边
-      // 到基线的距离。macOS 上的彩色位图字体只有 sbix（Apple Color Emoji）
-      let top = match image.source() {
-        ColorBitmap(_) => placement.top + height
+      // 到基线的距离。只有 sbix（macOS 的 Apple Color Emoji）要换算：CBDT
+      // （Linux 的 Noto Color Emoji）给的 bearingY 本来就是顶边到基线的距离，
+      // Windows 的 Segoe UI Emoji 是 COLR 彩色轮廓，不走位图
+      let top = match source {
+        ColorBitmap(_) if self.is_sbix_font(key.font_id) =>
+          placement.top + height
         _ => placement.top
       }
       tile.map(tile => { tile, left: placement.left, top, color, })
     }
-    None => None
+    None => self.cbdt_tile(atlas, key)
   }
-  self.glyphs.set(key, tile)
-  tile
 }
 
 ///|
@@ -840,6 +1020,9 @@ pub fn TextSystem::paint(
   align~ : TextAlign = Left,
   box_width~ : Float = 0.0,
 ) -> Unit {
+  guard atlas.cache(self.glyph_owner, new_glyph_cache) is Glyphs(cache) else {
+    abort("字形索引类型不匹配")
+  }
   let glyph_color = (glyph : @cosmic.LayoutGlyph) => {
     let run = glyph.metadata
     if run > 0 && run <= run_colors.length() {
@@ -855,7 +1038,7 @@ pub fn TextSystem::paint(
     let origin = (x - line.x * scale, y + line.baseline * scale)
     for glyph in line.glyphs {
       let physical = glyph.physical(origin, scale)
-      guard self.glyph_tile(atlas, physical.cache_key) is Some(g) else {
+      guard self.glyph_tile(atlas, cache, physical.cache_key) is Some(g) else {
         continue
       }
       let bounds = @scene.Bounds::new(
@@ -879,7 +1062,7 @@ pub fn TextSystem::paint(
         )
       }
     }
-    // 回退字体（英文用 SF、汉字用苹方）会把一段装饰拆成几个区段，各带各的字体
+    // 回退字体（英文用 UI 字体、汉字用中文字体）会把一段装饰拆成几个区段，各带各的字体
     // 度量；相邻且装饰相同的区段合成一条线，度量取第一段的，和浏览器一样
     let spans = line.decorations
     let mut i = 0

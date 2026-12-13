@@ -1,6 +1,6 @@
 // 组合框的行为层，移植自 gpui-kit `base/src/combobox.rs` 里的 `Combobox`（Apache-2.0）：
 // 没有样式、状态由调用方控制的根元素。就是按键上下文换成 `Combobox` 的 `SelectRoot`：
-// 上下方向键、回车、⌘回车、Esc 和下拉框一样，但没有空格——空格留给搜索框。
+// 上下方向键、回车、次要确认、Esc 和下拉框一样，但没有空格——空格留给搜索框。
 //
 // 调用方自己画触发框和弹出内容，管理可搜索的数据、选中和外观；这里管键盘打开和
 // 关闭，以及焦点在触发框和弹出内容之间的转移。
@@ -13,7 +13,7 @@ pub fn combobox_bindings() -> Array[@ui.KeyBinding] {
     @ui.KeyBinding::new("up", select_up, context="Combobox"),
     @ui.KeyBinding::new("down", select_down, context="Combobox"),
     @ui.KeyBinding::new("enter", confirm, context="Combobox"),
-    @ui.KeyBinding::new("cmd-enter", confirm_secondary, context="Combobox"),
+    @ui.KeyBinding::new(secondary_key, confirm_secondary, context="Combobox"),
     @ui.KeyBinding::new("escape", cancel, context="Combobox"),
   ]
 }

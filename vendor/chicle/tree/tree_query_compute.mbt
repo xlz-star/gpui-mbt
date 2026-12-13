@@ -74,6 +74,9 @@ pub fn[C] ChicleTree::disable_rounding(self : ChicleTree[C]) -> Unit {
 }
 
 ///|
+/// `intrinsic` 可为没有样式约束的测量叶子提供固有尺寸。仅当最小和最大内容宽度
+/// 相同、按该宽度排版仍得到这个尺寸、且高度不受可用高度影响时才可返回 `Some`。
+/// 和测量函数一样，结果变化时须标脏节点。
 pub fn[C] ChicleTree::compute_layout_with_measure(
   self : ChicleTree[C],
   root : NodeId,
@@ -81,6 +84,7 @@ pub fn[C] ChicleTree::compute_layout_with_measure(
   measure_function : (Size[Double?], Size[AvailableSpace], NodeId, C?, Style) -> Size[
     Double,
   ],
+  intrinsic? : (C) -> Size[Double]?,
 ) -> Unit raise ChicleError {
   match self.nodes.get(root) {
     Some(_) =>
@@ -91,6 +95,6 @@ pub fn[C] ChicleTree::compute_layout_with_measure(
       }
     None => raise InvalidNodeId(root)
   }
-  let view : ChicleView[C] = { tree: self, measure_function, }
+  let view : ChicleView[C] = { tree: self, measure_function, intrinsic, }
   view.compute_root_layout(root, available_space)
 }

@@ -491,6 +491,10 @@ fn apply_layout_postprocess(
   }
   let default_align = if rtl { Align::Right } else { Left }
   let align = if align_opt is Some(a) { a } else { default_align }
+  // 排版已经贴着段落的起始边，默认对齐不移动任何字形。
+  if align_opt is None && hinting is Disabled {
+    return layout
+  }
   let line_width_opt = if width_opt is Some(width) {
     Some(width)
   } else {

@@ -1,5 +1,6 @@
 import {
   "xlz-star/gpui-mbt/icons",
+  "xlz-star/gpui-mbt/internal/host",
   "xlz-star/gpui-mbt/markdown",
   "xlz-star/gpui-mbt/process",
   "xlz-star/gpui-mbt/scene",

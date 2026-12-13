@@ -47,7 +47,8 @@ fn[C] baseline_offset_y(
             Some(v) => v
             None => ItemsStretch
           }
-          let mut first_line_top : Double? = None
+          let mut has_first_line_top = false
+          let mut first_line_top = 0.0
           for child_id in tree.children[node_id] {
             let child = match tree.nodes.get(child_id) {
               Some(c) => c
@@ -57,55 +58,52 @@ fn[C] baseline_offset_y(
               (DisplayNone, _) | (_, PosAbsolute) => ()
               _ => {
                 let rel_top = child.unrounded_layout.location.y
-                first_line_top = match first_line_top {
-                  Some(v) => Some(@util.min_double(v, rel_top))
-                  None => Some(rel_top)
+                if has_first_line_top {
+                  first_line_top = @util.min_double(first_line_top, rel_top)
+                } else {
+                  has_first_line_top = true
+                  first_line_top = rel_top
                 }
               }
             }
           }
-          match first_line_top {
-            Some(first_line_top) => {
-              let mut first_candidate : NodeId? = None
-              let mut baseline_candidate : NodeId? = None
-              for child_id in tree.children[node_id] {
-                let child = match tree.nodes.get(child_id) {
-                  Some(c) => c
-                  None => raise InvalidNodeId(child_id)
-                }
-                match (child.style.display, child.style.position) {
-                  (DisplayNone, _) | (_, PosAbsolute) => ()
-                  _ => {
-                    let rel_top = child.unrounded_layout.location.y
-                    if @util.abs_double(rel_top - first_line_top) < 0.0001 {
-                      if first_candidate is None {
-                        first_candidate = Some(child_id)
-                      }
-                      let align = match child.style.align_self {
-                        Some(v) => v
-                        None => default_align
-                      }
-                      if baseline_candidate is None && align is ItemsBaseline {
-                        baseline_candidate = Some(child_id)
-                      }
+          if has_first_line_top {
+            // 没有就是 -1（节点编号不会是负的）
+            let mut first_candidate = -1
+            let mut baseline_candidate = -1
+            for child_id in tree.children[node_id] {
+              let child = match tree.nodes.get(child_id) {
+                Some(c) => c
+                None => raise InvalidNodeId(child_id)
+              }
+              match (child.style.display, child.style.position) {
+                (DisplayNone, _) | (_, PosAbsolute) => ()
+                _ => {
+                  let rel_top = child.unrounded_layout.location.y
+                  if @util.abs_double(rel_top - first_line_top) < 0.0001 {
+                    if first_candidate < 0 {
+                      first_candidate = child_id
+                    }
+                    let align = match child.style.align_self {
+                      Some(v) => v
+                      None => default_align
+                    }
+                    if baseline_candidate < 0 && align is ItemsBaseline {
+                      baseline_candidate = child_id
                     }
                   }
                 }
               }
-              let chosen = match baseline_candidate {
-                Some(id) => Some(id)
-                None => first_candidate
-              }
-              match chosen {
-                Some(chosen_id) => {
-                  let chosen_layout = tree.nodes[chosen_id].unrounded_layout
-                  return chosen_layout.location.y +
-                    baseline_offset_y(tree, chosen_id)
-                }
-                None => ()
-              }
             }
-            None => ()
+            let chosen = if baseline_candidate >= 0 {
+              baseline_candidate
+            } else {
+              first_candidate
+            }
+            if chosen >= 0 {
+              let chosen_layout = tree.nodes[chosen].unrounded_layout
+              return chosen_layout.location.y + baseline_offset_y(tree, chosen)
+            }
           }
         }
         for child_id in tree.children[node_id] {

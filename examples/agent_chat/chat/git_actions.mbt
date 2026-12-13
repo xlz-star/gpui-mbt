@@ -188,7 +188,7 @@ fn Chat::commit_input(
       let input = cx.new_entity(cx => {
         @ui.TextInput::new(
           cx,
-          placeholder="提交信息（Shift+回车换行，⌘回车提交）",
+          placeholder="提交信息（Shift+回车换行，\{command_enter_label}提交）",
           style=bare_input_style(),
           multiline=true,
           max_lines=6,
@@ -420,11 +420,11 @@ fn Chat::check_pr(self : Chat, cx : @ui.Context[Chat]) -> Unit {
 }
 
 ///|
-/// 用系统浏览器打开链接（`/usr/bin/open`）；环境变量 `AGENT_CHAT_OPEN` 可以换成别的
+/// 用系统浏览器打开链接，环境变量 `AGENT_CHAT_OPEN` 可以换成别的
 /// 程序（其它桌面环境，或者验收时记录链接的脚本）。
 fn Chat::open_url(self : Chat, url : String, cx : @ui.Context[Chat]) -> Unit {
   guard url.has_prefix("https://") || url.has_prefix("http://") else { return }
-  let opener = @env.get_env_var("AGENT_CHAT_OPEN").unwrap_or("/usr/bin/open")
+  let opener = @env.get_env_var("AGENT_CHAT_OPEN").unwrap_or(@host.opener())
   run_command(self, cx, opener, [url], self.cwd, (_, _, _) => ())
 }
 

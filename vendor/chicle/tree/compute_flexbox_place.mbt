@@ -30,13 +30,9 @@ fn fx_distribute_remaining_free_space(
     let num_items = items.length()
     let total_main_axis_gap = fx_sum_axis_gaps(gap, num_items)
     let mut used_space = total_main_axis_gap
-    for child in items {
-      used_space = used_space + fx_size_main(child.outer_target_size, dir)
-    }
-    let mut free_space = fx_size_main(constants.inner_container_size, dir) -
-      used_space
     let mut num_auto_margins = 0
     for child in items {
+      used_space = used_space + child.outer_target_main(dir)
       if fx_rect_main_start(child.margin_is_auto, dir) {
         num_auto_margins = num_auto_margins + 1
       }
@@ -44,6 +40,7 @@ fn fx_distribute_remaining_free_space(
         num_auto_margins = num_auto_margins + 1
       }
     }
+    let mut free_space = constants.inner_container_main(dir) - used_space
     if free_space > 0.0 && num_auto_margins > 0 {
       let margin = free_space / num_auto_margins.to_double()
       for child in items {
@@ -103,21 +100,18 @@ fn fx_resolve_cross_axis_auto_margins(
   for line in flex_lines {
     let line_cross_size = line.cross_size
     let mut max_baseline = 0.0
-    for child in line.items {
-      max_baseline = fx_maxf(max_baseline, child.baseline)
-    }
     let mut max_baseline_to_bottom_distance = 0.0
     for child in line.items {
+      max_baseline = fx_maxf(max_baseline, child.baseline)
       if fx_item_participates_in_baseline(child, dir) {
         max_baseline_to_bottom_distance = fx_maxf(
           max_baseline_to_bottom_distance,
-          fx_size_cross(child.outer_target_size, dir) - child.baseline,
+          child.outer_target_cross(dir) - child.baseline,
         )
       }
     }
     for child in line.items {
-      let free_space = line_cross_size -
-        fx_size_cross(child.outer_target_size, dir)
+      let free_space = line_cross_size - child.outer_target_cross(dir)
       let start_auto = fx_rect_cross_start(child.margin_is_auto, dir)
       let end_auto = fx_rect_cross_end(child.margin_is_auto, dir)
       if start_auto && end_auto {
@@ -176,7 +170,7 @@ fn fx_align_flex_items_along_cross_axis(
       if constants.dir.is_row {
         if constants.is_wrap_reverse {
           let line_cross_size = free_space +
-            fx_size_cross(child.outer_target_size, constants.dir)
+            child.outer_target_cross(constants.dir)
           line_cross_size - max_baseline_to_bottom_distance - child.baseline
         } else {
           max_baseline - child.baseline
@@ -228,16 +222,8 @@ fn fx_determine_container_cross_size(
     outer_container_size - padding_border_sum,
     0.0,
   )
-  constants.container_size = fx_size_with_cross(
-    constants.container_size,
-    dir,
-    outer_container_size,
-  )
-  constants.inner_container_size = fx_size_with_cross(
-    constants.inner_container_size,
-    dir,
-    inner_container_size,
-  )
+  constants.set_container_cross(dir, outer_container_size)
+  constants.set_inner_container_cross(dir, inner_container_size)
   total_line_cross_size
 }
 
@@ -253,7 +239,7 @@ fn fx_align_flex_lines_per_align_content(
   let num_lines = flex_lines.length()
   let gap = fx_size_cross(constants.gap, dir)
   let total_cross_axis_gap = fx_sum_axis_gaps(gap, num_lines)
-  let free_space = fx_size_cross(constants.inner_container_size, dir) -
+  let free_space = constants.inner_container_cross(dir) -
     total_cross_size -
     total_cross_axis_gap
   let align_content_mode = fx_apply_alignment_fallback(
@@ -334,6 +320,57 @@ fn[C] fx_final_layout_pass(
 }
 
 ///|
+/// 已知两轴目标尺寸、没有内边距、边框、滚动条或额外高度约束的单叶容器。
+/// 子项只需对齐，内容溢出仍按通用规则计算。位置由父级给出，不能再加一次相对偏移。
+fn[C] fx_place_intrinsic_item(
+  tree : ChicleTree[C],
+  item : FlexItem,
+  size : Size[Double],
+  location : Point[Double],
+  parent_size : Size[Double?],
+) -> Double {
+  let node = tree.nodes[item.node]
+  let style = node.style
+  let child = tree.nodes[tree.children[item.node][0]]
+  let height = fx_maxf(item.target_h, 0.0)
+  let pos = fx_intrinsic_position(
+    child,
+    size,
+    0.0,
+    0.0,
+    item.target_w,
+    height,
+    style.align_items.unwrap(),
+    style.justify_content.unwrap_or(AlignFlexStart),
+    false,
+  )
+  fx_store_intrinsic_leaf(child, size, pos)
+  // 直接放置改写了子树，旧的完整布局条目不能再恢复。
+  node.cache.final_layout_entry = None
+  let baseline = pos.y + size.height
+  node.cached_baseline = Some(baseline)
+  node.first_baselines = Point(x=None, y=node.cached_baseline)
+  node.margins_can_collapse_through = false
+  let margin = node.margin_memo.resolve(
+    style.margin,
+    parent_width_basis(parent_size),
+  )
+  node.set_own_margin_states(margin.top, margin.bottom)
+  let outer = size_reusing(item.target_w, height, node.unrounded_layout.size)
+  node.unrounded_layout = {
+    order: item.order,
+    location,
+    size: outer,
+    content_size: outer,
+    scrollbar_size: zero_size,
+    padding: item.padding,
+    border: item.border,
+  }
+  finalize_layout_metadata(tree, item.node, style, parent_size)
+  baseline
+}
+
+///|
 /// 排一个子项（Taffy 的 `calculate_flex_item`）：把主轴、交叉轴上的目标尺寸作为已知尺寸
 /// 交给子项，按样式排一遍，再按主轴偏移、外边距、`position: relative` 的偏移定它的位置。
 /// 返回排完这个子项以后的主轴偏移。
@@ -347,37 +384,6 @@ fn[C] fx_calculate_flex_item(
 ) -> Double raise ChicleError {
   let tree = view.tree
   let dir = constants.dir
-
-  // 交给子项的可用空间：容器的边框盒减去子项的外边距，至少是 0
-  // （`fx_avail_size_max(fx_avail_size_sub(container, fx_rect_sum_axes(margin)), Size::zero())`）
-  let margin = item.margin
-  let layout_output = view.compute_child_layout(
-    item.node,
-    fx_layout_input(
-      PerformLayout,
-      ContentSize,
-      RequestedBoth,
-      fx_size_opts(item.target_size),
-      fx_item_known_dimension_definiteness(constants, item),
-      constants.node_inner_size,
-      Size(
-        width=@geometry.AvailDefinite(
-          fx_maxf(
-            constants.container_size.width - (margin.left + margin.right),
-            0.0,
-          ),
-        ),
-        height=@geometry.AvailDefinite(
-          fx_maxf(
-            constants.container_size.height - (margin.top + margin.bottom),
-            0.0,
-          ),
-        ),
-      ),
-    ),
-    false,
-  )
-  let size = layout_output.size
   let main_relative_inset = fx_size_main(item.relative_inset, dir)
   let cross_relative_inset = fx_size_cross(item.relative_inset, dir)
 
@@ -390,6 +396,55 @@ fn[C] fx_calculate_flex_item(
     line_offset_cross +
     fx_rect_cross_start(item.margin, dir) +
     cross_relative_inset
+  let previous_location = tree.nodes[item.node].unrounded_layout.location
+  let location = if dir.is_row {
+    point_reusing(offset_main, offset_cross, previous_location)
+  } else {
+    point_reusing(offset_cross, offset_main, previous_location)
+  }
+  if item.intrinsic is Some(size) {
+    let baseline = fx_place_intrinsic_item(
+      tree,
+      item,
+      size,
+      location,
+      constants.node_inner_size,
+    )
+    item.baseline = total_offset_cross +
+      item.offset_cross +
+      line_offset_cross +
+      item.margin.top +
+      baseline
+    return total_offset_main +
+      item.offset_main +
+      (item.margin.left + item.margin.right) +
+      tree.nodes[item.node].unrounded_layout.size.width
+  }
+
+  // 交给子项的可用空间：容器的边框盒减去子项的外边距，至少是 0
+  // （`fx_avail_size_max(fx_avail_size_sub(container, fx_rect_sum_axes(margin)), Size::zero())`）
+  let margin = item.margin
+  let layout_output = view.compute_child_layout(
+    item.node,
+    fx_layout_input(
+      PerformLayout,
+      ContentSize,
+      RequestedBoth,
+      Size(width=Some(item.target_w), height=Some(item.target_h)),
+      fx_item_known_dimension_definiteness(constants, item),
+      constants.node_inner_size,
+      Size(
+        width=@geometry.AvailDefinite(
+          fx_maxf(constants.container_w - (margin.left + margin.right), 0.0),
+        ),
+        height=@geometry.AvailDefinite(
+          fx_maxf(constants.container_h - (margin.top + margin.bottom), 0.0),
+        ),
+      ),
+    ),
+    false,
+  )
+  let size = layout_output.size
 
   // 子项的基线：内容盒的交叉轴起点到子项基线的距离
   let inner_baseline = if dir.is_row && fx_is_scroll_container(item.overflow.y) {
@@ -415,11 +470,6 @@ fn[C] fx_calculate_flex_item(
       inner_baseline
   }
 
-  let location = if dir.is_row {
-    Point(x=offset_main, y=offset_cross)
-  } else {
-    Point(x=offset_cross, y=offset_main)
-  }
   // 内容尺寸是子项自己（或者它的算法）算的，这里只换位置、尺寸、内边距和边框
   let node = tree.nodes[item.node]
   let previous = node.unrounded_layout

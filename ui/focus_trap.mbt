@@ -63,8 +63,8 @@ pub fn Div::focus_trap(
   auto_focus~ : Bool = true,
   restore_focus~ : Bool = true,
 ) -> Div {
-  self.interactivity.focus = Some(handle)
-  self.interactivity.focus_trap = Some({
+  self.ia().focus = Some(handle)
+  self.ia().focus_trap = Some({
     handle,
     initial: initial_focus,
     auto_focus,

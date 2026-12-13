@@ -277,7 +277,8 @@ pub fn Div::on_focus(
   self : Div,
   handler : (FocusEvent, Window, App) -> Unit,
 ) -> Div {
-  self.interactivity.focus_listeners.push({ kind: Focus, handler, })
+  let ia = self.ia()
+  ia.focus_listeners = list_with(ia.focus_listeners, { kind: Focus, handler, })
   self
 }
 
@@ -287,7 +288,8 @@ pub fn Div::on_blur(
   self : Div,
   handler : (FocusEvent, Window, App) -> Unit,
 ) -> Div {
-  self.interactivity.focus_listeners.push({ kind: Blur, handler, })
+  let ia = self.ia()
+  ia.focus_listeners = list_with(ia.focus_listeners, { kind: Blur, handler, })
   self
 }
 
@@ -298,7 +300,8 @@ pub fn Div::on_focus_in(
   self : Div,
   handler : (FocusEvent, Window, App) -> Unit,
 ) -> Div {
-  self.interactivity.focus_listeners.push({ kind: FocusIn, handler, })
+  let ia = self.ia()
+  ia.focus_listeners = list_with(ia.focus_listeners, { kind: FocusIn, handler, })
   self
 }
 
@@ -309,7 +312,11 @@ pub fn Div::on_focus_out(
   self : Div,
   handler : (FocusEvent, Window, App) -> Unit,
 ) -> Div {
-  self.interactivity.focus_listeners.push({ kind: FocusOut, handler, })
+  let ia = self.ia()
+  ia.focus_listeners = list_with(ia.focus_listeners, {
+    kind: FocusOut,
+    handler,
+  })
   self
 }
 

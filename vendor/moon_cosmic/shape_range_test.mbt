@@ -186,6 +186,44 @@ test "ShapeLine.build_with_font_system keeps visible ASCII renderable on physica
 }
 
 ///|
+test "不同字号及子像素位置复用轮廓时像素和独立光栅化一致" {
+  let fonts = @moon_cosmic.FontSystem::new().load_font_data(
+    test_font_inter_regular_ttf(),
+  )
+  let shape = @moon_cosmic.ShapeLine::build_with_font_system(
+    @moon_cosmic.ShapeLine::empty(),
+    fonts,
+    "AB",
+    @moon_cosmic.AttrsList::new(@moon_cosmic.Attrs::new()),
+    Advanced,
+    8,
+  )
+  let glyph = @moon_cosmic.layout_from_shape(
+      "AB",
+      shape,
+      16.0F,
+      16.0F,
+      None,
+      None,
+    )[0].glyphs[0]
+  let cache = @moon_cosmic.GlyphRasterizer::new()
+  let reference = @moon_cosmic.SwashCache::new()
+  for scale in [1.0F, 1.5F, 2.0F, 1.0F] {
+    for x in [0.0F, 0.25F, 0.5F, 0.75F] {
+      let key = glyph.physical((x, 0.0F), scale).cache_key
+      let image = reference.get_image_uncached(fonts, key).unwrap()
+      let (position, pixels, _, _) = cache.rasterize(fonts, key).unwrap()
+      assert_eq(pixels, image.data())
+      let expected = image.placement()
+      assert_eq(
+        (position.left, position.top, position.width, position.height),
+        (expected.left, expected.top, expected.width, expected.height),
+      )
+    }
+  }
+}
+
+///|
 test "ShapeLine.build_with_font_system emits non-inverted in-bounds source ranges" {
   let text = "office affine \u{05D0}\u{05D1}\u{05D2} test"
   let font_system = @moon_cosmic.FontSystem::new().load_font_data(

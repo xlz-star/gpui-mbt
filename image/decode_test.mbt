@@ -168,7 +168,7 @@ test "后台任务：数据和文件解出的图片与同步解码相同，文�
   let executor = @background.Executor::new()
   executor.spawn(@image.decode_job(bytes[:])) |> ignore
   assert_eq(take_next(executor), expected)
-  let path = "/tmp/gpui_mbt_image_job_test.png"
+  let path = "gpui_mbt_图片_job_test.png"
   @fs.write_bytes_to_file(path, bytes)
   executor.spawn(@image.decode_file_job(path)) |> ignore
   assert_eq(take_next(executor), expected)

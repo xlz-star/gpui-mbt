@@ -5,7 +5,7 @@
 ///|
 /// 元素编号：同一父元素下应唯一，用于跨帧识别元素（点击需要）。
 pub fn Div::id(self : Div, id : String) -> Div {
-  self.interactivity.id = Some(id)
+  self.ia().id = Some(id)
   self
 }
 
@@ -15,7 +15,8 @@ pub fn Div::on_mouse_down(
   button : MouseButton,
   handler : (MouseDownEvent, Window, App) -> Unit,
 ) -> Div {
-  self.interactivity.mouse_down.push((button, handler))
+  let ia = self.ia()
+  ia.mouse_down = list_with(ia.mouse_down, (button, handler))
   self
 }
 
@@ -25,7 +26,8 @@ pub fn Div::on_mouse_up(
   button : MouseButton,
   handler : (MouseUpEvent, Window, App) -> Unit,
 ) -> Div {
-  self.interactivity.mouse_up.push((button, handler))
+  let ia = self.ia()
+  ia.mouse_up = list_with(ia.mouse_up, (button, handler))
   self
 }
 
@@ -34,7 +36,8 @@ pub fn Div::on_mouse_move(
   self : Div,
   handler : (MouseMoveEvent, Window, App) -> Unit,
 ) -> Div {
-  self.interactivity.mouse_move.push(handler)
+  let ia = self.ia()
+  ia.mouse_move = list_with(ia.mouse_move, handler)
   self
 }
 
@@ -42,7 +45,8 @@ pub fn Div::on_mouse_move(
 /// 鼠标进入（参数为真）、离开（为假）元素时调用，与 GPUI 的 `on_hover` 相同。
 /// 只在鼠标移动时判断：元素自己挪到鼠标下面或挪走时，要等下一次移动才调用。
 pub fn Div::on_hover(self : Div, handler : (Bool, Window, App) -> Unit) -> Div {
-  self.interactivity.hover_listeners.push(handler)
+  let ia = self.ia()
+  ia.hover_listeners = list_with(ia.hover_listeners, handler)
   self
 }
 
@@ -51,7 +55,8 @@ pub fn Div::on_scroll_wheel(
   self : Div,
   handler : (ScrollWheelEvent, Window, App) -> Unit,
 ) -> Div {
-  self.interactivity.scroll_wheel.push(handler)
+  let ia = self.ia()
+  ia.scroll_wheel = list_with(ia.scroll_wheel, handler)
   self
 }
 
@@ -61,7 +66,8 @@ pub fn Div::on_click(
   self : Div,
   handler : (ClickEvent, Window, App) -> Unit,
 ) -> Div {
-  self.interactivity.click.push(handler)
+  let ia = self.ia()
+  ia.click = list_with(ia.click, handler)
   self
 }
 
@@ -73,28 +79,29 @@ pub fn Div::on_mouse_down_out(
   self : Div,
   handler : (MouseDownEvent, Window, App) -> Unit,
 ) -> Div {
-  self.interactivity.mouse_down_out.push(handler)
+  let ia = self.ia()
+  ia.mouse_down_out = list_with(ia.mouse_down_out, handler)
   self
 }
 
 ///|
 /// 鼠标悬停时的外观。拖动期间（`App::has_active_drag`）不生效，改用 `Div::drag_over`。
 pub fn Div::hover(self : Div, f : (StyleRefinement) -> StyleRefinement) -> Div {
-  self.interactivity.hover = Some(f(StyleRefinement::new()))
+  self.ia().hover = Some(f(StyleRefinement::new()))
   self
 }
 
 ///|
 /// 左键按住且鼠标仍在元素上时的外观。
 pub fn Div::active(self : Div, f : (StyleRefinement) -> StyleRefinement) -> Div {
-  self.interactivity.active = Some(f(StyleRefinement::new()))
+  self.ia().active = Some(f(StyleRefinement::new()))
   self
 }
 
 ///|
 /// 元素获得焦点时的外观（需要 `track_focus`）。
 pub fn Div::focus(self : Div, f : (StyleRefinement) -> StyleRefinement) -> Div {
-  self.interactivity.focus_style = Some(f(StyleRefinement::new()))
+  self.ia().focus_style = Some(f(StyleRefinement::new()))
   self
 }
 
@@ -103,7 +110,7 @@ pub fn Div::focus(self : Div, f : (StyleRefinement) -> StyleRefinement) -> Div {
 /// 按它的悬停、按下状态改外观（与 GPUI 的 `group` 相同）。同名的组嵌套时，
 /// 里面的元素看最近的那个。
 pub fn Div::group(self : Div, name : String) -> Div {
-  self.interactivity.group = Some(name)
+  self.ia().group = Some(name)
   self
 }
 
@@ -114,7 +121,7 @@ pub fn Div::group_hover(
   group : String,
   f : (StyleRefinement) -> StyleRefinement,
 ) -> Div {
-  self.interactivity.group_hover = Some((group, f(StyleRefinement::new())))
+  self.ia().group_hover = Some((group, f(StyleRefinement::new())))
   self
 }
 
@@ -125,13 +132,13 @@ pub fn Div::group_active(
   group : String,
   f : (StyleRefinement) -> StyleRefinement,
 ) -> Div {
-  self.interactivity.group_active = Some((group, f(StyleRefinement::new())))
+  self.ia().group_active = Some((group, f(StyleRefinement::new())))
   self
 }
 
 ///|
 pub fn Div::cursor(self : Div, cursor : CursorStyle) -> Div {
-  self.interactivity.cursor = Some(cursor)
+  self.ia().cursor = Some(cursor)
   self
 }
 
@@ -143,7 +150,7 @@ pub fn Div::cursor_pointer(self : Div) -> Div {
 ///|
 /// 挡住下层元素：鼠标在本元素上时，下层元素不算悬停，也收不到冒泡的鼠标事件。
 pub fn Div::occlude(self : Div) -> Div {
-  self.interactivity.occlude = true
+  self.ia().occlude = true
   self
 }
 
@@ -155,8 +162,8 @@ pub fn Div::occlude(self : Div) -> Div {
 /// `FocusHandle::tab_stop`）；`Div::tab_index` 和 `Div::tab_stop` 只管没有给句柄、
 /// 由元素自己建句柄的情况。
 pub fn Div::track_focus(self : Div, handle : FocusHandle) -> Div {
-  self.interactivity.focus = Some(handle)
-  self.interactivity.focusable = true
+  self.ia().focus = Some(handle)
+  self.ia().focusable = true
   self
 }
 
@@ -169,9 +176,9 @@ pub fn Div::track_focus(self : Div, handle : FocusHandle) -> Div {
 /// 一般和 `Div::tab_group` 配合：组里的 `tab_index` 从 0 数起，不用给整个窗口的
 /// 元素重新编号。对 `tab_group` 的元素，它同时是这个组在外层顺序里的位置。
 pub fn Div::tab_index(self : Div, index : Int32) -> Div {
-  self.interactivity.focusable = true
-  self.interactivity.tab_index = Some(index)
-  self.interactivity.tab_stop = true
+  self.ia().focusable = true
+  self.ia().tab_index = Some(index)
+  self.ia().tab_stop = true
   self
 }
 
@@ -181,7 +188,7 @@ pub fn Div::tab_index(self : Div, index : Int32) -> Div {
 /// 焦点进到它里面的第一个停靠点。只对自建焦点句柄的元素有效，要和 `Div::tab_index`
 /// 一起用。
 pub fn Div::tab_stop(self : Div, tab_stop : Bool) -> Div {
-  self.interactivity.tab_stop = tab_stop
+  self.ia().tab_stop = tab_stop
   self
 }
 
@@ -190,9 +197,9 @@ pub fn Div::tab_stop(self : Div, tab_stop : Bool) -> Div {
 /// （`Div::tab_index`，没设是 0），组里元素的 `tab_index` 从 0 重新数，组里的
 /// 元素排在一起，不会和外层的元素交错。
 pub fn Div::tab_group(self : Div) -> Div {
-  self.interactivity.tab_group = true
-  if self.interactivity.tab_index is None {
-    self.interactivity.tab_index = Some(0)
+  self.ia().tab_group = true
+  if self.ia().tab_index is None {
+    self.ia().tab_index = Some(0)
   }
   self
 }
@@ -213,7 +220,7 @@ pub fn Div::key_context(self : Div, context : String) -> Div {
 ///|
 /// 同 `Div::key_context`，用现成的 `KeyContext`（程序里一项项 `add`、`set` 出来的）。
 pub fn Div::key_context_of(self : Div, context : KeyContext) -> Div {
-  self.interactivity.key_context = Some(context)
+  self.ia().key_context = Some(context)
   self
 }
 
@@ -223,7 +230,8 @@ pub fn Div::on_key_down(
   self : Div,
   handler : (KeyDownEvent, Window, App) -> Unit,
 ) -> Div {
-  self.interactivity.key_down.push(handler)
+  let ia = self.ia()
+  ia.key_down = list_with(ia.key_down, handler)
   self
 }
 
@@ -234,7 +242,8 @@ pub fn Div::on_action(
   action : Action,
   handler : (Window, App) -> Unit,
 ) -> Div {
-  self.interactivity.actions.push((action, handler))
+  let ia = self.ia()
+  ia.actions = list_with(ia.actions, (action, handler))
   self
 }
 
@@ -248,6 +257,7 @@ pub fn Div::capture_action(
   action : Action,
   handler : (Window, App) -> Unit,
 ) -> Div {
-  self.interactivity.capture_actions.push((action, handler))
+  let ia = self.ia()
+  ia.capture_actions = list_with(ia.capture_actions, (action, handler))
   self
 }

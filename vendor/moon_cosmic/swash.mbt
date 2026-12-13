@@ -31,7 +31,7 @@ fn clamp_double(v : Double, lo : Double, hi : Double) -> Double {
 ///|
 fn build_scaler(
   context : @scale.ScaleContext,
-  font : @moon_swash.FontRef,
+  font : @orig_swash.FontRef,
   cache_key : CacheKey,
 ) -> @scale.Scaler {
   let size = f32_from_bits(cache_key.font_size_bits).to_double()
@@ -39,9 +39,9 @@ fn build_scaler(
   builder = builder.hint(!cache_key.has_disable_hinting())
 
   // Apply variable font weight axis if present (upstream uses "wght").
-  let settings : Array[@moon_swash.Setting[Double]] = []
+  let settings : Array[@orig_swash.Setting[Double]] = []
   let variations = font.variations()
-  let wght_tag = @moon_swash.tag_from_str_lossy("wght")
+  let wght_tag = @orig_swash.tag_from_str_lossy("wght")
   if variations.find_by_tag(wght_tag) is Some(variation) {
     let weight = clamp_double(
       cache_key.font_weight.to_double(),
@@ -52,7 +52,7 @@ fn build_scaler(
   }
   // gpui-mbt 补丁：设置了光学字号时按它设置 `opsz`，与塑形一致
   let optical_size = f32_from_bits(cache_key.optical_size_bits).to_double()
-  let opsz_tag = @moon_swash.tag_from_str_lossy("opsz")
+  let opsz_tag = @orig_swash.tag_from_str_lossy("opsz")
   if optical_size > 0.0 && variations.find_by_tag(opsz_tag) is Some(variation) {
     settings.push(
       Setting(
@@ -73,15 +73,18 @@ fn swash_image(
   context : @scale.ScaleContext,
   cache_key : CacheKey,
 ) -> @scale.Image? {
-  let font_opt = font_system.get_font(cache_key.font_id)
-  let font = match font_opt {
+  let font = match font_system.get_scale_font(cache_key.font_id) {
     None => return None
     Some(f) => f
   }
-
   // Build scaler (with variable font weight axis when available).
   let scaler = build_scaler(context, font, cache_key)
-  let offset = if cache_key.has_pixel_font() {
+  render_glyph(scaler, cache_key)
+}
+
+///|
+fn glyph_offset(cache_key : CacheKey) -> @moon_zeno.Vector {
+  if cache_key.has_pixel_font() {
     // Quantize to pixel grid (x + 1 matches upstream).
     @scale.Vector::Vector(
       cache_key.x_bin.as_float().to_double().round() + 1.0,
@@ -93,10 +96,13 @@ fn swash_image(
       cache_key.y_bin.as_float().to_double(),
     )
   }
+}
 
+///|
+fn render_glyph(scaler : @scale.Scaler, cache_key : CacheKey) -> @scale.Image? {
   @scale.Render::Render([ColorOutline(0), ColorBitmap(BestFit), Outline])
   .format(Alpha)
-  .offset(offset)
+  .offset(glyph_offset(cache_key))
   .transform(
     if cache_key.has_fake_italic() {
       Some(
@@ -113,13 +119,102 @@ fn swash_image(
 }
 
 ///|
+/// 同一行的字形共享字号、字重、光学字号和微调选项。只保留最后一个缩放器，
+/// 因为在同一个 ScaleContext 中构建新缩放器时，上游会就地重用提示实例。
+priv struct ActiveScaler {
+  font : @orig_swash.FontRef
+  key : CacheKey
+  scaler : @scale.Scaler
+}
+
+///|
+struct GlyphRasterizer {
+  context : @scale.ScaleContext
+  mut active : ActiveScaler?
+  scratch : Ref[@moon_zeno.Scratch]
+  /// 相同轮廓可以在不同子像素位置绘制。直接映射，槽位冲突时替换。
+  outlines : FixedArray[(Int32, @scale.Outline)?]
+}
+
+///|
+pub fn GlyphRasterizer::new() -> GlyphRasterizer {
+  {
+    context: ScaleContext(),
+    active: None,
+    scratch: Ref(Scratch()),
+    outlines: FixedArray::make(64, None),
+  }
+}
+
+///|
+fn GlyphRasterizer::scaler(
+  self : GlyphRasterizer,
+  font : @orig_swash.FontRef,
+  key : CacheKey,
+) -> @scale.Scaler {
+  if self.active is Some(active) &&
+    physical_equal(active.font, font) &&
+    active.key.font_size_bits == key.font_size_bits &&
+    active.key.font_weight == key.font_weight &&
+    active.key.optical_size_bits == key.optical_size_bits &&
+    active.key.has_disable_hinting() == key.has_disable_hinting() {
+    return active.scaler
+  }
+  let scaler = build_scaler(self.context, font, key)
+  self.active = Some({ font, key, scaler, })
+  self.outlines.fill(None)
+  scaler
+}
+
+///|
+/// 图集本身保留光栅化结果，这里只缓存缩放后的轮廓。彩色字体与模拟斜体
+/// 仍按上游的来源优先级和变换绘制，普通轮廓在栅格化时才加子像素偏移。
+pub fn GlyphRasterizer::rasterize(
+  self : GlyphRasterizer,
+  fonts : FontSystem,
+  key : CacheKey,
+) -> (@moon_zeno.Placement, Bytes, @scale.Content, @scale.Source)? {
+  guard fonts.get_scale_font(key.font_id) is Some(font) else { return None }
+  let scaler = self.scaler(font, key)
+  if scaler.has_color_outlines() ||
+    scaler.has_color_bitmaps() ||
+    key.has_fake_italic() {
+    guard render_glyph(scaler, key) is Some(image) else { return None }
+    return Some(
+      (image.placement(), image.data(), image.content(), image.source()),
+    )
+  }
+  let id = key.glyph_id.to_uint16().to_int()
+  let slot = id % self.outlines.length()
+  let outline = match self.outlines[slot] {
+    Some((old, outline)) if old == id => outline
+    _ => {
+      guard scaler.scale_outline(id.to_uint16()) is Some(outline) else {
+        return None
+      }
+      self.outlines[slot] = Some((id, outline))
+      outline
+    }
+  }
+  let offset = glyph_offset(key)
+  let (pixels, placement) = @moon_zeno.Mask::with_scratch(
+      outline.path(),
+      self.scratch,
+    )
+    .origin(BottomLeft)
+    .offset(offset)
+    .render_offset(offset)
+    .render()
+  Some((placement, Bytes::from_array(pixels[:]), Mask, Outline))
+}
+
+///|
 fn swash_outline_path(
   font_system : FontSystem,
   context : @scale.ScaleContext,
   cache_key : CacheKey,
 ) -> (Array[@moon_zeno.Vector], Array[@moon_zeno.Verb])? {
-  let font_opt = font_system.get_font(cache_key.font_id)
-  let font = match font_opt {
+  let font = match font_system.get_scale_font(cache_key.font_id) {
     None => return None
     Some(f) => f
   }

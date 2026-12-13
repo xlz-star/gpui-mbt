@@ -97,16 +97,24 @@ fn percent_decode(text : String) -> String {
 ///|
 /// 去掉 `.`、空段和 `..`（词法上的，不看符号链接）。
 fn normalize_path(path : String) -> String {
+  // 盘符不参与 `..` 回退。UNC 基准目录下也不能越过服务器和共享名。
+  let drive = @host.drive_rooted(path)
+  let unc = @host.WINDOWS && path.has_prefix("//")
+  let floor = if drive { 1 } else if unc { 2 } else { 0 }
   let parts : Array[String] = []
   for part in path.split("/") {
     match part {
       "" | "." => ()
-      ".." => if !parts.is_empty() { parts.pop() |> ignore }
+      ".." => if parts.length() > floor { parts.pop() |> ignore }
       _ => parts.push(part.to_owned())
     }
   }
   let joined = parts.join("/")
-  if path.has_prefix("/") {
+  if unc {
+    "//" + joined
+  } else if drive && parts.length() == 1 {
+    joined + "/"
+  } else if path.has_prefix("/") {
     "/" + joined
   } else {
     joined
@@ -138,12 +146,19 @@ fn local_image_path(dest : String, base_dir : String?) -> String? {
     }
   }
   guard !path.is_empty() else { return None }
-  path = percent_decode(path)
-  if path.has_prefix("/") {
+  path = @host.slashes(percent_decode(path))
+  // 只接受本机文件地址，避免把远程图片地址解释成 Windows 网络共享。
+  if @host.WINDOWS && path.has_prefix("//") {
+    return None
+  }
+  if path.has_prefix("/") && @host.drive_rooted(path.clamped_view(start=1)) {
+    path = path.clamped_view(start=1).to_owned()
+  }
+  if path.has_prefix("/") || @host.drive_rooted(path) {
     Some(normalize_path(path))
   } else {
     match base_dir {
-      Some(base) => Some(normalize_path(base + "/" + path))
+      Some(base) => Some(normalize_path(@host.absolute_path(base, path)))
       None => None
     }
   }

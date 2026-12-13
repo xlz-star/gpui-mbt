@@ -16,10 +16,13 @@
 /// 用真实 agent 的登录，又不碰用户的线程）。
 fn data_dir() -> String {
   match @env.get_env_var("AGENT_CHAT_DATA") {
-    Some(dir) if dir != "" => dir
+    Some(dir) if dir != "" => @host.slashes(dir)
     _ => {
-      let home = @env.get_env_var("HOME").unwrap_or("/tmp")
-      "\{home}/.agent-chat"
+      let home = match @env.get_env_var("HOME") {
+        Some(home) => home
+        None => @env.get_env_var("USERPROFILE").unwrap_or("/tmp")
+      }
+      "\{@host.slashes(home)}/.agent-chat"
     }
   }
 }
@@ -78,6 +81,18 @@ fn[T] run_command(
   on_done : (T, CommandResult, @ui.Context[T]) -> Unit,
   max_lines~ : Int32 = 200000,
 ) -> Unit {
+  // Windows 的 Git 脚本由 Git for Windows 的 sh 运行，不经 cmd.exe 拼接参数。
+  let program = if @host.WINDOWS && program == "/bin/sh" {
+    let git_sh = @env.get_env_var("ProgramFiles").unwrap_or("C:/Program Files") +
+      "/Git/bin/sh.exe"
+    if @fs.path_exists(git_sh) {
+      git_sh
+    } else {
+      "sh.exe"
+    }
+  } else {
+    program
+  }
   let child = @process.spawn(program, args, cwd~) catch {
     @process.ProcessError(message) => {
       on_done(

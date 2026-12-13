@@ -411,6 +411,9 @@ pub fn Buffer::size(self : Buffer) -> (Float?, Float?) {
 
 ///|
 fn slice_string(s : String, start : Int32, end : Int32) -> String {
+  if start == 0 && end == s.length() {
+    return s
+  }
   let sb = StringBuilder(capacity=(end - start) * 2)
   sb.write_view(s[:].clamped_view(start~, end~))
   sb.to_string()

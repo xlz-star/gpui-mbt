@@ -1,7 +1,6 @@
 // 快捷键提示，移植自 gpui-kit 的 `kbd.rs`（Apache-2.0）：按平台的写法显示一个
 // 按键组合（macOS 是 ⌃⌥⇧⌘ 加符号，其它平台是 `Ctrl+Alt+Shift+Win+A`），可以按动作
-// 查出当前绑定的按键来显示。框架跑在 macOS 上，默认按 macOS 写；换平台用
-// `Kbd::set_default_platform`，或者单个提示条用 `Kbd::platform`。
+// 查出当前绑定的按键来显示。默认跟随系统，可用 `Kbd::set_default_platform` 覆盖。
 
 ///|
 /// 快捷键按哪个平台的写法显示。Windows 和 Linux 的写法相同（和 gpui-kit 的
@@ -14,7 +13,15 @@ pub(all) enum KbdPlatform {
 }
 
 ///|
-let default_kbd_platform : Ref[KbdPlatform] = Ref(MacOS)
+let default_kbd_platform : Ref[KbdPlatform] = Ref(
+  if @host.MACOS {
+    MacOS
+  } else if @host.WINDOWS {
+    Windows
+  } else {
+    Linux
+  },
+)
 
 ///|
 /// 快捷键提示。
@@ -93,7 +100,7 @@ pub fn Kbd::refine(self : Kbd, f : (@ui.Div) -> @ui.Div) -> Kbd {
 }
 
 ///|
-/// 默认的平台写法，一开始是 macOS。
+/// 默认的平台写法，初始值跟随系统。
 pub fn Kbd::default_platform() -> KbdPlatform {
   default_kbd_platform.val
 }

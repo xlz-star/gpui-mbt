@@ -261,7 +261,10 @@ test "菜单：快捷键提示按动作反查按键绑定，菜单项带动作�
   let menu = menu_sample(window, log)
   menu_show(window, menu, log)
   let popup = menu.read(app)
-  assert_eq(popup.shortcut_for(menu_paste, window, app), Some("⇧⌘V"))
+  assert_eq(
+    popup.shortcut_for(menu_paste, window, app),
+    Some(@kit.Kbd::parse("cmd-shift-v").text()),
+  )
   assert_eq(popup.shortcut_for(menu_delete, window, app), None)
 }
 
@@ -292,8 +295,14 @@ test "菜单：快捷键提示在触发元素的按键上下文里解析，不�
   menu_frame(window, root())
   menu_frame(window, root())
   let popup = menu.read(app)
-  assert_eq(popup.shortcut_for(menu_copy, window, app), Some("⌘C"))
-  assert_eq(popup.shortcut_for(menu_paste, window, app), Some("⌘V"))
+  assert_eq(
+    popup.shortcut_for(menu_copy, window, app),
+    Some(@kit.Kbd::parse("cmd-c").text()),
+  )
+  assert_eq(
+    popup.shortcut_for(menu_paste, window, app),
+    Some(@kit.Kbd::parse("cmd-v").text()),
+  )
 }
 
 ///|
@@ -1576,7 +1585,10 @@ test "菜单栏：快捷键提示按打开菜单时的焦点解析" {
   menu_bar_click_name(window, bar, 0)
   menu_frame(window, root())
   let file = bar.read(app).open_menu(app).unwrap()
-  assert_eq(file.read(app).shortcut_for(menu_open, window, app), Some("⌘N"))
+  assert_eq(
+    file.read(app).shortcut_for(menu_open, window, app),
+    Some(@kit.Kbd::parse("cmd-n").text()),
+  )
   // 换到“编辑”：焦点最初在编辑区，上下文里的 cmd-shift-c 对得上
   let b = bar.read(app).menu_bounds(app, 1)
   menu_move(window, b.x + b.width / 2.0, b.y + b.height / 2.0)
@@ -1584,7 +1596,7 @@ test "菜单栏：快捷键提示按打开菜单时的焦点解析" {
   let edit = bar.read(app).open_menu(app).unwrap()
   assert_eq(
     edit.read(app).shortcut_for(menu_copy, window, app),
-    Some("⇧⌘C"),
+    Some(@kit.Kbd::parse("cmd-shift-c").text()),
   )
   assert_eq(edit.read(app).shortcut_for(menu_paste, window, app), None)
 }

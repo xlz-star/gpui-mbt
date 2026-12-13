@@ -178,23 +178,16 @@ pub fn[C] ChicleTree::mark_dirty(
   tree : ChicleTree[C],
   node : NodeId,
 ) -> Unit raise ChicleError {
-  match tree.nodes.get(node) {
-    Some(_) => ()
-    None => raise InvalidNodeId(node)
-  }
-  if !tree.nodes[node].alive {
+  guard tree.nodes.get(node) is Some(data) && data.alive else {
     raise InvalidNodeId(node)
   }
-  let mut cur : NodeId? = Some(node)
+  let mut id = node
   while true {
-    match cur {
-      None => break
-      Some(id) => {
-        tree.nodes[id].dirty = true
-        tree.nodes[id].cache.clear()
-        cur = tree.parents[id]
-      }
-    }
+    let current = tree.nodes[id]
+    current.dirty = true
+    current.cache.clear()
+    guard tree.parents[id] is Some(parent) else { break }
+    id = parent
   }
 }
 
@@ -310,17 +303,8 @@ pub fn[C] ChicleTree::set_node_context(
   node : NodeId,
   context : C,
 ) -> Unit raise ChicleError {
-  match tree.nodes.get(node) {
-    Some(_) =>
-      if tree.nodes[node].alive {
-        tree.node_context_data[node] = Some(context)
-        tree.nodes[node].cache.clear()
-        tree.mark_dirty(node)
-      } else {
-        raise InvalidNodeId(node)
-      }
-    None => raise InvalidNodeId(node)
-  }
+  tree.mark_dirty(node)
+  tree.node_context_data[node] = Some(context)
 }
 
 ///|
@@ -328,17 +312,8 @@ pub fn[C] ChicleTree::clear_node_context(
   tree : ChicleTree[C],
   node : NodeId,
 ) -> Unit raise ChicleError {
-  match tree.nodes.get(node) {
-    Some(_) =>
-      if tree.nodes[node].alive {
-        tree.node_context_data[node] = None
-        tree.nodes[node].cache.clear()
-        tree.mark_dirty(node)
-      } else {
-        raise InvalidNodeId(node)
-      }
-    None => raise InvalidNodeId(node)
-  }
+  tree.mark_dirty(node)
+  tree.node_context_data[node] = None
 }
 
 ///|
@@ -347,15 +322,6 @@ pub fn[C] ChicleTree::set_style(
   node : NodeId,
   style : Style,
 ) -> Unit raise ChicleError {
-  match tree.nodes.get(node) {
-    Some(_) =>
-      if tree.nodes[node].alive {
-        tree.nodes[node].style = style
-        tree.nodes[node].cache.clear()
-        tree.mark_dirty(node)
-      } else {
-        raise InvalidNodeId(node)
-      }
-    None => raise InvalidNodeId(node)
-  }
+  tree.mark_dirty(node)
+  tree.nodes[node].style = style
 }

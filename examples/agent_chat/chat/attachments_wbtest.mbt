@@ -4,6 +4,23 @@ test "附件：按扩展名认出图片；非图片和不收图片的 agent 发 
   assert_eq(image_mime("/a/b.jpeg"), Some("image/jpeg"))
   assert_eq(image_mime("/a/b.txt"), None)
   assert_eq(path_uri("/a b/文件.txt"), "file:///a%20b/%E6%96%87%E4%BB%B6.txt")
+  if @host.WINDOWS {
+    assert_eq(
+      path_uri("C:\\work dir\\a#b.txt"),
+      "file:///C:/work%20dir/a%23b.txt",
+    )
+    assert_eq(
+      path_uri("\\\\server\\share\\a b.txt"),
+      "file://server/share/a%20b.txt",
+    )
+    assert_eq(
+      file_uri("D:\\项目\\", "src/a.mbt"),
+      "file:///D:/%E9%A1%B9%E7%9B%AE/src/a.mbt",
+    )
+    assert_eq(Attachment::new("C:\\work\\说明.md").name(), "说明.md")
+  } else {
+    assert_eq(path_uri("/tmp/a\\b"), "file:///tmp/a%5Cb")
+  }
   let doc = Attachment::new("/a b/说明.md")
   assert_eq(
     doc.content(true).stringify(),

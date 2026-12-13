@@ -1,14 +1,20 @@
 import {
   "xlz-star/gpui-mbt/background",
+  "xlz-star/gpui-mbt/internal/host",
   "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/env",
 }
 
 import {
   "xlz-star/gpui-mbt/process",
+  "moonbitlang/x/fs",
 } for "test"
 
 supported_targets = "native"
 
+pkgtype(kind: "library")
+
 options(
   "native-stub": [ "process.c" ],
+  link: { "native": { "stub-cc-flags": "${build.NATIVE_FLAGS}" } },
 )

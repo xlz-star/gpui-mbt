@@ -250,6 +250,12 @@ fn[C] compute_default_single_child_chain_trampoline(
 ///|
 fn is_default_flex_chain_leaf(style : Style) -> Bool {
   (style.display is DisplayFlex || style.display is DisplayGrid) &&
+  has_default_flex_item_style(style)
+}
+
+///|
+/// 测量叶子在 flex 中完全由固有尺寸决定，外侧没有边距或定位偏移。
+fn has_default_flex_item_style(style : Style) -> Bool {
   style.overflow.x is OverflowVisible &&
   style.overflow.y is OverflowVisible &&
   style.scrollbar_width == 0.0 &&
@@ -747,10 +753,7 @@ fn[C] ChicleView::compute_child_layout(
   }
   save_node_layout_cache(node, inputs, output, run_mode, is_layout_root)
   if can_use_measure_cache {
-    store_container_measure_cache(
-      node.cache,
-      node_layout_cache_entry(node, inputs, key_hash, output, false),
-    )
+    store_container_measure_entry(node, inputs, key_hash, output)
   }
   if uses_content_box {
     node.style = original_style
@@ -978,16 +981,19 @@ fn[C] ChicleView::measure_child_size(
   axis : AbsoluteAxis,
   vertical_margins_are_collapsible : Line[Bool],
 ) -> Double raise ChicleError {
-  let inputs = layout_input_for_compute_size(
+  // 同 `layout_input_for_compute_size(..)`，已知尺寸都算确定的（共用 `all_definite`，
+  // 不用它默认参数里每次新建的那个）
+  let inputs : LayoutInput = {
+    run_mode: ComputeSize,
+    sizing_mode,
+    axis: requested_axis_from_absolute(axis),
     known_dimensions,
+    known_dimensions_are_definite: all_definite,
     parent_size,
     available_space,
-    sizing_mode,
-    requested_axis_from_absolute(axis),
     vertical_margins_are_collapsible,
-  )
-  let output = self.compute_child_layout(node_id, inputs, false)
-  let size = output.outer_size()
+  }
+  let size = self.compute_child_layout(node_id, inputs, false).size
   match axis {
     Horizontal => size.width
     Vertical => size.height
@@ -1072,13 +1078,11 @@ fn resolve_dimension_opt(d : Dimension, basis : Double?) -> Double? {
 fn node_layout_cache_entry(
   node : NodeData,
   inputs : LayoutInput,
-  key_hash : Int64,
   output : LayoutOutput,
   is_layout_root : Bool,
 ) -> NodeLayoutCacheEntry {
   {
     inputs,
-    key_hash,
     content: output,
     layout: node.unrounded_layout,
     effective_margin_top: node.effective_margin_top,
@@ -1123,7 +1127,42 @@ fn save_node_layout_cache(
     }
     None =>
       node.cache.final_layout_entry = Some(
-        node_layout_cache_entry(node, inputs, 0L, output, is_layout_root),
+        node_layout_cache_entry(node, inputs, output, is_layout_root),
       )
   }
+}
+
+///|
+/// 存下这次尺寸请求的结果。条目没满就新建一条；满了（`size_cache_capacity`）就把最旧的
+/// 那条原地改成这一次的，不新建、不释放：缓存满了以后每次未命中都走这里。散列另存
+/// 在 `Cache::container_measure_hashes` 里（条目里不再存一份）。
+fn store_container_measure_entry(
+  node : NodeData,
+  inputs : LayoutInput,
+  key_hash : Int64,
+  output : LayoutOutput,
+) -> Unit {
+  let cache = node.cache
+  let entries = cache.container_measure_entries
+  if entries.length() < size_cache_capacity {
+    entries.push(node_layout_cache_entry(node, inputs, output, false))
+    cache.container_measure_hashes.push(key_hash)
+    return
+  }
+  let slot = cache.container_measure_next
+  let entry = entries[slot]
+  entry.inputs = inputs
+  entry.content = output
+  entry.layout = node.unrounded_layout
+  entry.effective_margin_top = node.effective_margin_top
+  entry.effective_margin_bottom = node.effective_margin_bottom
+  entry.effective_margin_top_max_pos = node.effective_margin_top_max_pos
+  entry.effective_margin_top_min_neg = node.effective_margin_top_min_neg
+  entry.effective_margin_bottom_max_pos = node.effective_margin_bottom_max_pos
+  entry.effective_margin_bottom_min_neg = node.effective_margin_bottom_min_neg
+  entry.margins_can_collapse_through = node.margins_can_collapse_through
+  entry.is_layout_root = false
+  entry.baseline = node.cached_baseline
+  cache.container_measure_hashes[slot] = key_hash
+  cache.container_measure_next = (slot + 1) % size_cache_capacity
 }

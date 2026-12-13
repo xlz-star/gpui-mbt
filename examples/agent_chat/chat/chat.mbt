@@ -25,7 +25,11 @@ pub fn bind_keys(app : @ui.App) -> Unit {
   app.bind_keys(
     [
       @ui.KeyBinding::new("enter", send_action, context="Chat"),
-      @ui.KeyBinding::new("cmd-enter", steer_action, context="Chat"),
+      @ui.KeyBinding::new(
+        "\{command_modifier}-enter",
+        steer_action,
+        context="Chat",
+      ),
       @ui.KeyBinding::new("escape", edit_cancel, context="ChatEdit"),
       ..menu_bindings(),
       ..git_bindings(),
@@ -1689,7 +1693,7 @@ fn open_link(url : String, _window : @ui.Window, _app : @ui.App) -> Unit {
     url.has_prefix("mailto:") else {
     return
   }
-  (@process.spawn("/usr/bin/open", [url]) catch { _ => return }) |> ignore
+  (@process.spawn(@host.opener(), [url]) catch { _ => return }) |> ignore
 }
 
 ///|

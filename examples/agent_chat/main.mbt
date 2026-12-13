@@ -8,7 +8,9 @@
 /// `--agent`（`omp`、`claude`、`codex`、`opencode`）时第一个线程用它，不给时用
 /// 上次选的。
 fn main {
-  import_login_path()
+  if @host.MACOS {
+    import_login_path()
+  }
   let app = @ui.App::new()
   if app.text_system().load_system_fonts() == 0 {
     println("gpui-mbt: 没有找到系统字体，文字不会显示")
@@ -36,13 +38,7 @@ fn main {
       continue
     }
     // ACP 要求工作目录是绝对路径
-    dirs.push(
-      if args[i].has_prefix("/") {
-        args[i]
-      } else {
-        "\{here}/\{args[i]}"
-      },
-    )
+    dirs.push(@host.absolute_path(here, args[i]))
     i += 1
   }
   if dirs.is_empty() {

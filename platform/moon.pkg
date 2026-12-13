@@ -1,5 +1,6 @@
 import {
   "xlz-star/gpui-mbt/gpu",
+  "xlz-star/gpui-mbt/internal/host",
   "xlz-star/gpui-mbt/scene",
   "xlz-star/gpui-mbt/ui",
   "xlz-star/gpui-mbt/vendor/window/core",
@@ -13,6 +14,9 @@ import {
 
 supported_targets = "native"
 
+pkgtype(kind: "library")
+
 options(
-  "native-stub": [ "macos_native.m" ],
+  "native-stub": [ "native.c" ],
+  link: { "native": { "stub-cc-flags": "${build.PLATFORM_FLAGS}" } },
 )

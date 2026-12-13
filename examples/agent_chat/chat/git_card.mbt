@@ -221,7 +221,7 @@ fn Chat::commit_form(self : Chat, entity : @ui.Entity[Chat]) -> @ui.Div {
     .flex_none()
     .text_size(11.0)
     .text_color(text_subtle)
-    .child("⌘回车提交 · Esc 收起"),
+    .child("\{command_enter_label}提交 · Esc 收起"),
   )
   |> ignore
   @ui.div().flex_none().flex_col().gap(6.0).child(boxed).child(buttons)

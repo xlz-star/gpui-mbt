@@ -349,3 +349,50 @@ test "离屏渲染：场景不透明度乘在矩形、彩色精灵和图片上�
   assert_true(near(pixel(rgba, 16, 13, 1), (255, 191, 191)))
   assert_true(near(pixel(rgba, 16, 1, 9), (255, 255, 255)))
 }
+
+///|
+test "离屏渲染：交替出现的背景和字形保留跨批遮挡和变换后的遮挡" {
+  let scene = @scene.Scene::new()
+  let atlas = @scene.Atlas::new(page_size=32)
+  let tile = atlas.insert(4, 4, Bytes::make(16, b'\xFF')).unwrap()
+  let cell = (x : Float, y : Float) => {
+    scene.insert_quad(
+      @scene.Quad::new(
+        @scene.Bounds::new(x, y, 10.0, 10.0),
+        background=Solid(@scene.rgb(0x0000FFU)),
+      ),
+    )
+    scene.insert_sprite(
+      @scene.MonochromeSprite::new(
+        @scene.Bounds::new(x + 2.0, y + 2.0, 4.0, 4.0),
+        @scene.rgb(0xFF0000U),
+        tile,
+      ),
+    )
+  }
+  cell(0.0, 0.0)
+  cell(12.0, 0.0)
+  // 第三个矩形盖住第一批的一部分，不能只检查紧邻的第二批。
+  cell(4.0, 0.0)
+  scene.set_transform(@scene.Transform::translate(-12.0, 0.0), @scene.unmasked)
+  cell(28.0, 0.0)
+  let rgba = @gpu.render_offscreen(scene, atlas, @scene.rgb(0U), 32U, 12U)
+  scene.set_transform(@scene.Transform::identity(), @scene.unmasked)
+  // 多行合批后再回到第一行，背景仍应遮住前一行的字形。
+  scene.clear()
+  cell(0.0, 0.0)
+  cell(12.0, 0.0)
+  cell(0.0, 12.0)
+  cell(12.0, 12.0)
+  cell(4.0, 0.0)
+  let rows = @gpu.render_offscreen(scene, atlas, @scene.rgb(0U), 24U, 24U)
+  assert_true(near(pixel(rows, 24, 5, 3), (0, 0, 255)))
+  assert_true(near(pixel(rows, 24, 7, 3), (255, 0, 0)))
+  assert_true(near(pixel(rows, 24, 15, 15), (255, 0, 0)))
+  assert_true(near(pixel(rgba, 32, 3, 3), (255, 0, 0)))
+  assert_true(near(pixel(rgba, 32, 5, 3), (0, 0, 255)))
+  assert_true(near(pixel(rgba, 32, 7, 3), (255, 0, 0)))
+  assert_true(near(pixel(rgba, 32, 15, 3), (255, 0, 0)))
+  assert_true(near(pixel(rgba, 32, 17, 3), (0, 0, 255)))
+  assert_true(near(pixel(rgba, 32, 19, 3), (255, 0, 0)))
+}

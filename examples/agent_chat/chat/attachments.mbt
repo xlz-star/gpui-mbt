@@ -46,10 +46,20 @@ let image_max_bytes : Int32 = 5 * 1024 * 1024
 ///|
 /// 绝对路径的 `file://` 地址，非 ASCII 和保留字符按 UTF-8 字节转义。
 fn path_uri(path : String) -> String {
+  let path = @host.slashes(path)
   let out = StringBuilder()
   out.write_string("file://")
+  let start = if @host.drive_rooted(path) {
+    out.write_char('/')
+    out.write_stringview(path.clamped_view(end=2))
+    2
+  } else if @host.WINDOWS && path.has_prefix("//") {
+    2
+  } else {
+    0
+  }
   let hex = "0123456789ABCDEF"
-  for byte in @utf8.encode(path) {
+  for byte in @utf8.encode(path.clamped_view(start~)) {
     let c = byte.to_int()
     if (c >= 'a'.to_int() && c <= 'z'.to_int()) ||
       (c >= 'A'.to_int() && c <= 'Z'.to_int()) ||
@@ -112,13 +122,55 @@ let choose_files_script : Array[String] = [
 ]
 
 ///|
+fn file_dialog(folder : Bool) -> (String, Array[String], String) {
+  if @host.MACOS {
+    let args = if folder {
+      [
+        "-e", "POSIX path of (choose folder with prompt \"选择项目文件夹\")",
+      ]
+    } else {
+      choose_files_script
+    }
+    ("/usr/bin/osascript", args, "/")
+  } else if @host.WINDOWS {
+    let dialog = if folder {
+      (
+        #|$d = New-Object System.Windows.Forms.FolderBrowserDialog
+        #|if ($d.ShowDialog() -eq 'OK') { $d.SelectedPath }
+      )
+    } else {
+      (
+        #|$d = New-Object System.Windows.Forms.OpenFileDialog
+        #|$d.Multiselect = $true
+        #|if ($d.ShowDialog() -eq 'OK') { $d.FileNames }
+      )
+    }
+    let script = "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)\nAdd-Type -AssemblyName System.Windows.Forms\n" +
+      dialog
+    (
+      "powershell.exe",
+      ["-NoProfile", "-STA", "-Command", script],
+      @env.current_dir().unwrap_or("."),
+    )
+  } else {
+    let args = if folder {
+      ["--file-selection", "--directory"]
+    } else {
+      ["--file-selection", "--multiple", "--separator=\n"]
+    }
+    ("zenity", args, "/")
+  }
+}
+
+///|
 /// 用系统的文件选择框选附件（取消时什么也不做）。
 fn Chat::pick_attachments(self : Chat, cx : @ui.Context[Chat]) -> Unit {
-  run_command(self, cx, "/usr/bin/osascript", choose_files_script, "/", (
-    this,
-    result,
-    cx,
-  ) => if result.code == 0 { this.attach(result.out, cx) })
+  let (program, args, cwd) = file_dialog(false)
+  run_command(self, cx, program, args, cwd, (this, result, cx) => {
+    if result.code == 0 {
+      this.attach(result.out, cx)
+    }
+  })
 }
 
 ///|

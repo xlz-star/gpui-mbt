@@ -123,12 +123,12 @@ fn open_url(url : String) -> Unit {
     url.has_prefix("mailto:") else {
     return
   }
-  (@process.spawn("/usr/bin/open", [url]) catch { _ => return }) |> ignore
+  (@process.spawn(@host.opener(), [url]) catch { _ => return }) |> ignore
 }
 
 ///|
 /// 链接：选中后打开 `href`，右边画一个外链图标（见 `PopupMenu::external_link_icon`）。
-/// `open` 换掉默认的打开方式（`/usr/bin/open`，只打开 http、https、mailto）。
+/// `open` 换掉默认的打开方式（只打开 http、https、mailto）。
 pub fn PopupMenuItem::link(
   label : String,
   href : String,

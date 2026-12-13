@@ -282,10 +282,11 @@ test "图片：认不出来、解码失败时显示成 alt 文字的链接，点
 test "图片：本地文件按基准目录解析，直接显示" {
   let app = fonts()
   let window = @ui.Window::new(app)
-  let dir = "/tmp/gpui-mbt-markdown-test-images"
-  @fs.create_dir(dir) catch {
-    _ => ()
-  }
+  let dir = @host.absolute_path(
+    @env.current_dir().unwrap(),
+    "markdown_images_\{@env.now()}",
+  )
+  @fs.create_dir(dir)
   let image = @moonimage.Image::of(
     60,
     30,
@@ -303,8 +304,12 @@ test "图片：本地文件按基准目录解析，直接显示" {
     _ => abort("写不了测试图片")
   }
   // 绝对路径、相对基准目录（含 `..` 和 `%20` 转义）
+  let url_dir = dir
+    .replace_all(old="%", new="%25")
+    .replace_all(old=" ", new="%20")
+    .replace_all(old="#", new="%23")
   let markdown = @markdown.Markdown::new(
-    "![a](\{dir}/pic%20one.png)\n\n![b](sub/../pic%20one.png)\n\n![c](missing/none.png)\n",
+    "![a](\{url_dir}/pic%20one.png)\n\n![b](sub/../pic%20one.png)\n\n![c](missing/none.png)\n",
   )
   draw(window, markdown, 300.0, base_dir=dir)
   app.wait_background()
@@ -315,9 +320,8 @@ test "图片：本地文件按基准目录解析，直接显示" {
     .map(i => (i.bounds.width, i.bounds.height))
   // 第三张不存在：解码失败，显示 alt 文字
   assert_eq(images, [(60.0, 30.0), (60.0, 30.0)])
-  @fs.remove_file("\{dir}/pic one.png") catch {
-    _ => ()
-  }
+  @fs.remove_file("\{dir}/pic one.png")
+  @fs.remove_dir(dir)
 }
 
 ///|

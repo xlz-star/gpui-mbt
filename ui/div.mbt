@@ -132,6 +132,53 @@ pub fn StyleRefinement::text_color(
 }
 
 ///|
+/// 没有处理函数时，`Interactivity` 的各个数组共用下面这些空数组，省掉每个元素十一次
+/// 分配（多数带 `id` 或只有一两种处理的元素用不到大部分数组）。共用的数组绝不能
+/// 直接 `push`：追加一律走 `list_with`，它在数组为空时换成只有这一项的新数组。
+let no_mouse_down : Array[(MouseButton, (MouseDownEvent, Window, App) -> Unit)] = []
+
+///|
+let no_mouse_up : Array[(MouseButton, (MouseUpEvent, Window, App) -> Unit)] = []
+
+///|
+let no_mouse_move : Array[(MouseMoveEvent, Window, App) -> Unit] = []
+
+///|
+let no_hover_listeners : Array[(Bool, Window, App) -> Unit] = []
+
+///|
+let no_scroll_wheel : Array[(ScrollWheelEvent, Window, App) -> Unit] = []
+
+///|
+let no_click : Array[(ClickEvent, Window, App) -> Unit] = []
+
+///|
+let no_mouse_down_out : Array[(MouseDownEvent, Window, App) -> Unit] = []
+
+///|
+let no_key_down : Array[(KeyDownEvent, Window, App) -> Unit] = []
+
+///|
+let no_actions : Array[(Action, (Window, App) -> Unit)] = []
+
+///|
+let no_capture_actions : Array[(Action, (Window, App) -> Unit)] = []
+
+///|
+let no_focus_listeners : Array[FocusNodeListener] = []
+
+///|
+/// 往 `list` 末尾加 `item`，返回要存回去的数组。
+fn[T] list_with(list : Array[T], item : T) -> Array[T] {
+  if list.is_empty() {
+    [item]
+  } else {
+    list.push(item)
+    list
+  }
+}
+
+///|
 /// 元素的交互设置：事件处理、状态样式、焦点和按键上下文。
 priv struct Interactivity {
   mut id : String?
@@ -140,20 +187,20 @@ priv struct Interactivity {
   mut hitbox : HitboxId?
   mut cursor : CursorStyle?
   mut occlude : Bool
-  mouse_down : Array[(MouseButton, (MouseDownEvent, Window, App) -> Unit)]
-  mouse_up : Array[(MouseButton, (MouseUpEvent, Window, App) -> Unit)]
-  mouse_move : Array[(MouseMoveEvent, Window, App) -> Unit]
+  mut mouse_down : Array[(MouseButton, (MouseDownEvent, Window, App) -> Unit)]
+  mut mouse_up : Array[(MouseButton, (MouseUpEvent, Window, App) -> Unit)]
+  mut mouse_move : Array[(MouseMoveEvent, Window, App) -> Unit]
   /// 鼠标进入、离开命中区域时调用，见 `Div::on_hover`
-  hover_listeners : Array[(Bool, Window, App) -> Unit]
-  scroll_wheel : Array[(ScrollWheelEvent, Window, App) -> Unit]
-  click : Array[(ClickEvent, Window, App) -> Unit]
-  mouse_down_out : Array[(MouseDownEvent, Window, App) -> Unit]
+  mut hover_listeners : Array[(Bool, Window, App) -> Unit]
+  mut scroll_wheel : Array[(ScrollWheelEvent, Window, App) -> Unit]
+  mut click : Array[(ClickEvent, Window, App) -> Unit]
+  mut mouse_down_out : Array[(MouseDownEvent, Window, App) -> Unit]
   /// 拖放的设置（`on_drag`、`on_drop` 等），见 `drag_drop.mbt`；没有拖放监听者的
   /// 元素是 `None`
   mut dnd : DragDrop?
-  key_down : Array[(KeyDownEvent, Window, App) -> Unit]
-  actions : Array[(Action, (Window, App) -> Unit)]
-  capture_actions : Array[(Action, (Window, App) -> Unit)]
+  mut key_down : Array[(KeyDownEvent, Window, App) -> Unit]
+  mut actions : Array[(Action, (Window, App) -> Unit)]
+  mut capture_actions : Array[(Action, (Window, App) -> Unit)]
   mut key_context : KeyContext?
   mut focus : FocusHandle?
   mut hover : StyleRefinement?
@@ -166,7 +213,7 @@ priv struct Interactivity {
   /// 焦点陷阱的设置，见 `Div::focus_trap`
   mut focus_trap : FocusTrap?
   /// 焦点变化的监听者，见 `Div::on_focus`
-  focus_listeners : Array[FocusNodeListener]
+  mut focus_listeners : Array[FocusNodeListener]
   /// 元素要有自己的焦点句柄（没有 `track_focus` 时按元素编号自动建一个），见
   /// `Div::tab_index`
   mut focusable : Bool
@@ -185,17 +232,17 @@ fn Interactivity::new() -> Interactivity {
     hitbox: None,
     cursor: None,
     occlude: false,
-    mouse_down: [],
-    mouse_up: [],
-    mouse_move: [],
-    hover_listeners: [],
-    scroll_wheel: [],
-    click: [],
-    mouse_down_out: [],
+    mouse_down: no_mouse_down,
+    mouse_up: no_mouse_up,
+    mouse_move: no_mouse_move,
+    hover_listeners: no_hover_listeners,
+    scroll_wheel: no_scroll_wheel,
+    click: no_click,
+    mouse_down_out: no_mouse_down_out,
     dnd: None,
-    key_down: [],
-    actions: [],
-    capture_actions: [],
+    key_down: no_key_down,
+    actions: no_actions,
+    capture_actions: no_capture_actions,
     key_context: None,
     focus: None,
     hover: None,
@@ -205,7 +252,7 @@ fn Interactivity::new() -> Interactivity {
     group_hover: None,
     group_active: None,
     focus_trap: None,
-    focus_listeners: [],
+    focus_listeners: no_focus_listeners,
     focusable: false,
     tab_index: None,
     tab_stop: false,
@@ -232,7 +279,9 @@ struct Div {
   mut scroll : ScrollHandle?
   /// 不画滚动条滑块（内容超出时也不画），见 `Div::hide_scrollbars`
   mut scrollbars_hidden : Bool
-  interactivity : Interactivity
+  /// 交互设置。没有任何交互、也不能滚动的元素（绝大多数）是 `None`，不分配；
+  /// 第一次设置交互或需要登记命中区域时才由 `Div::ia` 创建
+  mut interactivity : Interactivity?
   /// 本帧的布局节点
   mut layout_id : LayoutId
   /// 预绘制时才构建的子元素，见 `LazyChildren`；有它时 `children` 在布局阶段是空的
@@ -246,9 +295,22 @@ pub fn div() -> Div {
     children: [],
     scroll: None,
     scrollbars_hidden: false,
-    interactivity: Interactivity::new(),
+    interactivity: None,
     layout_id: LayoutId(-1),
     lazy_children: None,
+  }
+}
+
+///|
+/// 元素的交互设置，第一次用到时创建。
+fn Div::ia(self : Div) -> Interactivity {
+  match self.interactivity {
+    Some(ia) => ia
+    None => {
+      let ia = Interactivity::new()
+      self.interactivity = Some(ia)
+      ia
+    }
   }
 }
 
@@ -307,7 +369,7 @@ pub fn[E : IntoElement] Div::children(self : Div, children : Array[E]) -> Div {
 ///|
 /// 需要登记命中区域：有鼠标处理、状态样式、光标、焦点或滚动。
 fn Div::needs_hitbox(self : Div) -> Bool {
-  let ia = self.interactivity
+  let ia = self.ia()
   self.scroll is Some(_) ||
   ia.focus is Some(_) ||
   ia.cursor is Some(_) ||
@@ -328,7 +390,7 @@ fn Div::needs_hitbox(self : Div) -> Bool {
 ///|
 /// 需要键盘分发树节点：有焦点、按键上下文或键盘处理。
 fn Div::needs_dispatch_node(self : Div) -> Bool {
-  let ia = self.interactivity
+  let ia = self.ia()
   ia.focus is Some(_) ||
   ia.key_context is Some(_) ||
   !ia.key_down.is_empty() ||
@@ -365,22 +427,9 @@ fn Div::clip_mask(self : Div, bounds : @scene.Bounds) -> @scene.ContentMask? {
 }
 
 ///|
-fn with_optional_mask(
-  window : Window,
-  mask : @scene.ContentMask?,
-  f : () -> Unit,
-) -> Unit {
-  match mask {
-    Some(mask) =>
-      window.with_content_mask(mask.bounds, f, corner_radii=mask.corner_radii)
-    None => f()
-  }
-}
-
-///|
 /// 点击、拖动的按下和松开可能分属两帧，需要跨帧稳定的编号把它们对上。
 fn Div::check_id(self : Div) -> Unit {
-  let ia = self.interactivity
+  guard self.interactivity is Some(ia) else { return }
   if (!ia.click.is_empty() || ia.dnd is Some({ source: Some(_), .. })) &&
     ia.id is None {
     abort("on_click、on_drag 需要先用 id() 给元素一个编号")
@@ -390,24 +439,51 @@ fn Div::check_id(self : Div) -> Unit {
 ///|
 pub impl Element for Div with fn request_layout(self, window) {
   self.check_id()
-  let ids = []
+  let id = match self.interactivity {
+    Some(ia) => ia.id
+    None => None
+  }
+  // 叶子元素共用一个空数组；窗口拿到后不再改它
+  let ids : Array[LayoutId] = if self.children.is_empty() {
+    no_layout_children
+  } else {
+    Array(capacity=self.children.length())
+  }
   // 子元素在布局阶段也要拿到完整的编号路径（动画按它记住状态）
-  window.with_element_id(self.interactivity.id, () => {
+  if id is Some(path_id) {
+    window.element_ids.push(path_id)
+  }
+  if text_refinement_is_empty(self.style.text) {
+    self.request_children(ids, window)
+  } else {
     window.with_text_style(self.style.text, () => {
-      // 子元素在布局阶段看得到父元素的边框宽度，见 `Window::parent_borders`
-      window.parent_borders.push(self.style.border_widths)
-      for child in self.children {
-        ids.push(child.request_layout(window))
-      }
-      window.parent_borders.pop() |> ignore
+      self.request_children(ids, window)
     })
-  })
+  }
+  if id is Some(_) {
+    window.element_ids.pop() |> ignore
+  }
   self.layout_id = window.request_keyed_layout(
     self.style,
     ids,
-    window.layout_key(self.interactivity.id),
+    window.layout_key(id),
   )
   self.layout_id
+}
+
+///|
+fn Div::request_children(
+  self : Div,
+  ids : Array[LayoutId],
+  window : Window,
+) -> Unit {
+  // 子元素在布局阶段看得到父元素的边框宽度，见 `Window::parent_borders`
+  window.parent_borders.push(self.style.border_widths)
+  let children = self.children
+  for i = 0; i < children.length(); i = i + 1 {
+    ids.push(children[i].request_layout(window))
+  }
+  window.parent_borders.pop() |> ignore
 }
 
 ///|
@@ -456,89 +532,171 @@ fn Div::update_scroll(
 
 ///|
 pub impl Element for Div with fn prepaint(self, bounds, window) {
-  let ia = self.interactivity
-  window.with_element_id(ia.id, () => {
-    ia.global_id = window.global_element_id()
-    // 要有焦点句柄又没有 `track_focus`：有编号的元素按编号跨帧保存一个（与 GPUI
-    // 把句柄放在元素状态里相同），没有编号的没处存，不可获得焦点
-    if ia.focus is None && ia.focusable && ia.id is Some(_) {
-      let handle = window.use_focus_handle("focus")
-      handle.tab_stop = ia.tab_stop
-      handle.tab_index = ia.tab_index.unwrap_or(0)
-      ia.focus = Some(handle)
-    }
-    with_element_transform(window, self.style.transform, bounds, () => {
-      // 先于子元素登记：子元素的命中区域在上层
-      ia.hitbox = if self.needs_hitbox() {
-        Some(
-          window.insert_hitbox(bounds, occlude=ia.occlude, cursor?=ia.cursor),
-        )
-      } else {
-        None
-      }
-      let (offset_x, offset_y) = self.update_scroll(bounds, window)
-      // 预绘制阶段也乘上不透明度：缓存视图在这时就要知道绘制时的不透明度
-      with_opacity_if(window, self.style.opacity, () => {
-        with_optional_mask(window, self.clip_mask(bounds), () => {
-          // 子元素预绘制时看得到本元素的边框盒，见 `Window::parent_bounds`
-          window.parent_bounds.push(bounds)
-          with_text_style_if(window, self.style.text, () => {
-            match self.lazy_children {
-              Some(lazy_children) =>
-                self.children.append(
-                  (lazy_children.prepaint)(bounds, offset_x, offset_y, window),
-                )
-              None =>
-                for child in self.children {
-                  child.prepaint_at(
-                    bounds.x - offset_x,
-                    bounds.y - offset_y,
-                    window,
-                  )
-                }
-            }
-          })
-          window.parent_bounds.pop() |> ignore
-        })
-      })
-    })
-  })
+  guard self.interactivity is Some(ia) else {
+    return self.prepaint_transformed(bounds, window)
+  }
+  if ia.id is Some(path_id) {
+    window.element_ids.push(path_id)
+  }
+  // 要有焦点句柄又没有 `track_focus`：有编号的元素按编号跨帧保存一个（与 GPUI
+  // 把句柄放在元素状态里相同），没有编号的没处存，不可获得焦点
+  if ia.focus is None && ia.focusable && ia.id is Some(_) {
+    let handle = window.use_focus_handle("focus")
+    handle.tab_stop = ia.tab_stop
+    handle.tab_index = ia.tab_index.unwrap_or(0)
+    ia.focus = Some(handle)
+  }
+  self.prepaint_transformed(bounds, window)
+  if ia.id is Some(_) {
+    window.element_ids.pop() |> ignore
+  }
 }
 
 ///|
-/// 元素带文字样式覆盖时，在它的子元素预绘制、绘制期间把覆盖后的样式压进栈，和
-/// 布局阶段一样，所以 `Window::text_style` 在每个阶段都是继承到的样式（GPUI 的
-/// 文字样式栈）；推迟绘制的元素把它记下来，推迟预绘制、绘制时还原。没有覆盖的
-/// 元素不动栈。
-fn with_text_style_if(
+/// 以下几层只在元素真的有变换、不透明度、裁剪、文字样式覆盖时才套上，普通元素
+/// 一路直接调用，不为闭包分配。
+fn Div::prepaint_transformed(
+  self : Div,
+  bounds : @scene.Bounds,
   window : Window,
-  refinement : TextRefinement,
-  f : () -> Unit,
 ) -> Unit {
-  if refinement.color is None &&
-    refinement.font_size is None &&
-    refinement.line_height is None &&
-    refinement.weight is None &&
-    refinement.family is None &&
-    refinement.italic is None &&
-    refinement.underline is None &&
-    refinement.strikethrough is None &&
-    refinement.nowrap is None &&
-    refinement.ellipsis is None &&
-    refinement.align is None {
-    f()
+  let transform = self.style.transform
+  if transform.is_identity() {
+    self.prepaint_hitbox(bounds, window)
   } else {
-    window.with_text_style(refinement, f)
+    with_element_transform(window, transform, bounds, () => {
+      self.prepaint_hitbox(bounds, window)
+    })
   }
 }
 
 ///|
-fn with_opacity_if(window : Window, opacity : Float, f : () -> Unit) -> Unit {
-  if opacity < 1.0 {
-    window.with_opacity(opacity, f)
-  } else {
-    f()
+/// 先于子元素登记命中区域：子元素的命中区域在上层。没有交互设置也不能滚动的元素
+/// 不登记，滚动偏移为 0。全局元素编号只有登记命中区域的元素用得到（按下状态、
+/// 组、点击、拖放）。
+fn Div::prepaint_hitbox(
+  self : Div,
+  bounds : @scene.Bounds,
+  window : Window,
+) -> Unit {
+  if self.interactivity is None && self.scroll is None {
+    return self.prepaint_opacity(bounds, 0.0, 0.0, window)
   }
+  let ia = self.ia()
+  if self.needs_hitbox() {
+    ia.global_id = window.global_element_id()
+    ia.hitbox = Some(
+      window.insert_hitbox(bounds, occlude=ia.occlude, cursor?=ia.cursor),
+    )
+  } else {
+    ia.hitbox = None
+  }
+  if self.scroll is None {
+    return self.prepaint_opacity(bounds, 0.0, 0.0, window)
+  }
+  let (offset_x, offset_y) = self.update_scroll(bounds, window)
+  self.prepaint_opacity(bounds, offset_x, offset_y, window)
+}
+
+///|
+/// 预绘制阶段也乘上不透明度：缓存视图在这时就要知道绘制时的不透明度。
+fn Div::prepaint_opacity(
+  self : Div,
+  bounds : @scene.Bounds,
+  offset_x : Float,
+  offset_y : Float,
+  window : Window,
+) -> Unit {
+  let opacity = self.style.opacity
+  if opacity < 1.0 {
+    window.with_opacity(opacity, () => {
+      self.prepaint_clipped(bounds, offset_x, offset_y, window)
+    })
+  } else {
+    self.prepaint_clipped(bounds, offset_x, offset_y, window)
+  }
+}
+
+///|
+fn Div::prepaint_clipped(
+  self : Div,
+  bounds : @scene.Bounds,
+  offset_x : Float,
+  offset_y : Float,
+  window : Window,
+) -> Unit {
+  match self.clip_mask(bounds) {
+    None => self.prepaint_content(bounds, offset_x, offset_y, window)
+    Some(mask) =>
+      window.with_content_mask(
+        mask.bounds,
+        () => self.prepaint_content(bounds, offset_x, offset_y, window),
+        corner_radii=mask.corner_radii,
+      )
+  }
+}
+
+///|
+fn Div::prepaint_content(
+  self : Div,
+  bounds : @scene.Bounds,
+  offset_x : Float,
+  offset_y : Float,
+  window : Window,
+) -> Unit {
+  // 子元素预绘制时看得到本元素的边框盒，见 `Window::parent_bounds`
+  window.parent_bounds.push(bounds)
+  if text_refinement_is_empty(self.style.text) {
+    self.prepaint_children(bounds, offset_x, offset_y, window)
+  } else {
+    window.with_text_style(self.style.text, () => {
+      self.prepaint_children(bounds, offset_x, offset_y, window)
+    })
+  }
+  window.parent_bounds.pop() |> ignore
+}
+
+///|
+fn Div::prepaint_children(
+  self : Div,
+  bounds : @scene.Bounds,
+  offset_x : Float,
+  offset_y : Float,
+  window : Window,
+) -> Unit {
+  match self.lazy_children {
+    Some(lazy_children) =>
+      self.children.append(
+        (lazy_children.prepaint)(bounds, offset_x, offset_y, window),
+      )
+    None => {
+      let children = self.children
+      let x = bounds.x - offset_x
+      let y = bounds.y - offset_y
+      for i = 0; i < children.length(); i = i + 1 {
+        children[i].prepaint_at(x, y, window)
+      }
+    }
+  }
+}
+
+///|
+/// 元素没有文字样式覆盖。带覆盖的元素在它的子元素预绘制、绘制期间把覆盖后的样式
+/// 压进栈，和布局阶段一样，所以 `Window::text_style` 在每个阶段都是继承到的样式
+/// （GPUI 的文字样式栈）；推迟绘制的元素把它记下来，推迟预绘制、绘制时还原。没有
+/// 覆盖的元素不动栈。
+fn text_refinement_is_empty(refinement : TextRefinement) -> Bool {
+  refinement.color is None &&
+  refinement.font_size is None &&
+  refinement.line_height is None &&
+  refinement.weight is None &&
+  refinement.family is None &&
+  refinement.italic is None &&
+  refinement.underline is None &&
+  refinement.strikethrough is None &&
+  refinement.nowrap is None &&
+  refinement.ellipsis is None &&
+  refinement.align is None
 }
 
 ///|
@@ -595,11 +753,110 @@ pub impl Element for Div with fn paint(self, bounds, window) {
   if style.display is None {
     return
   }
-  with_element_transform(window, style.transform, bounds, () => {
-    with_opacity_if(window, style.opacity, () => {
-      self.paint_contents(bounds, window)
+  let transform = style.transform
+  if transform.is_identity() {
+    self.paint_opacity(bounds, window)
+  } else {
+    with_element_transform(window, transform, bounds, () => {
+      self.paint_opacity(bounds, window)
     })
-  })
+  }
+}
+
+///|
+fn Div::paint_opacity(
+  self : Div,
+  bounds : @scene.Bounds,
+  window : Window,
+) -> Unit {
+  let opacity = self.style.opacity
+  if opacity < 1.0 {
+    window.with_opacity(opacity, () => self.paint_body(bounds, window))
+  } else {
+    self.paint_body(bounds, window)
+  }
+}
+
+///|
+fn Div::paint_body(self : Div, bounds : @scene.Bounds, window : Window) -> Unit {
+  if self.interactivity is None && self.scroll is None {
+    self.paint_plain(bounds, window)
+  } else {
+    self.paint_contents(bounds, window)
+  }
+}
+
+///|
+/// 没有交互设置、不能滚动的元素的 `paint_contents`：没有状态样式、命中区域、
+/// 键盘分发节点、焦点和滚动条，只剩阴影、背景、边框和子元素。
+fn Div::paint_plain(
+  self : Div,
+  bounds : @scene.Bounds,
+  window : Window,
+) -> Unit {
+  let style = self.style
+  let shadows = style.box_shadows
+  for i = 0; i < shadows.length(); i = i + 1 {
+    window.paint_shadow(bounds, style.corner_radii, shadows[i])
+  }
+  let widths = style.border_widths
+  let has_border = widths.top > 0.0 ||
+    widths.right > 0.0 ||
+    widths.bottom > 0.0 ||
+    widths.left > 0.0
+  if style.background is Some(_) || has_border {
+    window.paint_quad(
+      bounds,
+      background=style.background.unwrap_or(Solid(@scene.transparent)),
+      border_color=style.border_color,
+      border_widths=widths,
+      corner_radii=style.corner_radii,
+    )
+  }
+  // 本元素自己设了颜色时，压进绘制阶段的颜色栈：里面继承颜色的文字和图标按栈顶画
+  let text_color = style.text.color
+  if text_color is Some(color) {
+    window.paint_text_colors.push(color)
+  }
+  self.paint_children(self.clip_mask(bounds), window)
+  if text_color is Some(_) {
+    window.paint_text_colors.pop() |> ignore
+  }
+}
+
+///|
+/// 在裁剪（没有时为 `None`）和文字样式覆盖里画子元素。
+fn Div::paint_children(
+  self : Div,
+  clip : @scene.ContentMask?,
+  window : Window,
+) -> Unit {
+  match clip {
+    None => self.paint_children_styled(window)
+    Some(mask) =>
+      window.with_content_mask(
+        mask.bounds,
+        () => self.paint_children_styled(window),
+        corner_radii=mask.corner_radii,
+      )
+  }
+}
+
+///|
+fn Div::paint_children_styled(self : Div, window : Window) -> Unit {
+  if text_refinement_is_empty(self.style.text) {
+    self.paint_child_loop(window)
+  } else {
+    window.with_text_style(self.style.text, () => self.paint_child_loop(window))
+  }
+}
+
+///|
+fn Div::paint_child_loop(self : Div, window : Window) -> Unit {
+  let children = self.children
+  for i = 0; i < children.length(); i = i + 1 {
+    children[i].paint(window)
+  }
 }
 
 ///|
@@ -610,7 +867,7 @@ fn Div::paint_contents(
   window : Window,
 ) -> Unit {
   let style = self.style
-  let ia = self.interactivity
+  let ia = self.ia()
   // 拖动期间悬停样式和 `on_hover` 都不生效（与 GPUI 相同）
   let dragging = window.app.has_active_drag()
   let hovered = match ia.hitbox {
@@ -697,13 +954,7 @@ fn Div::paint_contents(
   if ia.group is Some(name) && ia.hitbox is Some(hitbox) {
     window.push_group(name, hitbox, ia.global_id)
   }
-  with_optional_mask(window, clip, () => {
-    with_text_style_if(window, style.text, () => {
-      for child in self.children {
-        child.paint(window)
-      }
-    })
-  })
+  self.paint_children(clip, window)
   if tab_group is Some(_) {
     window.tab_stops.end_group()
   }
@@ -761,7 +1012,7 @@ fn Div::register_mouse_listeners(
   bounds : @scene.Bounds,
   window : Window,
 ) -> Unit {
-  let ia = self.interactivity
+  let ia = self.ia()
   // 按下和滚动的状态变了时，只让本元素所在的视图重画
   let view = window.painting_view
   // 可获得焦点的元素在按下时获得焦点，除非有人阻止了默认动作（`Window::

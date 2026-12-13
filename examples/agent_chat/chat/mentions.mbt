@@ -1,5 +1,5 @@
-// `@` 引用工作区里的文件和目录：文件列表取自 `git ls-files`（不是 git 仓库时
-// 用 `find`），模糊匹配；发送时把引用到的路径作为 `resource_link` 附在消息里
+// `@` 引用工作区里的文件和目录：用 `git ls-files` 或系统目录枚举取得文件列表，
+// 模糊匹配后把引用到的路径作为 `resource_link` 附在消息里
 // （ACP 要求所有 agent 都认这种内容），agent 自己去读。
 
 ///|
@@ -235,30 +235,9 @@ fn mention_ranges(text : String) -> Array[(Int32, Int32)] {
 }
 
 ///|
-/// `file://` 地址：保留字母数字、`-._~/`，其余按 UTF-8 字节百分号编码。
+/// 文件列表里的相对路径转成与附件相同的 `file://` 地址。
 fn file_uri(cwd : String, path : String) -> String {
-  let full = cwd.trim_end(chars="/").to_owned() + "/" + path
-  let out = StringBuilder()
-  out.write_string("file://")
-  let hex = "0123456789ABCDEF"
-  for byte in @utf8.encode(full) {
-    let c = byte.to_int()
-    if (c >= 'a'.to_int() && c <= 'z'.to_int()) ||
-      (c >= 'A'.to_int() && c <= 'Z'.to_int()) ||
-      (c >= '0'.to_int() && c <= '9'.to_int()) ||
-      c == '-'.to_int() ||
-      c == '.'.to_int() ||
-      c == '_'.to_int() ||
-      c == '~'.to_int() ||
-      c == '/'.to_int() {
-      out.write_char(c.unsafe_to_char())
-    } else {
-      out.write_char('%')
-      out.write_char(hex.code_unit_at(c >> 4).to_int().unsafe_to_char())
-      out.write_char(hex.code_unit_at(c & 15).to_int().unsafe_to_char())
-    }
-  }
-  out.to_string()
+  path_uri(@host.absolute_path(cwd, path))
 }
 
 ///|
@@ -310,7 +289,9 @@ fn Chat::load_files(self : Chat, cx : @ui.Context[Chat]) -> Unit {
   guard self.files.state is NotLoaded else { return }
   self.files.state = Loading
   self.list_files(
-    ["git", "ls-files", "--cached", "--others", "--exclude-standard"],
+    [
+      "git", ..git_config, "ls-files", "--cached", "--others", "--exclude-standard",
+    ],
     cx,
   )
 }
@@ -335,7 +316,7 @@ fn Chat::list_files(
 }
 
 ///|
-/// 列完了：不是 git 仓库时改用 `find` 再列一次。
+/// 不是 git 仓库时改用系统目录枚举。
 fn Chat::files_listed(
   self : Chat,
   code : Int32,
@@ -343,13 +324,8 @@ fn Chat::files_listed(
 ) -> Unit {
   if code != 0 && self.files.paths.is_empty() && !self.files.tried_find {
     self.files.tried_find = true
-    self.list_files(
-      [
-        "find", ".", "-type", "f", "-not", "-path", "*/.*", "-not", "-path", "*/node_modules/*",
-        "-not", "-path", "*/_build/*",
-      ],
-      cx,
-    )
+    let (program, args) = list_directory_command(mentions=true)
+    self.list_files([program, ..args], cx)
     return
   }
   self.files.state = Loaded

@@ -173,15 +173,6 @@ fn fx_size_opts(size : Size[Double]) -> Size[Double?] {
 // ---- 数值的四则和夹取（Taffy `util/math.rs` 的 MaybeMath）--------------------------
 
 ///|
-fn fx_opt_min(a : Double?, b : Double?) -> Double? {
-  match (a, b) {
-    (Some(l), Some(r)) => Some(if l < r { l } else { r })
-    (Some(_), None) => a
-    _ => None
-  }
-}
-
-///|
 fn fx_opt_max(a : Double?, b : Double?) -> Double? {
   match (a, b) {
     (Some(l), Some(r)) => Some(if l > r { l } else { r })
@@ -200,24 +191,26 @@ fn fx_opt_add(a : Double?, b : Double?) -> Double? {
 }
 
 ///|
-fn fx_opt_sub(a : Double?, b : Double?) -> Double? {
-  match (a, b) {
-    (Some(l), Some(r)) => Some(l - r)
-    (Some(_), None) => a
-    _ => None
-  }
-}
-
-///|
-/// 先按上限截，再按下限抬（两边都设了而且上限小于下限时下限赢）
+/// 先按上限截，再按下限抬（两边都设了而且上限小于下限时下限赢）。结果和 `v` 里的值
+/// 每一位都相同时直接返回 `v`，不新建。
 fn fx_opt_clamp(v : Double?, lo : Double?, hi : Double?) -> Double? {
-  match (v, lo, hi) {
-    (Some(base), Some(lo), Some(hi)) =>
-      Some(fx_max(fx_min(base, Some(hi)), Some(lo)))
-    (Some(base), None, Some(hi)) => Some(fx_min(base, Some(hi)))
-    (Some(base), Some(lo), None) => Some(fx_max(base, Some(lo)))
-    (Some(_), None, None) => v
-    _ => None
+  match v {
+    None => None
+    Some(base) => {
+      let capped = match hi {
+        Some(h) => if base < h { base } else { h }
+        None => base
+      }
+      let result = match lo {
+        Some(l) => if capped > l { capped } else { l }
+        None => capped
+      }
+      if same_bits(result, base) {
+        v
+      } else {
+        Some(result)
+      }
+    }
   }
 }
 
@@ -245,6 +238,16 @@ fn fx_clamp(v : Double, lo : Double?, hi : Double?) -> Double {
 ///|
 fn fx_maxf(a : Double, b : Double) -> Double {
   if a > b {
+    a
+  } else {
+    b
+  }
+}
+
+///|
+/// 同 `fx_min(a, Some(b))`，不建 `Some`
+fn fx_minf(a : Double, b : Double) -> Double {
+  if a < b {
     a
   } else {
     b
@@ -294,20 +297,6 @@ fn fx_avail_size_into_opts(space : Size[AvailableSpace]) -> Size[Double?] {
 }
 
 ///|
-/// 按上下限夹取可用空间（Taffy `AvailableSpace::maybe_clamp`）：只夹确定的值，最小、
-/// 最大内容原样返回
-fn fx_avail_clamp(
-  space : AvailableSpace,
-  lo : Double?,
-  hi : Double?,
-) -> AvailableSpace {
-  match space {
-    @geometry.AvailDefinite(v) => @geometry.AvailDefinite(fx_clamp(v, lo, hi))
-    _ => space
-  }
-}
-
-///|
 fn fx_avail_maxf(space : AvailableSpace, b : Double) -> AvailableSpace {
   match space {
     @geometry.AvailDefinite(v) =>
@@ -320,17 +309,6 @@ fn fx_avail_maxf(space : AvailableSpace, b : Double) -> AvailableSpace {
 fn fx_avail_subf(space : AvailableSpace, b : Double) -> AvailableSpace {
   match space {
     @geometry.AvailDefinite(v) => @geometry.AvailDefinite(v - b)
-    _ => space
-  }
-}
-
-///|
-fn fx_avail_map_definite(
-  space : AvailableSpace,
-  f : (Double) -> Double,
-) -> AvailableSpace {
-  match space {
-    @geometry.AvailDefinite(v) => @geometry.AvailDefinite(f(v))
     _ => space
   }
 }
@@ -640,32 +618,6 @@ fn fx_all_definite() -> Size[Bool] {
 }
 
 ///|
-fn fx_opt_size_with_main(
-  size : Size[Double?],
-  dir : FlexDir,
-  value : Double?,
-) -> Size[Double?] {
-  if dir.is_row {
-    { width: value, height: size.height, }
-  } else {
-    { width: size.width, height: value, }
-  }
-}
-
-///|
-fn fx_opt_size_with_cross(
-  size : Size[Double?],
-  dir : FlexDir,
-  value : Double?,
-) -> Size[Double?] {
-  if dir.is_row {
-    { width: size.width, height: value, }
-  } else {
-    { width: value, height: size.height, }
-  }
-}
-
-///|
 /// 有值就是它，否则是 `b`
 fn fx_opt_or(a : Double?, b : Double?) -> Double? {
   match a {
@@ -704,4 +656,270 @@ fn fx_is_scroll_container(overflow : Overflow) -> Bool {
 ///|
 fn fx_point_is_scroll_container(overflow : Point[Overflow]) -> Bool {
   fx_is_scroll_container(overflow.x) || fx_is_scroll_container(overflow.y)
+}
+
+///|
+/// 子项和容器里反复改一个分量的尺寸，拍平成宽、高两个标量：改一个分量不用再新建
+/// `Size`。`*_main`、`*_cross` 按主轴方向取、写其中一个分量。
+fn FlexItem::hyp_inner_main(self : FlexItem, dir : FlexDir) -> Double {
+  if dir.is_row {
+    self.hyp_inner_w
+  } else {
+    self.hyp_inner_h
+  }
+}
+
+///|
+fn FlexItem::hyp_inner_cross(self : FlexItem, dir : FlexDir) -> Double {
+  if dir.is_row {
+    self.hyp_inner_h
+  } else {
+    self.hyp_inner_w
+  }
+}
+
+///|
+fn FlexItem::set_hyp_inner_main(
+  self : FlexItem,
+  dir : FlexDir,
+  value : Double,
+) -> Unit {
+  if dir.is_row {
+    self.hyp_inner_w = value
+  } else {
+    self.hyp_inner_h = value
+  }
+}
+
+///|
+fn FlexItem::set_hyp_inner_cross(
+  self : FlexItem,
+  dir : FlexDir,
+  value : Double,
+) -> Unit {
+  if dir.is_row {
+    self.hyp_inner_h = value
+  } else {
+    self.hyp_inner_w = value
+  }
+}
+
+///|
+fn FlexItem::hyp_outer_main(self : FlexItem, dir : FlexDir) -> Double {
+  if dir.is_row {
+    self.hyp_outer_w
+  } else {
+    self.hyp_outer_h
+  }
+}
+
+///|
+fn FlexItem::hyp_outer_cross(self : FlexItem, dir : FlexDir) -> Double {
+  if dir.is_row {
+    self.hyp_outer_h
+  } else {
+    self.hyp_outer_w
+  }
+}
+
+///|
+fn FlexItem::set_hyp_outer_main(
+  self : FlexItem,
+  dir : FlexDir,
+  value : Double,
+) -> Unit {
+  if dir.is_row {
+    self.hyp_outer_w = value
+  } else {
+    self.hyp_outer_h = value
+  }
+}
+
+///|
+fn FlexItem::set_hyp_outer_cross(
+  self : FlexItem,
+  dir : FlexDir,
+  value : Double,
+) -> Unit {
+  if dir.is_row {
+    self.hyp_outer_h = value
+  } else {
+    self.hyp_outer_w = value
+  }
+}
+
+///|
+fn FlexItem::target_main(self : FlexItem, dir : FlexDir) -> Double {
+  if dir.is_row {
+    self.target_w
+  } else {
+    self.target_h
+  }
+}
+
+///|
+fn FlexItem::set_target_main(
+  self : FlexItem,
+  dir : FlexDir,
+  value : Double,
+) -> Unit {
+  if dir.is_row {
+    self.target_w = value
+  } else {
+    self.target_h = value
+  }
+}
+
+///|
+fn FlexItem::set_target_cross(
+  self : FlexItem,
+  dir : FlexDir,
+  value : Double,
+) -> Unit {
+  if dir.is_row {
+    self.target_h = value
+  } else {
+    self.target_w = value
+  }
+}
+
+///|
+fn FlexItem::outer_target_main(self : FlexItem, dir : FlexDir) -> Double {
+  if dir.is_row {
+    self.outer_target_w
+  } else {
+    self.outer_target_h
+  }
+}
+
+///|
+fn FlexItem::outer_target_cross(self : FlexItem, dir : FlexDir) -> Double {
+  if dir.is_row {
+    self.outer_target_h
+  } else {
+    self.outer_target_w
+  }
+}
+
+///|
+fn FlexItem::set_outer_target_main(
+  self : FlexItem,
+  dir : FlexDir,
+  value : Double,
+) -> Unit {
+  if dir.is_row {
+    self.outer_target_w = value
+  } else {
+    self.outer_target_h = value
+  }
+}
+
+///|
+fn FlexItem::set_outer_target_cross(
+  self : FlexItem,
+  dir : FlexDir,
+  value : Double,
+) -> Unit {
+  if dir.is_row {
+    self.outer_target_h = value
+  } else {
+    self.outer_target_w = value
+  }
+}
+
+///|
+fn FlexConstants::container_main(self : FlexConstants, dir : FlexDir) -> Double {
+  if dir.is_row {
+    self.container_w
+  } else {
+    self.container_h
+  }
+}
+
+///|
+fn FlexConstants::set_container_main(
+  self : FlexConstants,
+  dir : FlexDir,
+  value : Double,
+) -> Unit {
+  if dir.is_row {
+    self.container_w = value
+  } else {
+    self.container_h = value
+  }
+}
+
+///|
+fn FlexConstants::set_container_cross(
+  self : FlexConstants,
+  dir : FlexDir,
+  value : Double,
+) -> Unit {
+  if dir.is_row {
+    self.container_h = value
+  } else {
+    self.container_w = value
+  }
+}
+
+///|
+fn FlexConstants::inner_container_main(
+  self : FlexConstants,
+  dir : FlexDir,
+) -> Double {
+  if dir.is_row {
+    self.inner_container_w
+  } else {
+    self.inner_container_h
+  }
+}
+
+///|
+fn FlexConstants::inner_container_cross(
+  self : FlexConstants,
+  dir : FlexDir,
+) -> Double {
+  if dir.is_row {
+    self.inner_container_h
+  } else {
+    self.inner_container_w
+  }
+}
+
+///|
+fn FlexConstants::set_inner_container_main(
+  self : FlexConstants,
+  dir : FlexDir,
+  value : Double,
+) -> Unit {
+  if dir.is_row {
+    self.inner_container_w = value
+  } else {
+    self.inner_container_h = value
+  }
+}
+
+///|
+fn FlexConstants::set_inner_container_cross(
+  self : FlexConstants,
+  dir : FlexDir,
+  value : Double,
+) -> Unit {
+  if dir.is_row {
+    self.inner_container_h = value
+  } else {
+    self.inner_container_w = value
+  }
+}
+
+///|
+fn FlexConstants::container_cross(
+  self : FlexConstants,
+  dir : FlexDir,
+) -> Double {
+  if dir.is_row {
+    self.container_h
+  } else {
+    self.container_w
+  }
 }

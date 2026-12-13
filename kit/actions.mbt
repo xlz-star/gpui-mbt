@@ -11,6 +11,22 @@ pub let confirm : @ui.Action = @ui.action("ui::Confirm")
 pub let confirm_secondary : @ui.Action = @ui.action("ui::ConfirmSecondary")
 
 ///|
+let secondary_key : String = if @host.MACOS {
+  "cmd-enter"
+} else {
+  "ctrl-enter"
+}
+
+///|
+fn command_pressed(modifiers : @ui.Modifiers) -> Bool {
+  if @host.MACOS {
+    modifiers.platform
+  } else {
+    modifiers.control
+  }
+}
+
+///|
 /// 取消：关闭弹层、对话框、菜单，放弃编辑。
 pub let cancel : @ui.Action = @ui.action("ui::Cancel")
 

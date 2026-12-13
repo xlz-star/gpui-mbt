@@ -78,7 +78,7 @@ static moonbit_bytes_t gpui_mbt_bytes_from(const void *data, NSUInteger length) 
 // 的原样返回；否则按剪贴板声明的顺序，取第一个 NSBitmapImageRep 读得出来的
 // 图片类型（TIFF、JPEG、GIF、HEIC 等）转成 PNG。PDF 等矢量格式读不成位图，
 // 跳过。
-moonbit_bytes_t gpui_mbt_macos_clipboard_png(void) {
+moonbit_bytes_t gpui_mbt_clipboard_png(void) {
   @autoreleasepool {
     NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
     NSData *png = [pasteboard dataForType:NSPasteboardTypePNG];
@@ -108,7 +108,7 @@ moonbit_bytes_t gpui_mbt_macos_clipboard_png(void) {
 
 // 剪贴板里的文件路径（访达里复制的文件、文件夹）：UTF-8，每条路径后跟一个
 // NUL。没有文件时返回长度为 0 的 Bytes。
-moonbit_bytes_t gpui_mbt_macos_clipboard_files(void) {
+moonbit_bytes_t gpui_mbt_clipboard_files(void) {
   @autoreleasepool {
     NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
     NSArray *urls = [pasteboard
@@ -132,7 +132,7 @@ moonbit_bytes_t gpui_mbt_macos_clipboard_files(void) {
 
 // 系统最优先的语言（`ar-EG`、`zh-Hans-CN` 这样的 BCP 47 标签），UTF-8；读不到时
 // 返回长度为 0 的 Bytes。
-moonbit_bytes_t gpui_mbt_macos_preferred_language(void) {
+moonbit_bytes_t gpui_mbt_preferred_language(void) {
   @autoreleasepool {
     NSString *language = [NSLocale preferredLanguages].firstObject;
     const char *utf8 = language.UTF8String;
@@ -174,7 +174,7 @@ static void gpui_mbt_notify_osascript(NSString *title, NSString *body) {
 }
 
 // `title`、`body` 是以 0 结尾的 UTF-8。必须在主线程调用。
-void gpui_mbt_macos_notify(moonbit_bytes_t title, moonbit_bytes_t body) {
+void gpui_mbt_notify(moonbit_bytes_t title, moonbit_bytes_t body) {
   @autoreleasepool {
     NSString *title_string = [NSString stringWithUTF8String:(const char *)title] ?: @"";
     NSString *body_string = [NSString stringWithUTF8String:(const char *)body] ?: @"";
@@ -182,8 +182,7 @@ void gpui_mbt_macos_notify(moonbit_bytes_t title, moonbit_bytes_t body) {
   }
 }
 
-// `text` 是以 0 结尾的 UTF-8，空串清除角标。必须在主线程调用。
-void gpui_mbt_macos_set_dock_badge(moonbit_bytes_t text) {
+void gpui_mbt_badge(moonbit_bytes_t text) {
   @autoreleasepool {
     NSString *label = [NSString stringWithUTF8String:(const char *)text];
     [[NSApplication sharedApplication].dockTile
@@ -193,7 +192,7 @@ void gpui_mbt_macos_set_dock_badge(moonbit_bytes_t text) {
 
 // 让 Dock 图标跳动；应用在前台时系统忽略。`critical` 非 0 时一直跳到用户切回
 // 应用，否则只跳一下。必须在主线程调用。
-void gpui_mbt_macos_request_attention(int32_t critical) {
+void gpui_mbt_attention(int32_t critical) {
   [[NSApplication sharedApplication]
       requestUserAttention:critical != 0 ? NSCriticalRequest : NSInformationalRequest];
 }

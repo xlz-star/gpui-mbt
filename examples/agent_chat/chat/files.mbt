@@ -1,5 +1,5 @@
 // 侧栏的文件页：当前线程工作目录的文件树。文件列表取自 `git ls-files`（不是
-// git 仓库时用 `find`，排除 .git、node_modules、_build 之类），最多 `max_files`
+// git 仓库时用系统目录枚举，排除 .git、node_modules、_build 之类），最多 `max_files`
 // 个；`git status` 里改过的文件标 M / A / D，有改动的文件夹标一个点。文件夹可折叠，
 // 过滤框里输入时改成按模糊匹配列出文件。点文件在右面板的“文件”页里查看（见
 // `file_view.mbt`）。
@@ -338,12 +338,45 @@ fn FileTree::toggle(self : FileTree, path : String) -> Unit {
 // ---- 载入 ----
 
 ///|
-/// 不是 git 仓库时列文件用的 `find` 参数：排除版本库、依赖和构建目录。
-let find_args : Array[String] = [
-  ".", "-type", "f", "-not", "-path", "*/.git/*", "-not", "-path", "*/node_modules/*",
-  "-not", "-path", "*/_build/*", "-not", "-path", "*/target/*", "-not", "-path",
-  "*/.build/*", "-not", "-name", ".DS_Store",
-]
+/// 非 Git 目录。Windows 的 find.exe 搜索文本，改用 PowerShell 遍历，跳过目录联接。
+fn list_directory_command(mentions~ : Bool) -> (String, Array[String]) {
+  if @host.WINDOWS {
+    let hidden = if mentions { "$true" } else { "$false" }
+    let script = "$skipDot = \{hidden}\n" +
+      (
+        #|[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+        #|function ListFiles($dir, $prefix) {
+        #|  foreach ($item in Get-ChildItem -LiteralPath $dir -Force) {
+        #|    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+        #|    if ($skipDot -and $item.Name.StartsWith('.')) { continue }
+        #|    if ($item.PSIsContainer) {
+        #|      if ($item.Name -in '.git','node_modules','_build','.build','target') { continue }
+        #|      ListFiles $item.FullName ($prefix + $item.Name + '/')
+        #|    } elseif ($item.Name -ne '.DS_Store') { $prefix + $item.Name }
+        #|  }
+        #|}
+        #|ListFiles . ''
+      )
+    ("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script])
+  } else if mentions {
+    (
+      "find",
+      [
+        ".", "-type", "f", "-not", "-path", "*/.*", "-not", "-path", "*/node_modules/*",
+        "-not", "-path", "*/_build/*",
+      ],
+    )
+  } else {
+    (
+      "find",
+      [
+        ".", "-type", "f", "-not", "-path", "*/.git/*", "-not", "-path", "*/node_modules/*",
+        "-not", "-path", "*/_build/*", "-not", "-path", "*/target/*", "-not", "-path",
+        "*/.build/*", "-not", "-name", ".DS_Store",
+      ],
+    )
+  }
+}
 
 ///|
 /// 当前线程工作目录的文件树，没有时建一个并开始载入。
@@ -404,12 +437,12 @@ fn Workspace::load_files(
         cx.notify()
         return
       }
-      // 不是 git 仓库（或者目录没了）：改用 find
+      let (program, args) = list_directory_command(mentions=false)
       run_command(
         this,
         cx,
-        "find",
-        find_args,
+        program,
+        args,
         tree.cwd,
         (_, found, cx) => {
           tree.from_git = false

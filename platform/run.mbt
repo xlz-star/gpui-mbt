@@ -25,8 +25,10 @@ priv struct Host {
   options : WindowOptions
   init : (@ui.Window, @ui.App) -> Unit
   mut native : @macos.Window?
-  mut renderer : @gpu.Renderer?
+  mut renderer : @gpu.MetalRenderer?
   mut window : @ui.Window?
+  /// CAMetalLayer 仍显示这一帧时，排队请求和系统通知只提交一次。
+  mut presented_frame : Int32
   mut cursor : @ui.CursorStyle
   /// 已向系统开启输入法
   mut ime_enabled : Bool
@@ -58,6 +60,12 @@ pub fn run(
   options : WindowOptions,
   init : (@ui.Window, @ui.App) -> Unit,
 ) -> Unit {
+  if !@host.MACOS {
+    run_sdl(app, options, init) catch {
+      err => println("gpui-mbt: \{err}")
+    }
+    return
+  }
   app.set_clipboard(() => @clipboard.read_text().unwrap_or(None), text => {
     @clipboard.write_text(text) |> ignore
   })
@@ -85,6 +93,7 @@ pub fn run(
     renderer: None,
     window: None,
     cursor: Arrow,
+    presented_frame: -1,
     ime_enabled: false,
     ime_area: None,
     trace: if @env.get_env_var("GPUI_MBT_TRACE_LATENCY") is Some(_) {
@@ -141,7 +150,7 @@ impl @macos.ApplicationHandler for Host with fn can_create_surfaces(
     err => return self.fail(event_loop, err)
   }
   let size = native.surface_size()
-  let renderer = @gpu.Renderer::new(
+  let renderer = @gpu.MetalRenderer::new(
     native,
     physical_u32(size.width()),
     physical_u32(size.height()),
@@ -149,13 +158,17 @@ impl @macos.ApplicationHandler for Host with fn can_create_surfaces(
     err => return self.fail(event_loop, err)
   }
   configure_layer(native, self.options.background) catch {
-    err => return self.fail(event_loop, err)
+    err => {
+      renderer.release()
+      return self.fail(event_loop, err)
+    }
   }
   let window = @ui.Window::new(self.app)
   window.on_invalidate(() => native.request_redraw())
   window.set_active(native.has_focus())
   // 系统外观：窗口没有单独设置时，`theme` 就是系统的浅色或深色
   window.set_appearance(appearance(native.theme()))
+  self.presented_frame = -1
   self.native = Some(native)
   self.renderer = Some(renderer)
   self.window = Some(window)
@@ -197,6 +210,7 @@ impl @macos.ApplicationHandler for Host with fn window_event(
       }
       // 当场画出新尺寸的一帧：AppKit 在改尺寸的回调里等绘制完成，等到下一轮
       // 事件循环再画，窗口会先以新尺寸显示旧画面
+      self.presented_frame = -1
       window.refresh()
       self.redraw(event_loop, native, window, renderer)
     }
@@ -309,7 +323,7 @@ fn Host::redraw(
   event_loop : @macos.ActiveEventLoop,
   native : @macos.Window,
   window : @ui.Window,
-  renderer : @gpu.Renderer,
+  renderer : @gpu.MetalRenderer,
 ) -> Unit {
   let scale = Float::from_double(native.scale_factor())
   let size = native.surface_size()
@@ -319,11 +333,16 @@ fn Host::redraw(
     scale,
   )
   |> ignore
+  if self.presented_frame == window.frame_count() {
+    self.schedule(event_loop, window)
+    return
+  }
   let rendered = macos_now_ms()
   native.pre_present_notify()
   renderer.draw(window.scene(), window.atlas(), self.options.background) catch {
-    err => self.fail(event_loop, err)
+    err => return self.fail(event_loop, err)
   }
+  self.presented_frame = window.frame_count()
   if self.trace is Some(trace) && trace.pending is Some(input) {
     trace.pending = None
     trace.samples.push((rendered - input, macos_now_ms() - input))

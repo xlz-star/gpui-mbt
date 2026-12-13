@@ -137,11 +137,12 @@ fn DragDrop::new() -> DragDrop {
 
 ///|
 fn Div::dnd(self : Div) -> DragDrop {
-  match self.interactivity.dnd {
+  let ia = self.ia()
+  match ia.dnd {
     Some(dnd) => dnd
     None => {
       let dnd = DragDrop::new()
-      self.interactivity.dnd = Some(dnd)
+      ia.dnd = Some(dnd)
       dnd
     }
   }

@@ -171,12 +171,29 @@ pub(all) struct Style {
 }
 
 ///|
+/// `Style::new` 共用的不可变默认值：字段都不是 `mut`，只能整体替换，共用同一份
+/// 不会互相影响，省掉每个元素五次分配。
+let default_inset : Sides = Sides::all(Auto)
+
+///|
+let default_margin : Sides = Sides::all(Px(0.0))
+
+///|
+let zero_edges : @scene.Edges = @scene.Edges::all(0.0)
+
+///|
+let zero_corners : @scene.Corners = @scene.Corners::all(0.0)
+
+///|
+let identity_transform : @scene.Transform = @scene.Transform::identity()
+
+///|
 /// 默认样式与 GPUI 一致：块级布局，尺寸自适应，可收缩。
 pub fn Style::new() -> Style {
   {
     display: Block,
     position: Relative,
-    inset: Sides::all(Auto),
+    inset: default_inset,
     flex_direction: Row,
     flex_wrap: false,
     flex_grow: 0.0,
@@ -193,15 +210,15 @@ pub fn Style::new() -> Style {
     min_height: Auto,
     max_width: Auto,
     max_height: Auto,
-    padding: @scene.Edges::all(0.0),
-    margin: Sides::all(Px(0.0)),
-    border_widths: @scene.Edges::all(0.0),
+    padding: zero_edges,
+    margin: default_margin,
+    border_widths: zero_edges,
     border_color: @scene.transparent,
     background: None,
-    corner_radii: @scene.Corners::all(0.0),
+    corner_radii: zero_corners,
     box_shadows: [],
     opacity: 1.0,
-    transform: @scene.Transform::identity(),
+    transform: identity_transform,
     overflow_x: Visible,
     overflow_y: Visible,
     text: TextRefinement::new(),
